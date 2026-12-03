@@ -345,5 +345,175 @@ class AccuracyUpgradesTests(MonitorTestCase):
             self.assertTrue(all(call.args[0] == "GET" for call in connect.return_value.request.call_args_list))
 
 
+    def test_dynamic_dhcp_ip_migration_updates_devices_names_topology_and_boot_sync(self):
+        mac = "aa:bb:cc:dd:ee:77"
+        old_ip = "192.168.10.64"
+        new_ip = "192.168.10.120"
+
+        self.monitor._upsert_inventory({
+            "ip": old_ip,
+            "mac": mac,
+            "vendor": "Gigabyte",
+            "suggestedName": f"Gigabyte PC ({old_ip})",
+            "arpType": "dynamic",
+        })
+        dev = self.monitor.add_device({
+            "name": f"Gigabyte PC ({old_ip})",
+            "ip": old_ip,
+            "mac": mac,
+            "type": "server",
+            "manual": True,
+        })
+        node = self.monitor.add_topology_node({
+            "name": "Gigabyte Server",
+            "ip": old_ip,
+            "deviceId": dev["id"],
+            "nodeType": "server",
+        })["node"]
+        self.assertEqual(node["ip"], old_ip)
+
+        # Simulate DHCP reassigning the same MAC to a brand-new IP on app startup
+        self.monitor._upsert_inventory({
+            "ip": new_ip,
+            "mac": mac,
+            "vendor": "Gigabyte",
+            "suggestedName": f"Gigabyte PC ({new_ip})",
+            "arpType": "dynamic",
+        })
+        sync_res = self.monitor.sync_infrastructure_devices()
+        self.assertGreaterEqual(sync_res["migratedIps"], 1)
+
+        updated_dev = next(d for d in self.monitor.get_devices() if d["id"] == dev["id"])
+        self.assertEqual(updated_dev["ip"], new_ip)
+        self.assertEqual(updated_dev["name"], f"Gigabyte PC ({new_ip})")
+
+        topo_nodes = {n["id"]: n for n in self.monitor.get_topology()["nodes"]}
+        self.assertEqual(topo_nodes[node["id"]]["ip"], new_ip)
+
+        # Verify startup dynamic bootstrap runs cleanly to ready=True & 100%
+        self.monitor._skip_live_probe_in_test = True
+        with (
+            patch.object(self.monitor, "discover_devices", return_value={"infrastructureSync": {"migratedIps": 1}}),
+            patch.object(self.monitor, "probe_all_devices", return_value=[]),
+            patch.object(self.monitor, "probe_routers_fleet", return_value=[]),
+        ):
+            boot = self.monitor.trigger_dynamic_ip_sync(force=True, blocking=True)
+        self.assertTrue(boot["ready"])
+        self.assertFalse(boot["running"])
+        self.assertEqual(boot["progressPct"], 100)
+        self.assertIn("bootStatus", self.monitor.snapshot())
+
+
+    def test_facebook_detector_catches_app_and_website_while_excluding_messenger(self):
+        from pulse_monitor.game_detector import GameDetectorMixin, host_game_processes
+
+        GameDetectorMixin.reset_messenger_suppression()
+        match = self.monitor._match_game_signature
+
+        # 1. Messenger web, Messenger app MQTT/chat/calls, shared image CDNs, and 3rd-party SDKs NEVER match Facebook
+        for non_fb_domain in (
+            "messenger.com",
+            "www.messenger.com",
+            "edge-chat.messenger.com",
+            "messenger.facebook.com",
+            "edge-mqtt.facebook.com",
+            "mqtt-mini.facebook.com",
+            "edge-chat.facebook.com",
+            "chat.facebook.com",
+            "orcart.facebook.com",
+            "rupload.facebook.com",
+            "scontent.fmnl4-1.fna.fbcdn.net",
+            "static.xx.fbcdn.net",
+            "fbsbx.com",
+            "connect.facebook.net",
+            "pixel.facebook.com",
+        ):
+            with self.subTest(domain=non_fb_domain):
+                self.assertIsNone(match(domain=non_fb_domain))
+
+        # 2. Direct Facebook Website & Facebook App signals match cleanly when user is NOT in Messenger
+        fb_user_ip = "192.168.0.91"
+        self.monitor._upsert_inventory(self.discovered_device(fb_user_ip))
+        for web_dom in ("facebook.com", "www.facebook.com", "web.facebook.com", "m.facebook.com", "fb.com", "fb.watch"):
+            sig = match(domain=web_dom)
+            self.assertIsNotNone(sig)
+            self.assertEqual(sig["id"], "facebook_web")
+            self.assertFalse(GameDetectorMixin.should_suppress_for_messenger(fb_user_ip, web_dom, sig))
+
+        for app_dom in ("graph.facebook.com", "b-graph.facebook.com", "b-api.facebook.com", "lookaside.facebook.com", "fblite.c10r.facebook.com"):
+            sig = match(domain=app_dom)
+            self.assertIsNotNone(sig)
+            self.assertEqual(sig["id"], "facebook_app")
+            self.assertFalse(GameDetectorMixin.should_suppress_for_messenger(fb_user_ip, app_dom, sig))
+
+        # 3a. Shared push socket edge-mqtt.facebook.com must NOT self-suppress Facebook App (b-graph / b-api)!
+        mobile_fb_ip = "192.168.0.93"
+        self.assertFalse(GameDetectorMixin.should_suppress_for_messenger(mobile_fb_ip, "edge-mqtt.facebook.com", None))
+        self.assertFalse(GameDetectorMixin.should_suppress_for_messenger(mobile_fb_ip, "b-graph.facebook.com", match(domain="b-graph.facebook.com")))
+
+        # 3b. Active Messenger user (messenger.com or orcart.facebook.com) suppresses background SSO overlap!
+        msg_user_ip = "192.168.0.92"
+        self.assertTrue(GameDetectorMixin.should_suppress_for_messenger(msg_user_ip, "www.messenger.com", None))
+        sso_sig = match(domain="www.facebook.com")
+        bg_sig = match(domain="b-graph.facebook.com")
+        self.assertTrue(GameDetectorMixin.should_suppress_for_messenger(msg_user_ip, "www.facebook.com", sso_sig))
+        self.assertTrue(GameDetectorMixin.should_suppress_for_messenger(msg_user_ip, "b-graph.facebook.com", bg_sig))
+        # Explicit Facebook-only portals (web.facebook.com, gateway.facebook.com, fb.watch) STILL detect immediately!
+        explicit_sig = match(domain="gateway.facebook.com")
+        self.assertEqual(explicit_sig["id"], "facebook_web")
+        self.assertFalse(GameDetectorMixin.should_suppress_for_messenger(msg_user_ip, "gateway.facebook.com", explicit_sig))
+
+        # 3c. Post-Quantum 2-segment split TCP TLS 1.3 ClientHello SNI reassembly catches gateway.facebook.com!
+        from pulse_monitor.wireshark_capture import dissect_raw_packet
+        host_b = b"gateway.facebook.com"
+        dummy_pq_keyshare = struct.pack("!HH", 0x0033, 900) + (b"\x42" * 900)
+        sni_ext_data = struct.pack("!HBH", len(host_b) + 3, 0, len(host_b)) + host_b
+        sni_ext = struct.pack("!HH", 0x0000, len(sni_ext_data)) + sni_ext_data
+        all_exts = dummy_pq_keyshare + sni_ext
+        ch_body = b"\x03\x03" + (b"\x22" * 32) + b"\x00" + struct.pack("!HH", 2, 0x1301) + b"\x01\x00" + struct.pack("!H", len(all_exts)) + all_exts
+        hs = b"\x01" + struct.pack("!I", len(ch_body))[1:] + ch_body
+        tls_rec = b"\x16\x03\x01" + struct.pack("!H", len(hs)) + hs
+        seg1 = _build_eth_ipv4_tcp_frame("192.168.0.94", "157.240.20.35", 53111, 443, tls_rec[:700])
+        seg2 = _build_eth_ipv4_tcp_frame("192.168.0.94", "157.240.20.35", 53111, 443, tls_rec[700:])
+        self.assertIsNone(dissect_raw_packet(seg1, dlt=1))
+        split_hit = dissect_raw_packet(seg2, dlt=1)
+        self.assertIsNotNone(split_hit)
+        self.assertEqual(split_hit["gameId"], "facebook_web")
+        self.assertEqual(split_hit["domain"], "gateway.facebook.com")
+
+        # 4. Windows process, Browser Tab & Android package: Facebook.exe / Facebook tab / com.facebook.katana match, Messenger ignored
+        from pulse_monitor.game_detector import match_facebook_browser_title
+        self.assertEqual(match_facebook_browser_title("(3) Facebook - Google Chrome"), "Facebook")
+        self.assertEqual(match_facebook_browser_title("Watch | Facebook - Microsoft Edge"), "Watch | Facebook")
+        self.assertEqual(match_facebook_browser_title("Messenger - Google Chrome"), "")
+        self.assertEqual(match_facebook_browser_title("Facebook Detector | Vertex Sentry - Google Chrome"), "")
+        self.assertEqual(match_facebook_browser_title("facebook login - Google Search - Google Chrome"), "")
+        procs = host_game_processes(fb_user_ip, ["Messenger.exe", "Facebook.exe"])
+        self.assertEqual(list(procs.keys()), [(fb_user_ip, "facebook_app")])
+        self.monitor._skip_live_probe_in_test = True
+        with self.assertRaisesRegex(ValueError, "Unrecognized Android game package"):
+            self.monitor.report_android_game_activity({"ip": fb_user_ip, "package": "com.facebook.orca"})
+        ok_fb = self.monitor.report_android_game_activity({"ip": fb_user_ip, "package": "com.facebook.katana"})
+        self.assertEqual(ok_fb["detection"]["gameId"], "facebook_app")
+        self.monitor.record_game_detection({"ip": fb_user_ip, "domain": "web.facebook.com", "detectionMethod": "Live DNS"})
+        self.monitor.record_game_detection({"ip": fb_user_ip, "domain": "api.mobilelegends.com", "detectionMethod": "Live DNS"})
+
+        # 5. Game summary and Facebook summary are cleanly separated + scoped clear preserves the other page's history
+        act = self.monitor.get_game_activity()
+        self.assertEqual(act["summary"]["activeCount"], 1)
+        self.assertEqual(act["summary"]["topGame"], "Mobile Legends: Bang Bang")
+        self.assertEqual(act["facebookSummary"]["activeCount"], 2)
+        self.assertEqual(act["facebookSummary"]["appActiveCount"], 1)
+        self.assertEqual(act["facebookSummary"]["webActiveCount"], 1)
+
+        after_fb_clear = self.monitor.clear_game_activity("facebook")["gameActivity"]
+        self.assertEqual(after_fb_clear["facebookSummary"]["totalCount"], 0)
+        self.assertEqual(after_fb_clear["summary"]["activeCount"], 1)
+
+        after_game_clear = self.monitor.clear_game_activity("games")["gameActivity"]
+        self.assertEqual(after_game_clear["summary"]["totalCount"], 0)
+        GameDetectorMixin.reset_messenger_suppression()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -33,7 +33,17 @@ def _active_monitor() -> Monitor:
 
 class DashboardServer(ThreadedWSGIServer):
     daemon_threads = True
-    allow_reuse_address = True
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self) -> None:
+        if sys.platform == "win32":
+            self.allow_reuse_address = False
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                try:
+                    self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                except OSError:
+                    pass
+        super().server_bind()
 
     def __init__(self, *args, **kwargs) -> None:
         self._request_slots = threading.BoundedSemaphore(64)

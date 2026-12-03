@@ -13,7 +13,8 @@ const ALL_SECTION_IDS = [
   'nmapSection',
   'toolkitSection',
   'eventsSection',
-  'gamingSection'
+  'gamingSection',
+  'facebookSection'
 ];
 
 const OVERVIEW_SECTION_IDS = [
@@ -33,7 +34,8 @@ const WORKSPACE_SECTIONS_MAP = {
   nmap: ['nmapSection'],
   toolkit: ['toolkitSection'],
   events: ['eventsSection'],
-  gaming: ['gamingSection']
+  gaming: ['gamingSection'],
+  facebook: ['facebookSection']
 };
 
 const WORKSPACE_META_MAP = {
@@ -80,6 +82,10 @@ const WORKSPACE_META_MAP = {
   gaming: {
     tag: 'Game Detector',
     sub: 'Detected game activity and device restrictions'
+  },
+  facebook: {
+    tag: 'Facebook Detector',
+    sub: 'Real-time Facebook App & Website activity (Messenger excluded)'
   }
 };
 
@@ -185,6 +191,9 @@ function navigateSidebar(target, event, updateUrl = true) {
   }
   if (target === 'gaming' && typeof scrollGameTerminalToBottom === 'function') {
     setTimeout(() => scrollGameTerminalToBottom(true), 30);
+  }
+  if (target === 'facebook' && typeof scrollFacebookTerminalToBottom === 'function') {
+    setTimeout(() => scrollFacebookTerminalToBottom(true), 30);
   }
 }
 
@@ -319,7 +328,98 @@ function renderAll() {
   if (typeof renderGamingSection === 'function') {
     renderGamingSection();
   }
+  if (typeof renderFacebookSection === 'function') {
+    renderFacebookSection();
+  }
   renderTimeline();
+}
+
+let bootOverlayDismissed = false;
+
+function updateBootOverlay(boot) {
+  if (!boot || bootOverlayDismissed) return;
+  const msgEl = document.getElementById('appBootMessage');
+  const barEl = document.getElementById('appBootBarFill');
+  const pctEl = document.getElementById('appBootPctLabel');
+  const hostEl = document.getElementById('appBootHostChip');
+  const gwEl = document.getElementById('appBootGatewayChip');
+  const onlineEl = document.getElementById('appBootOnlineChip');
+  const pct = Math.max(8, Math.min(100, Number(boot.progressPct || 14)));
+  if (msgEl && boot.message) msgEl.textContent = boot.message;
+  if (barEl) barEl.style.width = `${pct}%`;
+  if (pctEl) pctEl.textContent = `${pct}% · Dynamic DHCP Mode`;
+  if (hostEl && boot.hostIp) hostEl.textContent = `Host: ${boot.hostIp}`;
+  if (gwEl && boot.gatewayIp) gwEl.textContent = `Gateway: ${boot.gatewayIp}`;
+  if (onlineEl && (boot.onlineDevices || boot.ready)) {
+    onlineEl.textContent = `Online: ${Number(boot.onlineDevices || 0)} devices`;
+  }
+}
+
+function dismissBootOverlay() {
+  bootOverlayDismissed = true;
+  const overlay = document.getElementById('appBootOverlay');
+  if (overlay) overlay.classList.add('is-hidden');
+}
+
+async function runStartupBootFlow() {
+  const overlay = document.getElementById('appBootOverlay');
+  if (!overlay) {
+    await loadInitialState();
+    return;
+  }
+  const safetyTimer = setTimeout(() => dismissBootOverlay(), 9500);
+  try {
+    let boot = await apiJson('/api/boot-status').catch(() => null);
+    if (boot) updateBootOverlay(boot);
+    if (!boot || (!boot.running && !boot.ready)) {
+      boot = await apiJson('/api/network/bootstrap', {
+        method: 'POST',
+        body: JSON.stringify({ force: false })
+      }).catch(() => boot);
+      if (boot) updateBootOverlay(boot);
+    }
+    const deadline = Date.now() + 8500;
+    while (!bootOverlayDismissed && boot && !boot.ready && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 550));
+      boot = await apiJson('/api/boot-status').catch(() => boot);
+      if (boot) updateBootOverlay(boot);
+    }
+    await loadInitialState();
+    if (boot) updateBootOverlay({ ...boot, progressPct: 100 });
+  } catch (_) {
+    await loadInitialState();
+  } finally {
+    clearTimeout(safetyTimer);
+    setTimeout(() => dismissBootOverlay(), 220);
+  }
+}
+
+async function syncDynamicIpsNow() {
+  const btn = document.getElementById('btnSyncDynamicIps');
+  const feedback = document.getElementById('dashboardRefreshFeedback');
+  if (btn) btn.disabled = true;
+  if (feedback) feedback.textContent = 'Syncing dynamic DHCP IPs…';
+  try {
+    await apiJson('/api/network/bootstrap', {
+      method: 'POST',
+      body: JSON.stringify({ force: true })
+    });
+    const deadline = Date.now() + 9000;
+    let boot = null;
+    while (Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 600));
+      boot = await apiJson('/api/boot-status').catch(() => null);
+      if (boot && boot.ready && !boot.running) break;
+    }
+    await loadInitialState();
+    if (feedback) {
+      feedback.textContent = boot?.message || 'Dynamic IPs updated';
+    }
+  } catch (err) {
+    if (feedback) feedback.textContent = err.message || 'Dynamic IP sync failed';
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 function loadInitialState() {
@@ -376,9 +476,16 @@ function initEventStream() {
       renderAll();
     } catch (_) {}
   });
+  es.addEventListener('boot_progress', e => {
+    try {
+      const boot = JSON.parse(e.data);
+      updateBootOverlay(boot);
+    } catch (_) {}
+  });
   es.addEventListener('telemetry', e => {
     try {
-      const { gameActivity, isp, ...d } = JSON.parse(e.data);
+      const { gameActivity, isp, bootStatus, ...d } = JSON.parse(e.data);
+      if (bootStatus) updateBootOverlay(bootStatus);
       appState = { ...appState, ...d };
       applyIspSnapshot(isp);
       applyGameActivitySnapshot(gameActivity);
@@ -467,6 +574,7 @@ function initEventStream() {
       applyLiveGameDetection(d.detection, d.updated);
       applyEndedGameSessions(d.endedSessionIds);
       renderGamingSection();
+      if (typeof renderFacebookSection === 'function') renderFacebookSection();
       if (d.gameActivity) renderGatewayClients();
       if (d.detection && !d.updated && !d.gameActivity) refreshGameActivityAuto(true);
 
@@ -783,11 +891,11 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   window.addEventListener('hashchange', restoreWorkspace);
   restoreWorkspace();
-  loadInitialState();
+  initEventStream();
+  void runStartupBootFlow();
   if (typeof loadNmapCatalog === 'function') {
     loadNmapCatalog();
   }
-  initEventStream();
   setInterval(() => { if (!document.hidden) loadInitialState(); }, 15000);
   setInterval(renderTelemetryConnection, 2000);
   let livePollInProgress = false;

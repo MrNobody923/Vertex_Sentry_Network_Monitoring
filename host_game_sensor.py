@@ -25,13 +25,21 @@ import urllib.request
 from pulse_monitor.config import DATA_DIR, utc_now
 from pulse_monitor.sensor_auth import sensor_token
 from pulse_monitor.game_detector import (
+    FACEBOOK_IDS,
     GameDetectorMixin,
     MONITOR_ONLY_IDS,
+    NO_DNS_SINKHOLE_IDS,
     _NETSTAT_GAME_PORTS,
     host_game_processes,
+    list_facebook_browser_windows,
     list_windows_processes,
 )
-from pulse_monitor.wireshark_capture import WiresharkCaptureEngine
+from pulse_monitor.wireshark_capture import (
+    WiresharkCaptureEngine,
+    _DPI_STREAM_LOCK,
+    _FB_RESOLVED_FLOW_IPS,
+    _extract_dns_answer_ipv4s,
+)
 
 
 _TRANSIENT_WIN_SOCK_ERRORS = frozenset({10035, 10040, 10052, 10053, 10054})
@@ -50,6 +58,47 @@ def _is_transient_sock_error(exc: OSError) -> bool:
     if isinstance(exc, (socket.timeout, TimeoutError, ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
         return True
     return getattr(exc, "winerror", None) in _TRANSIENT_WIN_SOCK_ERRORS
+
+
+def _forward_dns_over_tcp(upstream: str, raw_query: bytes, timeout: float = 1.5) -> bytes | None:
+    """Query upstream DNS over TCP :53 when UDP is truncated (TC=1) or client connected via TCP :53."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tcp_sock:
+            tcp_sock.settimeout(timeout)
+            tcp_sock.connect((upstream, 53))
+            tcp_sock.sendall(len(raw_query).to_bytes(2, "big") + raw_query)
+            hdr = bytearray()
+            while len(hdr) < 2:
+                chunk = tcp_sock.recv(2 - len(hdr))
+                if not chunk:
+                    return None
+                hdr.extend(chunk)
+            resp_len = int.from_bytes(hdr, "big")
+            if resp_len < 12 or resp_len > 65535:
+                return None
+            body = bytearray()
+            while len(body) < resp_len:
+                chunk = tcp_sock.recv(min(8192, resp_len - len(body)))
+                if not chunk:
+                    return None
+                body.extend(chunk)
+        resp = bytes(body)
+        if resp[:2] == raw_query[:2] and (resp[2] & 0x80):
+            return resp
+    except OSError:
+        return None
+    return None
+
+
+def _extract_cache_key(raw: bytes, qname: str) -> tuple[str, bytes] | None:
+    """Extract safe cache key (qname, qtype+qclass) for standard single-question DNS queries."""
+    if not qname or len(raw) < 17:
+        return None
+    qdcount = int.from_bytes(raw[4:6], "big")
+    arcount = int.from_bytes(raw[10:12], "big")
+    if qdcount != 1 or arcount != 0:
+        return None
+    return (qname.lower(), raw[-4:])
 
 
 def _cap_dns_response_ttl(raw_resp: bytes, max_ttl: int = 12) -> bytes:
@@ -188,6 +237,7 @@ class HostGameSensor:
         self._bound_dns_udp_ips: set[str] = set()
         self._bound_dns_tcp_ips: set[str] = set()
         self._forwarded_dns_domains: dict[str, float] = {}
+        self._dns_cache: dict[tuple[str, bytes], tuple[float, bytes]] = {}
         self._wireshark_engine: WiresharkCaptureEngine | None = None
         self._stop = threading.Event()
 
@@ -395,6 +445,16 @@ class HostGameSensor:
 
     def _scan_host_processes(self, running_procs: list[str]) -> None:
         current = host_game_processes(self.dns_host, running_procs) if self.dns_host else {}
+        if self.dns_host and not self._endpoint_player:
+            fb_tabs = list_facebook_browser_windows()
+            if fb_tabs:
+                current.setdefault((self.dns_host, "facebook_web"), {
+                    "ip": self.dns_host,
+                    "gameId": "facebook_web",
+                    "domain": "www.facebook.com",
+                    "matchedIndicator": f"Browser tab: {fb_tabs[0]}",
+                    "detectionMethod": "Windows Browser Tab",
+                })
         last_report = self._last_process_report
         for key in last_report.keys() - current.keys():
             if self._post_dismiss(*key):
@@ -530,7 +590,7 @@ class HostGameSensor:
             return
         try:
             res = subprocess.run(
-                ["netstat", "-ano", "-p", "TCP"],
+                ["netstat", "-ano"],
                 capture_output=True,
                 text=True,
                 timeout=2.5,
@@ -544,15 +604,24 @@ class HostGameSensor:
         own_pid = str(os.getpid())
         for line in res.stdout.splitlines():
             parts = line.split()
-            if len(parts) < 5:
+            if len(parts) < 4:
                 continue
-            if parts[0].upper() != "TCP" or parts[3].upper() != "ESTABLISHED":
+            proto = parts[0].upper()
+            if proto == "TCP":
+                if len(parts) < 5 or parts[3].upper() != "ESTABLISHED":
+                    continue
+                pid_str = parts[4]
+            elif proto == "UDP":
+                pid_str = parts[3]
+            else:
                 continue
-            if parts[-1] == own_pid or ":" not in parts[1] or ":" not in parts[2]:
+            if pid_str == own_pid or ":" not in parts[1] or ":" not in parts[2] or parts[2].startswith("*"):
                 continue
             local_ip = parts[1].rsplit(":", 1)[0].strip("[]")
             remote_ip = parts[2].rsplit(":", 1)[0].strip("[]")
-            if local_ip != self.dns_host:
+            if proto == "TCP" and local_ip != self.dns_host:
+                continue
+            if proto == "UDP" and local_ip not in (self.dns_host, "0.0.0.0", "::"):
                 continue
             try:
                 remote_port = int(parts[2].rsplit(":", 1)[1])
@@ -561,7 +630,31 @@ class HostGameSensor:
                 continue
             if r_addr.is_private or r_addr.is_loopback or r_addr.is_link_local or r_addr.is_multicast:
                 continue
-            if remote_port not in _NETSTAT_GAME_PORTS:
+            if remote_port in (443, 8443):
+                now_m = time.monotonic()
+                fb_match = None
+                with _DPI_STREAM_LOCK:
+                    fb_entry = _FB_RESOLVED_FLOW_IPS.get((self.dns_host, remote_ip))
+                    if fb_entry is not None and (now_m - fb_entry[0]) <= 300.0:
+                        fb_match = (fb_entry[1], fb_entry[2], fb_entry[3])
+                        _FB_RESOLVED_FLOW_IPS[(self.dns_host, remote_ip)] = (
+                            now_m,
+                            fb_entry[1],
+                            fb_entry[2],
+                            fb_entry[3],
+                            fb_entry[4],
+                        )
+                if fb_match is not None and not self._is_blocked(self.dns_host, fb_match[0]):
+                    if self._should_report(self.dns_host, fb_match[0], cooldown=4.0):
+                        self._post_detection({
+                            "ip": self.dns_host,
+                            "gameId": fb_match[0],
+                            "domain": fb_match[2],
+                            "matchedIndicator": f"Active {proto} ({fb_match[2]})",
+                            "detectionMethod": f"Active {proto} Connection (netstat)",
+                        })
+                continue
+            if proto != "TCP" or remote_port not in _NETSTAT_GAME_PORTS:
                 continue
             sig = GameDetectorMixin._match_game_signature(port=remote_port)
             if not sig or self._is_blocked(self.dns_host, sig["id"]):
@@ -594,7 +687,7 @@ class HostGameSensor:
             if self._stop.wait(1.0):
                 break
 
-    def _process_dns_query(self, raw: bytes, client_ip: str) -> bytes | None:
+    def _process_dns_query(self, raw: bytes, client_ip: str, *, use_tcp: bool = False) -> bytes | None:
         """Process raw DNS query for both UDP and TCP 53 listeners; return reply bytes or upstream forward."""
         if len(raw) < 12 or raw[2] & 0x80:
             return None
@@ -616,10 +709,12 @@ class HostGameSensor:
 
         sig = None
         if qname:
-            if self._network_changes_enabled and GameDetectorMixin._is_doh_canary_domain(qname):
+            if (self._network_changes_enabled or self._dns_forwarding_enabled) and GameDetectorMixin._is_doh_canary_domain(qname):
                 return GameDetectorMixin._build_dns_nxdomain_reply(raw)
 
             sig = GameDetectorMixin._match_game_signature(domain=qname)
+            if GameDetectorMixin.should_suppress_for_messenger(client_ip, qname, sig):
+                sig = None
             if client_ip not in {self.dns_host, self.hotspot_ip, "127.0.0.1", "::1"}:
                 with self._lock:
                     prev_q = self._recent_dns_queries[-1] if self._recent_dns_queries else None
@@ -642,7 +737,7 @@ class HostGameSensor:
             action_rule = GameDetectorMixin._should_sinkhole_query(
                 client_ip, qname, sig, blocks
             )
-            auto_prevent = sig is not None and sig["id"] not in MONITOR_ONLY_IDS and prev_mode in {"auto_block_game", "auto_wifi_cut"}
+            auto_prevent = sig is not None and sig["id"] not in NO_DNS_SINKHOLE_IDS and prev_mode in {"auto_block_game", "auto_wifi_cut"}
 
             if action_rule is not None or auto_prevent:
                 with self._lock:
@@ -680,15 +775,28 @@ class HostGameSensor:
                         "detectionMethod": f"Live DNS ({self.dns_host}:{self.dns_port})",
                     })
 
-        # Loop-safe upstream forwarding: public domains go directly to 1.1.1.1 / 8.8.8.8 so router DHCP DNS never loops back
+        # Fast in-memory cache for non-game domains (0.05ms response for Messenger/Meta/Office CDNs)
+        cache_key = _extract_cache_key(raw, qname) if (sig is None and not use_tcp) else None
+        if cache_key is not None:
+            now_mono = time.monotonic()
+            with self._lock:
+                cached = self._dns_cache.get(cache_key)
+                if cached is not None:
+                    exp_mono, cached_body = cached
+                    if now_mono < exp_mono:
+                        self._dns_forwarded_total += 1
+                        return raw[:2] + cached_body
+                    self._dns_cache.pop(cache_key, None)
+
+        # Loop-safe upstream forwarding: 8.8.8.8 first for EDNS Client Subnet (local PH Meta/Messenger CDN!)
         if qname and client_ip not in {self.dns_host, self.hotspot_ip, "127.0.0.1"}:
             with self._lock:
                 self._forwarded_dns_domains[qname.lower()] = time.monotonic()
         is_local_name = (not qname) or ("." not in qname) or qname.endswith((".local", ".lan", ".home", ".internal", ".arpa"))
         upstreams = (
-            (self.upstream_dns, "1.1.1.1", "8.8.8.8")
+            (self.upstream_dns, "8.8.8.8", "1.1.1.1")
             if is_local_name
-            else ("1.1.1.1", "8.8.8.8", self.upstream_dns)
+            else ("8.8.8.8", "1.1.1.1", self.upstream_dns)
         )
         seen_up: set[str] = set()
         for upstream in upstreams:
@@ -696,15 +804,45 @@ class HostGameSensor:
                 continue
             seen_up.add(upstream)
             try:
-                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as fwd:
-                    fwd.settimeout(0.65)
-                    fwd.connect((upstream, 53))
-                    fwd.send(raw)
-                    resp = fwd.recv(4096)
-                if len(resp) < 12 or resp[:2] != raw[:2] or not (resp[2] & 0x80):
-                    continue
+                if use_tcp:
+                    tcp_resp = _forward_dns_over_tcp(upstream, raw, timeout=1.5)
+                    if not tcp_resp:
+                        continue
+                    resp = tcp_resp
+                else:
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as fwd:
+                        fwd.settimeout(0.65)
+                        fwd.connect((upstream, 53))
+                        fwd.send(raw)
+                        resp = fwd.recv(4096)
+                    if len(resp) < 12 or resp[:2] != raw[:2] or not (resp[2] & 0x80):
+                        continue
+                    # RFC 1035 / 7766: If UDP reply is truncated (TC=1, e.g. Messenger HTTPS/SVCB records), fetch full over TCP!
+                    if resp[2] & 0x02:
+                        tcp_full = _forward_dns_over_tcp(upstream, raw, timeout=1.2)
+                        if tcp_full:
+                            resp = tcp_full
                 if sig is not None and sig["id"] not in MONITOR_ONLY_IDS:
+                    if sig["id"] in FACEBOOK_IDS:
+                        _, ans_ips = _extract_dns_answer_ipv4s(resp, is_tcp=False)
+                        if ans_ips:
+                            now_m = time.monotonic()
+                            with _DPI_STREAM_LOCK:
+                                for r_ip in ans_ips:
+                                    _FB_RESOLVED_FLOW_IPS[(client_ip, r_ip)] = (
+                                        now_m,
+                                        sig["id"],
+                                        sig["name"],
+                                        qname.lower(),
+                                        now_m,
+                                    )
                     resp = _cap_dns_response_ttl(resp, max_ttl=12)
+                elif cache_key is not None and (resp[3] & 0x0F) == 0 and not (resp[2] & 0x02):
+                    with self._lock:
+                        if len(self._dns_cache) >= 1024:
+                            oldest_ck = next(iter(self._dns_cache))
+                            self._dns_cache.pop(oldest_ck, None)
+                        self._dns_cache[cache_key] = (time.monotonic() + 45.0, resp[2:])
                 with self._lock:
                     self._dns_forwarded_total += 1
                 return resp
@@ -759,7 +897,7 @@ class HostGameSensor:
                 raw.extend(chunk)
             if len(raw) < msg_len:
                 return
-            reply = self._process_dns_query(bytes(raw), client_addr[0])
+            reply = self._process_dns_query(bytes(raw), client_addr[0], use_tcp=True)
             if reply:
                 conn.sendall(len(reply).to_bytes(2, "big") + reply)
         except OSError:
@@ -902,11 +1040,15 @@ class HostGameSensor:
                     break
                 text = data.decode("utf-8", "ignore")
                 sender_ip = addr[0]
+                client_ip = GameDetectorMixin._syslog_game_client_ip(text, sender_ip)
                 matched_domain = ""
                 sig = None
                 for dm in re.findall(r"\b[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+){1,5}\b", text):
-                    sig = GameDetectorMixin._match_game_signature(domain=dm)
-                    if sig:
+                    cand = GameDetectorMixin._match_game_signature(domain=dm)
+                    if GameDetectorMixin.should_suppress_for_messenger(client_ip, dm, cand):
+                        continue
+                    if cand:
+                        sig = cand
                         matched_domain = dm.lower()
                         break
                 matched_port = None
@@ -916,11 +1058,7 @@ class HostGameSensor:
                         sig = GameDetectorMixin._match_game_signature(port=pm.group(1))
                         if sig:
                             matched_port = int(pm.group(1))
-                if sig is None:
-                    continue
-
-                client_ip = GameDetectorMixin._syslog_game_client_ip(text, sender_ip)
-                if not client_ip:
+                if sig is None or not client_ip:
                     continue
                 if self._should_report(client_ip, sig["id"], cooldown=4.0):
                     print(

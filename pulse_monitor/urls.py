@@ -38,7 +38,7 @@ urlpatterns = [
     re_path(r"^devices/?$", device_pages.inventory),
     path("devices/form/", device_pages.device_form),
     re_path(r"^$", RequestHandler.as_view(http_method_names=["get"]), name="dashboard"),
-    re_path(r"^(?P<section>overview|triage|topology|internet|router|alerts|ping|nmap|toolkit|gaming)/?$", workspace),
+    re_path(r"^(?P<section>overview|triage|topology|internet|router|alerts|ping|nmap|toolkit|gaming|facebook)/?$", workspace),
 ]
 
 
@@ -49,6 +49,7 @@ def register(pattern, methods, *, resource=False):
 
 for route in (
     "api/alerts",
+    "api/boot-status",
     "api/devices/history",
     "api/events",
     "api/gaming/activity",
@@ -119,6 +120,7 @@ for route in (
     "api/gaming/wireshark/analyze",
     "api/gaming/wireshark/config",
     "api/isp/probe",
+    "api/network/bootstrap",
     "api/network/discover",
     "api/network/events/clear",
     "api/network/import-devices",

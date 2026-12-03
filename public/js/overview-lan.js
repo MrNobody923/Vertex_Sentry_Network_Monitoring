@@ -306,6 +306,7 @@ function renderOverviewAndLanCardsAndList() {
           }</div>`;
 
       const customRoleLabels = {
+        vip: 'VIP · Protected',
         staff_pc: 'Staff PC',
         mobile: 'Mobile',
         iot: 'IoT Device',
@@ -1220,7 +1221,7 @@ async function editDeviceProfile(mac, currentRole = '', currentName = '') {
   );
   if (customName === null) return;
   const roleInput = prompt(
-    'Device role tag (staff_pc, mobile, iot, guest, printer, server, ap, switch, router, gateway — leave blank to clear):',
+    'Device role tag (vip, staff_pc, mobile, iot, guest, printer, server, ap, switch, router, gateway — leave blank to clear):',
     currentRole || ''
   );
   if (roleInput === null) return;

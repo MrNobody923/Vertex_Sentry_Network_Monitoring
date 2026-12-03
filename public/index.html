@@ -18,7 +18,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
 
   <!-- Modular Stylesheets -->
-  <link rel="stylesheet" href="/css/base.css?v=20261123-audit">
+  <link rel="stylesheet" href="/css/base.css?v=20261202-dynip">
   <link rel="stylesheet" href="/css/components.css?v=20261120-coverage">
   <link rel="stylesheet" href="/css/isp-speedtest.css?v=20261118d">
   <link rel="stylesheet" href="/css/nmap-scanner.css?v=20261120a">
@@ -26,6 +26,29 @@
   <link rel="stylesheet" href="/css/modals.css?v=20261119a">
 </head>
 <body>
+  <!-- Dynamic Network IP Startup Loading Screen -->
+  <div class="app-boot-overlay" id="appBootOverlay" role="status" aria-live="polite">
+    <div class="app-boot-card">
+      <div class="app-boot-logo-wrap">
+        <span class="app-boot-logo-ring" aria-hidden="true"></span>
+        <img src="/vertex-sentry-192.png" width="54" height="54" alt="Vertex Sentry">
+      </div>
+      <h2 class="app-boot-title" id="appBootTitle">Syncing Dynamic Network IPs</h2>
+      <p class="app-boot-subtitle" id="appBootMessage">Detecting host adapter, gateway &amp; active DHCP leases across your LAN…</p>
+      <div class="app-boot-bar-track" aria-hidden="true">
+        <div class="app-boot-bar-fill" id="appBootBarFill"></div>
+      </div>
+      <div class="app-boot-chips">
+        <span class="mono-chip" id="appBootHostChip">Host: detecting…</span>
+        <span class="mono-chip" id="appBootGatewayChip">Gateway: 192.168.0.1</span>
+        <span class="mono-chip" id="appBootOnlineChip">Devices: scanning…</span>
+      </div>
+      <div class="app-boot-foot">
+        <span id="appBootPctLabel">14% · Dynamic DHCP Mode</span>
+        <button type="button" class="btn btn-secondary btn-xs" id="btnSkipBootOverlay" onclick="dismissBootOverlay()">Skip to dashboard →</button>
+      </div>
+    </div>
+  </div>
   <a class="skip-link" href="#mainContent" onclick="event.preventDefault(); document.getElementById('mainContent').focus()">Skip to main content</a>
   <div class="layout">
     <div class="mobile-nav-backdrop" id="mobileNavBackdrop" onclick="closeMobileSidebar(true)"></div>
@@ -99,6 +122,13 @@
             Game Detector
           </span>
           <span class="side-badge cyan" id="sideBadgeGaming">0</span>
+        </a>
+        <a href="#facebook" data-nav="facebook" onclick="navigateSidebar('facebook', event)">
+          <span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"></path></svg>
+            Facebook Detector
+          </span>
+          <span class="side-badge cyan" id="sideBadgeFacebook">0</span>
         </a>
         <div class="label nav-group-label">Diagnostics</div>
         <a href="#toolkit" data-nav="toolkit" onclick="navigateSidebar('toolkit', event)">
@@ -189,6 +219,7 @@
               <span id="liveStatusText">Connecting</span>
             </div>
             <time id="telemetryUpdatedAt" hidden></time>
+            <button type="button" class="telemetry-refresh" id="btnSyncDynamicIps" onclick="syncDynamicIpsNow()" title="Sweep subnet and update all reassigned dynamic DHCP IPs">Sync dynamic IPs</button>
             <button type="button" class="telemetry-refresh" id="btnRefreshDashboard" onclick="refreshDashboardManually()">Refresh data</button>
             <span id="dashboardRefreshFeedback" role="status"></span>
           </div>
@@ -2344,6 +2375,139 @@
       </div>
     </section>
 
+    <!-- DEDICATED FACEBOOK APP & WEBSITE DETECTOR SECTION (MESSENGER EXCLUDED) -->
+    <section class="glass-card" id="facebookSection" style="display: none;">
+      <div class="card-header game-header">
+        <div class="card-title-group">
+          <div class="card-icon" style="background: rgba(59, 130, 246, 0.16); color: #60a5fa;" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"/></svg>
+          </div>
+          <div>
+            <div class="game-title-row">
+              <h2>Facebook Activity Detector</h2>
+              <span class="status-pill online" id="facebookStatusBadge">No active sessions</span>
+              <span class="status-pill online" title="Messenger app, messenger.com, MQTT chat/calls, and shared Messenger photo CDNs are strictly excluded">💬 Messenger Excluded</span>
+            </div>
+            <p class="game-subtitle">Detects Facebook App &amp; Facebook Website usage in real time across Wi-Fi &amp; LAN devices — Messenger App &amp; Website are excluded.</p>
+          </div>
+        </div>
+
+        <div class="game-header-actions">
+          <button type="button" class="btn btn-primary" id="btnScanFacebook" onclick="runFacebookScan()">
+            Refresh Connected Devices
+          </button>
+          <button type="button" class="btn btn-secondary" id="btnFacebookNotify" onclick="requestGameNotificationPermission()" aria-describedby="facebookNotifyStatus">
+            Enable desktop alerts
+          </button>
+          <button type="button" class="btn btn-secondary" onclick="clearFacebookActivity()">
+            Clear Facebook History
+          </button>
+        </div>
+      </div>
+
+      <p class="game-notify-status" id="facebookNotifyStatus" role="status"></p>
+      <div class="game-kpi-strip">
+        <div class="kpi-card">
+          <div class="kpi-top"><span class="kpi-label">Live Facebook Sessions</span><span class="game-kpi-tag">LIVE</span></div>
+          <strong class="kpi-value amber" id="fbStatActive">0</strong>
+          <small class="kpi-sub">Devices actively using Facebook right now</small>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-top"><span class="kpi-label">App vs Website</span><span class="game-kpi-tag">SPLIT</span></div>
+          <strong class="kpi-value cyan game-kpi-ellipsis" id="fbStatSplit">0 App · 0 Web</strong>
+          <small class="kpi-sub" id="fbStatSplitSub">Active Facebook App vs Browser sessions</small>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-top"><span class="kpi-label">Total Detections</span><span class="game-kpi-tag">LOG</span></div>
+          <strong class="kpi-value" id="fbStatTotal">0</strong>
+          <small class="kpi-sub">Recorded Facebook App &amp; Website hits</small>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-top"><span class="kpi-label">Most Active Zone</span><span class="game-kpi-tag">AP</span></div>
+          <strong class="kpi-value green game-kpi-ellipsis" id="fbStatTopZone">No traffic yet</strong>
+          <small class="kpi-sub">Connected router or Wi-Fi AP</small>
+        </div>
+      </div>
+
+      <div class="game-telemetry-deck">
+        <div class="game-deck-card" id="fbSensorStatusBar">
+          <div class="game-deck-head">
+            <div class="game-deck-badges">
+              <span class="status-pill online" id="fbSensorPulseBadge">Checking Sensor</span>
+              <span class="status-pill online" id="fbCaptureBadge">Checking DPI</span>
+            </div>
+            <div class="game-deck-actions">
+              <button type="button" class="btn btn-secondary btn-xs" id="btnFbSetupRouterDns" onclick="configureRouterGameDns()" style="display:none;">
+                Setup Router Wi-Fi DNS
+              </button>
+            </div>
+          </div>
+          <div class="game-deck-meta" id="fbSensorTelemetryLine">
+            Monitoring Live DNS (53), QUIC HTTP/3 (UDP 443), TLS 1.3 SNI (TCP 443), Windows Facebook.exe, and Android com.facebook.katana...
+          </div>
+          <div class="game-deck-sub" id="fbCoverageHintLine">
+            Facebook App matches <code>b-graph.facebook.com</code>, <code>b-api.facebook.com</code>, <code>lookaside.facebook.com</code>, <code>graph-video.facebook.com</code> &amp; <code>com.facebook.katana</code> · Facebook Website matches <code>facebook.com</code>, <code>web.facebook.com</code>, <code>m.facebook.com</code>, <code>gateway.facebook.com</code> &amp; <code>fb.watch</code>.
+          </div>
+        </div>
+
+        <div class="game-deck-card">
+          <div class="game-deck-head">
+            <div class="game-deck-badges">
+              <h3>Messenger Isolation &amp; QUIC DPI</h3>
+              <span class="status-pill online">Active · 12s SSO + HTTP/3</span>
+            </div>
+          </div>
+          <div class="game-deck-meta">
+            Decrypts RFC 9001 QUIC Initial (<code>UDP 443</code>) &amp; split Post-Quantum TLS 1.3 ClientHellos while strictly ignoring <code>messenger.com</code>, <code>orcart.facebook.com</code>, <code>Messenger.exe</code>, <code>com.facebook.orca</code>, and shared photo CDNs (<code>fbcdn.net</code> / <code>fbsbx.com</code>).
+          </div>
+          <div class="game-deck-sub">
+            Shared Meta SSO domains are never DNS-sinkholed so company Messenger chats, voice/video calls, and photo attachments always load smoothly.
+          </div>
+        </div>
+      </div>
+
+      <div id="facebookScanResultBanner" style="display: none; margin-bottom: 14px;"></div>
+      <div id="activeFacebookLivePanel" style="display: none; margin-bottom: 14px;"></div>
+      <div id="facebookBlocksPanel" style="display: none; margin-bottom: 14px;"></div>
+
+      <div class="game-table-shell">
+        <div class="game-table-toolbar">
+          <div class="filter-tab-pills" id="facebookFilterTabs">
+            <button type="button" class="filter-tab active" data-fb-filter="active" onclick="setFacebookActivityFilter('active')">
+              Current Detections (<span id="fbTabActiveCount">0</span>)
+            </button>
+            <button type="button" class="filter-tab" data-fb-filter="app" onclick="setFacebookActivityFilter('app')">
+              📘 Facebook App (<span id="fbTabAppCount">0</span>)
+            </button>
+            <button type="button" class="filter-tab" data-fb-filter="web" onclick="setFacebookActivityFilter('web')">
+              🌐 Facebook Website (<span id="fbTabWebCount">0</span>)
+            </button>
+            <button type="button" class="filter-tab" data-fb-filter="blocked" onclick="setFacebookActivityFilter('blocked')">
+              Restricted (<span id="fbTabBlockedCount">0</span>)
+            </button>
+            <button type="button" class="filter-tab" data-fb-filter="all" onclick="setFacebookActivityFilter('all')">
+              All History (<span id="fbTabAllCount">0</span>)
+            </button>
+          </div>
+          <div class="game-table-right">
+            <div class="filter-search-box game-search-box">
+              <input type="text" id="facebookSearchInput" placeholder="Filter by device, IP, MAC, AP, or signal..." oninput="handleFacebookActivitySearch(this.value)">
+            </div>
+            <span class="game-table-count" id="facebookTerminalShowingCount">0 entries</span>
+          </div>
+        </div>
+
+        <div class="game-log-list" id="facebookTerminalContainer">
+          <!-- Facebook activity rows rendered here -->
+        </div>
+
+        <div class="game-table-footer">
+          <span class="live-indicator-dot" aria-hidden="true"></span>
+          <span id="facebookTerminalPromptText">Monitoring LAN devices for Facebook App &amp; Website traffic (Messenger excluded).</span>
+        </div>
+      </div>
+    </section>
+
   </main>
   </div><!-- /.workspace -->
   </div><!-- /.layout -->
@@ -2665,16 +2829,17 @@
 
   <!-- Modular Application Scripts -->
   <script src="/js/state.js?v=20261127-login"></script>
-  <script src="/js/overview-lan.js?v=20261124-accuracy"></script>
+  <script src="/js/overview-lan.js?v=20261202-dynip"></script>
   <script src="/js/alerts-router.js?v=20261123-gateway"></script>
   <script src="/js/operations.js?v=20261127-admin"></script>
   <script src="/js/isp-speedtest.js?v=20261127-admin"></script>
   <script src="/js/charts-timeline.js?v=20261124-livegame"></script>
   <script src="/js/nmap-scanner.js?v=20261120b"></script>
   <script src="/js/topology.js?v=20261120-controls"></script>
-  <script src="/js/game-detector.js?v=20261124-accuracy"></script>
+  <script src="/js/game-detector.js?v=20261203-fblive2"></script>
+  <script src="/js/facebook-detector.js?v=20261203-fblive2"></script>
   <script src="/js/modals-tools.js?v=20261120-port-check"></script>
-  <script src="/js/app.js?v=20261124-livegame"></script>
+  <script src="/js/app.js?v=20261203-fblive2"></script>
 </body>
 </html>
 

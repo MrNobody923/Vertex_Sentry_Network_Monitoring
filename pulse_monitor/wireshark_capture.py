@@ -125,145 +125,18 @@ def build_wireshark_display_filter(game_signatures: list[dict] | None = None) ->
     return " or ".join(clauses) if clauses else "dns or tls.handshake.type == 1"
 
 
-def extract_dns_qname_payload(payload: bytes, is_tcp: bool = False) -> str:
-    """Extract the queried DNS hostname cleanly from raw UDP/TCP DNS payload."""
-    if not payload or len(payload) < 12:
-        return ""
-    if is_tcp and len(payload) >= 14:
-        try:
-            tcp_len = struct.unpack("!H", payload[:2])[0]
-            if tcp_len == len(payload) - 2:
-                payload = payload[2:]
-        except struct.error:
-            return ""
-    if len(payload) < 12:
-        return ""
-    try:
-        qdcount = struct.unpack("!H", payload[4:6])[0]
-    except struct.error:
-        return ""
-    if qdcount < 1 or qdcount > 16:
-        return ""
-    pos = 12
-    labels: list[str] = []
-    total_len = 0
-    while pos < len(payload) and len(labels) < 20:
-        length = payload[pos]
-        if length == 0:
-            break
-        if length >= 0xC0 or length > 63:
-            return ""
-        pos += 1
-        if pos + length > len(payload):
-            return ""
-        lbl = payload[pos : pos + length].decode("ascii", "ignore").lower()
-        if not lbl:
-            return ""
-        labels.append(lbl)
-        total_len += len(lbl) + 1
-        if total_len > 253:
-            return ""
-        pos += length
-    if not labels:
-        return ""
-    qname = ".".join(labels).strip(".")
-    if qname.endswith((".in-addr.arpa", ".ip6.arpa")):
-        return ""
-    return qname
-
-
-def extract_tls_sni(payload: bytes) -> str:
-    """Extract Server Name Indication (tls.handshake.extensions_server_name) from TLS ClientHello."""
-    if not payload or len(payload) < 48:
-        return ""
-    # TLS Handshake record (0x16), SSL 3.0 / TLS 1.x version (0x03 0x00..0x04), ClientHello (0x01)
-    if payload[0] != 0x16 or payload[1] != 0x03 or payload[5] != 0x01:
-        return ""
-    try:
-        pos = 43  # 5 record + 4 handshake header + 2 client version + 32 client random
-        if pos >= len(payload):
-            return ""
-        sess_len = payload[pos]
-        pos += 1 + sess_len
-        if pos + 2 > len(payload):
-            return ""
-        cipher_len = struct.unpack("!H", payload[pos : pos + 2])[0]
-        pos += 2 + cipher_len
-        if pos >= len(payload):
-            return ""
-        comp_len = payload[pos]
-        pos += 1 + comp_len
-        if pos + 2 > len(payload):
-            return ""
-        ext_total = struct.unpack("!H", payload[pos : pos + 2])[0]
-        pos += 2
-        end_ext = min(len(payload), pos + ext_total)
-        while pos + 4 <= end_ext:
-            ext_type, ext_len = struct.unpack("!HH", payload[pos : pos + 4])
-            pos += 4
-            ext_end = pos + ext_len
-            if ext_end > end_ext:
-                break
-            if ext_type == 0x0000 and ext_len >= 5:
-                list_len = struct.unpack("!H", payload[pos : pos + 2])[0]
-                spos = pos + 2
-                send = min(ext_end, spos + list_len)
-                while spos + 3 <= send:
-                    name_type = payload[spos]
-                    name_len = struct.unpack("!H", payload[spos + 1 : spos + 3])[0]
-                    spos += 3
-                    if spos + name_len > send:
-                        break
-                    if name_type == 0x00 and 3 <= name_len <= 253:
-                        host = payload[spos : spos + name_len].decode("ascii", "ignore").strip().lower()
-                        if re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,251}[a-z0-9]", host):
-                            return host
-                    spos += name_len
-            pos = ext_end
-    except (struct.error, IndexError):
-        return ""
-    return ""
-
-
-def extract_http_host(payload: bytes) -> str:
-    """Extract http.host header cleanly from cleartext HTTP request payloads."""
-    if not payload or len(payload) < 12:
-        return ""
-    head = payload[:1024]
-    if not head.startswith((b"GET ", b"POST ", b"HEAD ", b"PUT ", b"CONNECT ", b"OPTIONS ")):
-        return ""
-    text = head.decode("ascii", "ignore")
-    m = re.search(r"(?:^|\r\n)Host:\s*([A-Za-z0-9.-]{3,253})(?::\d+)?\s*(?:\r\n|$)", text, re.I)
-    if m:
-        return m.group(1).strip().lower()
-    return ""
-
-
-def unwrap_tzsp_packet(payload: bytes) -> tuple[bytes | None, int]:
-    """Unwrap TaZmen Sniffer Protocol (TZSP, UDP 37008) encapsulated router/AP packet frames."""
-    if not payload or len(payload) < 6 or payload[0] != 0x01:
-        return None, 1
-    try:
-        encap = struct.unpack("!H", payload[2:4])[0]
-    except struct.error:
-        return None, 1
-    # Map TZSP encap protocol to libpcap DLT (1 = Ethernet, 105 = IEEE 802.11)
-    dlt = 1 if encap == 0x0001 else (105 if encap == 0x0012 else 1)
-    pos = 4
-    for _ in range(32):
-        if pos >= len(payload):
-            return None, dlt
-        tag = payload[pos]
-        pos += 1
-        if tag == 0x00:  # Padding
-            continue
-        if tag == 0x01:  # End of tagged fields
-            return payload[pos:], dlt
-        if pos >= len(payload):
-            return None, dlt
-        tag_len = payload[pos]
-        pos += 1 + tag_len
-    return None, dlt
+from .quic_crypto import (
+    _DPI_STREAM_LOCK,
+    _FB_RESOLVED_FLOW_IPS,
+    _QUIC_CRYPTO_STREAMS,
+    _TLS_TCP_FRAGMENTS,
+    _extract_dns_answer_ipv4s,
+    extract_dns_qname_payload,
+    extract_http_host,
+    extract_quic_sni,
+    extract_tls_sni,
+    unwrap_tzsp_packet,
+)
 
 
 _RFC1918_V4 = (
@@ -454,14 +327,43 @@ def dissect_raw_packet(
     if not client_ip or client_ip in infra:
         return None
 
-    # 1. DNS Wire QNAME inspection
+    # 1. DNS Wire QNAME inspection (plus DNS Answer IP correlation for active Facebook HTTPS/QUIC flows)
     if 53 in (sport, dport):
         dns_offset = 2 if proto == 6 else 0
-        if dport != 53 or len(app_payload) <= dns_offset + 2 or app_payload[dns_offset + 2] & 0x80:
+        if len(app_payload) <= dns_offset + 2:
+            return None
+        if app_payload[dns_offset + 2] & 0x80:
+            if sport == 53 and dst_client and dst_ip not in infra:
+                ans_qname, ans_ips = _extract_dns_answer_ipv4s(app_payload, is_tcp=(proto == 6))
+                if ans_qname and ans_ips:
+                    from .game_detector import FACEBOOK_IDS, GameDetectorMixin
+                    ans_sig = _match_sig_helper(domain=ans_qname, matcher=matcher)
+                    if GameDetectorMixin.should_suppress_for_messenger(dst_ip, ans_qname, ans_sig):
+                        ans_sig = None
+                    if ans_sig and ans_sig.get("id") in FACEBOOK_IDS:
+                        now_m = time.monotonic()
+                        with _DPI_STREAM_LOCK:
+                            if len(_FB_RESOLVED_FLOW_IPS) > 512:
+                                stale = [k for k, v in _FB_RESOLVED_FLOW_IPS.items() if (now_m - v[0]) > 300.0]
+                                for k in stale:
+                                    _FB_RESOLVED_FLOW_IPS.pop(k, None)
+                            for r_ip in ans_ips:
+                                _FB_RESOLVED_FLOW_IPS[(dst_ip, r_ip)] = (
+                                    now_m,
+                                    ans_sig["id"],
+                                    ans_sig["name"],
+                                    ans_qname,
+                                    now_m,
+                                )
+            return None
+        if dport != 53:
             return None
         qname = extract_dns_qname_payload(app_payload, is_tcp=(proto == 6))
         if qname:
+            from .game_detector import GameDetectorMixin
             sig = _match_sig_helper(domain=qname, matcher=matcher)
+            if GameDetectorMixin.should_suppress_for_messenger(client_ip, qname, sig):
+                sig = None
             if sig:
                 return {
                     "tsEpoch": ts_epoch,
@@ -480,23 +382,118 @@ def dissect_raw_packet(
                 }
         return None
 
-    # 2. TLS ClientHello SNI inspection (captures encrypted HTTPS game sessions)
-    if proto == 6 and dport in (443, 8443) and len(app_payload) >= 48 and app_payload[0] == 0x16:
-        sni = extract_tls_sni(app_payload)
-        if sni:
-            sig = _match_sig_helper(domain=sni, matcher=matcher)
+    # 2. TLS ClientHello SNI inspection (with 2-segment Post-Quantum ML-KEM ClientHello reassembly)
+    if proto == 6 and dport in (443, 8443) and app_payload:
+        tls_buf = b""
+        flow_k = (src_ip, sport, dst_ip, dport)
+        now_m = time.monotonic()
+        if len(app_payload) >= 48 and app_payload[0] == 0x16 and app_payload[1] == 0x03 and app_payload[5] == 0x01:
+            rec_len = struct.unpack("!H", app_payload[3:5])[0] + 5
+            tls_buf = app_payload
+            if rec_len > len(app_payload) and rec_len <= 4096:
+                with _DPI_STREAM_LOCK:
+                    if len(_TLS_TCP_FRAGMENTS) > 256:
+                        stale = [k for k, v in _TLS_TCP_FRAGMENTS.items() if (now_m - v[0]) > 3.0]
+                        for k in stale:
+                            _TLS_TCP_FRAGMENTS.pop(k, None)
+                    _TLS_TCP_FRAGMENTS[flow_k] = (now_m, rec_len, app_payload)
+        else:
+            with _DPI_STREAM_LOCK:
+                frag = _TLS_TCP_FRAGMENTS.get(flow_k)
+                if frag and (now_m - frag[0]) <= 3.0:
+                    combined = frag[2] + app_payload
+                    if len(combined) >= frag[1] or len(combined) >= 4096:
+                        _TLS_TCP_FRAGMENTS.pop(flow_k, None)
+                    else:
+                        _TLS_TCP_FRAGMENTS[flow_k] = (now_m, frag[1], combined)
+                    tls_buf = combined[:4096]
+        if tls_buf:
+            sni = extract_tls_sni(tls_buf)
+            if sni:
+                with _DPI_STREAM_LOCK:
+                    _TLS_TCP_FRAGMENTS.pop(flow_k, None)
+                from .game_detector import FACEBOOK_IDS, GameDetectorMixin
+                sig = _match_sig_helper(domain=sni, matcher=matcher)
+                if GameDetectorMixin.should_suppress_for_messenger(client_ip, sni, sig):
+                    sig = None
+                if sig:
+                    if sig.get("id") in FACEBOOK_IDS and remote_ip:
+                        with _DPI_STREAM_LOCK:
+                            _FB_RESOLVED_FLOW_IPS[(client_ip, remote_ip)] = (now_m, sig["id"], sig["name"], sni, now_m)
+                    return {
+                        "tsEpoch": ts_epoch,
+                        "ip": client_ip,
+                        "remoteIp": remote_ip,
+                        "gameId": sig["id"],
+                        "gameName": sig["name"],
+                        "domain": sni,
+                        "port": dport,
+                        "protocol": "TLS SNI",
+                        "matchedIndicator": f"TLS SNI: {sni}",
+                        "detectionMethod": "Wireshark TLS SNI",
+                        "srcIp": src_ip,
+                        "dstIp": dst_ip,
+                    }
+
+    # 2b. QUIC / HTTP/3 Client Initial SNI inspection (UDP 443 / 8443 — Chrome, Edge, Facebook Mobile App)
+    if proto == 17 and dport in (443, 8443) and len(app_payload) >= 48 and (app_payload[0] & 0xC0) == 0xC0:
+        quic_sni = extract_quic_sni(app_payload)
+        if quic_sni:
+            from .game_detector import FACEBOOK_IDS, GameDetectorMixin
+            sig = _match_sig_helper(domain=quic_sni, matcher=matcher)
+            if GameDetectorMixin.should_suppress_for_messenger(client_ip, quic_sni, sig):
+                sig = None
             if sig:
+                if sig.get("id") in FACEBOOK_IDS and remote_ip:
+                    now_m = time.monotonic()
+                    with _DPI_STREAM_LOCK:
+                        _FB_RESOLVED_FLOW_IPS[(client_ip, remote_ip)] = (now_m, sig["id"], sig["name"], quic_sni, now_m)
                 return {
                     "tsEpoch": ts_epoch,
                     "ip": client_ip,
                     "remoteIp": remote_ip,
                     "gameId": sig["id"],
                     "gameName": sig["name"],
-                    "domain": sni,
+                    "domain": quic_sni,
                     "port": dport,
-                    "protocol": "TLS SNI",
-                    "matchedIndicator": f"TLS SNI: {sni}",
-                    "detectionMethod": "Wireshark TLS SNI",
+                    "protocol": "QUIC SNI",
+                    "matchedIndicator": f"QUIC SNI: {quic_sni}",
+                    "detectionMethod": "Wireshark QUIC HTTP/3",
+                    "srcIp": src_ip,
+                    "dstIp": dst_ip,
+                }
+
+    # 2c. Active HTTPS/QUIC session keepalive for confirmed Facebook DNS/SNI endpoints
+    if dport in (443, 8443) and app_payload and remote_ip and _FB_RESOLVED_FLOW_IPS:
+        if proto == 17 or ((tcp_flags & 0x05) == 0 and (tcp_flags & 0x12) != 0x02):
+            now_m = time.monotonic()
+            refresh_hit = None
+            with _DPI_STREAM_LOCK:
+                fb_flow = _FB_RESOLVED_FLOW_IPS.get((client_ip, remote_ip))
+                if fb_flow is not None:
+                    resolved_at, fb_gid, fb_gname, fb_dom, last_emit = fb_flow
+                    if (now_m - resolved_at) <= 300.0 and (now_m - last_emit) >= 4.0:
+                        _FB_RESOLVED_FLOW_IPS[(client_ip, remote_ip)] = (
+                            now_m,
+                            fb_gid,
+                            fb_gname,
+                            fb_dom,
+                            now_m,
+                        )
+                        refresh_hit = (fb_gid, fb_gname, fb_dom)
+            if refresh_hit is not None:
+                fb_gid, fb_gname, fb_dom = refresh_hit
+                return {
+                    "tsEpoch": ts_epoch,
+                    "ip": client_ip,
+                    "remoteIp": remote_ip,
+                    "gameId": fb_gid,
+                    "gameName": fb_gname,
+                    "domain": fb_dom,
+                    "port": dport,
+                    "protocol": "QUIC SNI" if proto == 17 else "TLS SNI",
+                    "matchedIndicator": f"Active HTTPS/QUIC: {fb_dom}",
+                    "detectionMethod": "Wireshark QUIC HTTP/3" if proto == 17 else "Wireshark TLS SNI",
                     "srcIp": src_ip,
                     "dstIp": dst_ip,
                 }
@@ -505,7 +502,10 @@ def dissect_raw_packet(
     if proto == 6 and dport in (80, 8080) and app_payload:
         http_host = extract_http_host(app_payload)
         if http_host:
+            from .game_detector import GameDetectorMixin
             sig = _match_sig_helper(domain=http_host, matcher=matcher)
+            if GameDetectorMixin.should_suppress_for_messenger(client_ip, http_host, sig):
+                sig = None
             if sig:
                 return {
                     "tsEpoch": ts_epoch,
@@ -887,18 +887,22 @@ def build_wireshark_bpf_filters(game_ports: Iterable[int]) -> list[str]:
     suffix = f" or {game_terms}" if game_terms else ""
     strict = (
         "(port 53 or tcp port 853 or udp port 37008 or tcp port 80 or tcp port 8080 "
+        "or (udp port 443 and udp[8:1] >= 0xc0) or (udp port 8443 and udp[8:1] >= 0xc0) "
+        "or (ip and udp dst port 443 and ip[2:2] <= 320) "
         "or (ip and (tcp port 443 or tcp port 8443) and tcp[((tcp[12:1] & 0xf0) >> 2):1] = 0x16) "
+        "or (ip and tcp dst port 443 and ip[2:2] <= 900 and ((tcp[13] & 0x18) = 0x18)) "
         "or (ip6 proto 6 and (tcp port 443 or tcp port 8443) and ip6[(40 + ((ip6[52:1] & 0xf0) >> 2)):1] = 0x16)"
         f"{suffix}) and not (ip and tcp and (tcp[13] & 0x12 = 0x02))"
     )
     fallback_syn = (
         "(port 53 or tcp port 853 or udp port 37008 or tcp port 80 or tcp port 8080 "
+        "or (udp port 443 and udp[8:1] >= 0xc0) "
         "or (ip and (tcp port 443 or tcp port 8443) and tcp[((tcp[12:1] & 0xf0) >> 2):1] = 0x16) "
         "or (ip6 and (tcp port 443 or tcp port 8443))"
         f"{suffix}) and not (ip and tcp and (tcp[13] & 0x12 = 0x02))"
     )
     fallback = (
-        "port 53 or tcp port 853 or udp port 37008 or tcp port 80 or tcp port 8080 or tcp port 443 or tcp port 8443"
+        "port 53 or tcp port 853 or udp port 37008 or tcp port 80 or tcp port 8080 or tcp port 443 or tcp port 8443 or udp port 443"
         f"{suffix}"
     )
     return [strict, fallback_syn, fallback]
@@ -1150,7 +1154,7 @@ class WiresharkCaptureEngine:
             proto = str(hit.get("protocol") or "")
             if proto == "DNS":
                 self._dns_matches += 1
-            elif proto == "TLS SNI":
+            elif proto in ("TLS SNI", "QUIC SNI"):
                 self._tls_sni_matches += 1
             elif proto == "HTTP":
                 self._http_matches += 1
@@ -1358,6 +1362,8 @@ class WiresharkCaptureEngine:
                     if not src_ok or src_ip in self.infra_ips:
                         continue
                     sig = GameDetectorMixin._match_game_signature(domain=domain)
+                    if GameDetectorMixin.should_suppress_for_messenger(src_ip, domain, sig):
+                        sig = None
                     if sig:
                         proto = "DNS" if dns_q else ("TLS SNI" if tls_sni else "HTTP")
                         method = (

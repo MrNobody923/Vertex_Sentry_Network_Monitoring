@@ -81,7 +81,23 @@ class Monitor(
         self._next_device_probe: dict[str, tuple[str, float]] = {}
         self._switch_sample_lock = threading.Lock()
         self._isp_probe_lock = threading.Lock()
+        self._boot_lock = threading.Lock()
+        self._background_workers_started = False
         self._last_speedtest = 0.0
+        self._boot_status: dict = {
+            "ready": False,
+            "running": False,
+            "phase": "idle",
+            "progressPct": 0,
+            "message": "Ready to sync dynamic network addresses",
+            "onlineDevices": 0,
+            "migratedIps": 0,
+            "hostIp": None,
+            "gatewayIp": self.config.get("router", {}).get("ip", "192.168.0.1"),
+            "publicIp": None,
+            "lastSyncEpoch": 0.0,
+            "completedAt": None,
+        }
         try:
             self.refresh_inventory_identities(resolve_live=False)
         except Exception as exc:
@@ -151,6 +167,12 @@ class Monitor(
                         continue
                     previous = before.get(ip, {})
                     first_failure = result.get("connectivityState") == "DEVICE_DOWN" and previous.get("connectivityState") != "DEVICE_DOWN"
+                    if first_failure and result.get("mac") and self._background_workers_started and not self._stop.is_set():
+                        threading.Thread(
+                            target=self.refresh_live_arp_and_infra,
+                            daemon=True,
+                            name="dhcp-roam-check",
+                        ).start()
                     delay = 5 if first_failure else self.device_probe_interval(result)
                     self._next_device_probe[device_id] = (ip, time.monotonic() + delay)
                     merged[ip] = result
@@ -265,6 +287,7 @@ class Monitor(
             "topology": self.get_topology(),
             "gameActivity": self.get_game_activity(60),
             "lastDiscoveryAt": self.last_discovery_at(),
+            "bootStatus": self.get_boot_status(),
             "config": {
                 "backgroundScansEnabled": os.environ.get("PULSE_ENABLE_BACKGROUND_SCANS") == "1",
                 "routerConfig": {
@@ -273,6 +296,142 @@ class Monitor(
                 },
             },
         }
+
+    def get_boot_status(self) -> dict:
+        with self.lock:
+            status = dict(self._boot_status)
+            pub_ip = (self.isp_state.get("provider") or {}).get("publicIp")
+            if pub_ip:
+                status["publicIp"] = pub_ip
+            status["gatewayIp"] = self.config.get("router", {}).get("ip", "192.168.0.1")
+        return status
+
+    def _update_boot_status(self, **updates) -> dict:
+        with self.lock:
+            self._boot_status.update(updates)
+        snap = self.get_boot_status()
+        self.broadcast("boot_progress", snap)
+        return snap
+
+    def trigger_dynamic_ip_sync(self, *, force: bool = False, blocking: bool = False) -> dict:
+        with self._boot_lock:
+            cur = self.get_boot_status()
+            if cur["running"]:
+                return cur
+            if (
+                not force
+                and cur["ready"]
+                and (time.monotonic() - float(cur.get("lastSyncEpoch") or 0.0)) < 120.0
+            ):
+                return cur
+            self._update_boot_status(
+                running=True,
+                ready=False,
+                phase="adapter",
+                progressPct=14,
+                message="Detecting host adapter, gateway & dynamic WAN IP…",
+            )
+        if blocking:
+            self._run_dynamic_ip_bootstrap()
+            return self.get_boot_status()
+        threading.Thread(
+            target=self._run_dynamic_ip_bootstrap,
+            daemon=True,
+            name="dynamic-ip-bootstrap",
+        ).start()
+        return self.get_boot_status()
+
+    def _run_dynamic_ip_bootstrap(self) -> None:
+        try:
+            gw_ip = str(self.config.get("router", {}).get("ip") or "192.168.0.1")
+            host_ip = (
+                "127.0.0.1"
+                if self._skip_live_probe_in_test
+                else self._detect_host_lan_ip("127.0.0.1", gw_ip)
+            )
+            if not self._skip_live_probe_in_test:
+                threading.Thread(
+                    target=self.refresh_isp_identity, daemon=True, name="boot-isp-id"
+                ).start()
+            self._update_boot_status(
+                phase="dhcp_sweep",
+                progressPct=48,
+                hostIp=host_ip,
+                gatewayIp=gw_ip,
+                message=f"Sweeping dynamic DHCP subnet & resolving live MAC → IP leases (host {host_ip})…",
+            )
+            disc: dict = {}
+            try:
+                disc = self.discover_devices()
+            except RuntimeError:
+                disc = self.refresh_live_arp_and_infra()
+            except Exception as exc:
+                print(f"[monitor] Dynamic startup discovery warning: {exc}", flush=True)
+                disc = self.refresh_live_arp_and_infra()
+
+            self._update_boot_status(
+                phase="reconcile",
+                progressPct=84,
+                message="Updating monitored routers, APs, topology map & live health probes…",
+            )
+            try:
+                self.probe_all_devices()
+                fleet = self.probe_routers_fleet()
+            except Exception:
+                fleet = self.get_router_fleet()
+
+            inv = self.get_inventory()
+            online_cnt = sum(1 for item in inv if item.get("isOnline"))
+            sync_info = (disc.get("infrastructureSync") or disc.get("sync") or {}) if isinstance(disc, dict) else {}
+            migrated = int(sync_info.get("migratedIps") or sync_info.get("updated") or 0)
+            done = self._update_boot_status(
+                running=False,
+                ready=True,
+                phase="complete",
+                progressPct=100,
+                onlineDevices=online_cnt,
+                migratedIps=migrated,
+                hostIp=host_ip,
+                lastSyncEpoch=time.monotonic(),
+                completedAt=utc_now(),
+                message=(
+                    f"Dynamic IP sync complete · {online_cnt} online device(s)"
+                    + (f" · {migrated} reassigned IP(s) updated" if migrated else "")
+                ),
+            )
+            try:
+                game_activity = self.get_game_activity(60)
+            except Exception:
+                game_activity = None
+            self.broadcast(
+                "telemetry",
+                {
+                    "timestamp": utc_now(),
+                    "router": self.router_state,
+                    "routers": fleet,
+                    "isp": self.get_isp_state(),
+                    "devices": self._hydrated_devices(),
+                    "topology": self.get_topology(),
+                    "networkInventory": inv,
+                    "lastDiscoveryAt": self.last_discovery_at(),
+                    "activeAlerts": self.get_active_alerts(),
+                    "alertStats": self.get_alert_stats(),
+                    "networkEvents": self.get_events(200),
+                    "bootStatus": done,
+                    **({"gameActivity": game_activity} if game_activity is not None else {}),
+                },
+            )
+        except Exception as exc:
+            print(f"[monitor] Dynamic IP bootstrap error: {exc}", flush=True)
+            self._update_boot_status(
+                running=False,
+                ready=True,
+                phase="complete",
+                progressPct=100,
+                lastSyncEpoch=time.monotonic(),
+                completedAt=utc_now(),
+                message="Dashboard ready",
+            )
 
     def broadcast(self, event_type: str, data: dict) -> None:
         payload = {"event": event_type, "data": data}
@@ -295,6 +454,7 @@ class Monitor(
                     pass
 
     def start(self) -> None:
+        self._background_workers_started = True
         try:
             nets = ", ".join(str(n) for n in self._known_local_networks()) or "Local LAN"
             dev_count = len(self.get_devices())
@@ -328,7 +488,7 @@ class Monitor(
             target=self._game_control_expiry_loop, daemon=True, name="game-control-expiry"
         ).start()
         threading.Thread(target=self._operations_loop, daemon=True, name="incident-notifications").start()
-        threading.Thread(target=self.refresh_live_arp_and_infra, daemon=True, name="startup-arp-sync").start()
+        self.trigger_dynamic_ip_sync(force=True)
         threading.Thread(target=self._switch_ports_loop, daemon=True, name="switch-ports").start()
         if sys.platform == "win32":
             threading.Thread(
@@ -337,6 +497,7 @@ class Monitor(
         self.start_game_listeners()
 
     def stop(self) -> None:
+        self._background_workers_started = False
         self._stop.set()
 
     def _host_game_process_loop(self) -> None:
@@ -402,7 +563,7 @@ class Monitor(
             except Exception as exc:
                 print(f"[monitor] Multi-router fleet probe warning: {exc}", flush=True)
                 fleet = self.get_router_fleet()
-            if background_scans and (cycle_started - last_arp_sync) >= 30:
+            if not self._skip_live_probe_in_test and (cycle_started - last_arp_sync) >= 20:
                 last_arp_sync = cycle_started
                 try:
                     self.refresh_live_arp_and_infra()

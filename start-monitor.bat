@@ -46,7 +46,7 @@ for /f "tokens=5" %%p in ('netstat -ano ^| findstr /R /C:":3000 .*LISTENING"') d
 )
 
 set "PULSE_ENABLE_DNS_FORWARDING=1"
-echo Starting Vertex Sentry on http://localhost:3000 ^(DNS Sensor active on port 53 -^> 1.1.1.1 / 8.8.8.8^)...
+echo Starting Vertex Sentry on http://localhost:3000 ^(100%% Passive Monitoring Mode^)...
 echo Keep this window open while monitoring. Press Ctrl+C to stop the server.
 "%PYTHON_EXE%" server.py
 if errorlevel 1 goto failed

@@ -16,14 +16,23 @@ let gameTerminalUserScrolledUp = false;
 let gameTerminalHasVisibleRender = false;
 let lastGameTerminalSignature = '';
 const GAME_LAUNCHER_IDS = new Set(['steam_client', 'riot_client']);
+const FACEBOOK_DETECTION_IDS = new Set(['facebook_app', 'facebook_web']);
+
+function isFacebookDetection(gameId) {
+  return FACEBOOK_DETECTION_IDS.has(gameId);
+}
 const ANDROID_APP_DETECTION = 'Android foreground app';
 
 function isWebsiteDetection(gameId) {
   return gameId?.endsWith('_website') === true;
 }
 
-function isMonitorOnlyDetection(gameId) {
-  return GAME_LAUNCHER_IDS.has(gameId) || isWebsiteDetection(gameId);
+function isVipProtectedItem(item) {
+  return String(item?.deviceType || '').includes('VIP · Protected');
+}
+
+function isMonitorOnlyDetection(gameId, item = null) {
+  return GAME_LAUNCHER_IDS.has(gameId) || isWebsiteDetection(gameId) || isVipProtectedItem(item);
 }
 
 function isGameOpen(item) {
@@ -96,7 +105,7 @@ function updateGameNotifyButton() {
   if (status.textContent !== message) status.textContent = message;
 }
 
-function sendGameDesktopNotification(title, body, tag) {
+function sendGameDesktopNotification(title, body, tag, targetWorkspace = 'gaming') {
   return new Promise(resolve => {
     let notification;
     try {
@@ -116,7 +125,7 @@ function sendGameDesktopNotification(title, body, tag) {
     };
     notification.onclick = () => {
       window.focus();
-      navigateSidebar('gaming');
+      navigateSidebar(targetWorkspace);
       notification.close();
     };
   });
@@ -136,11 +145,13 @@ async function notifyGameOnDesktop(detection) {
     who, detection.ip && detection.ip !== who ? detection.ip : '', detection.connectedTo,
     detection.timestamp ? fmtTime(detection.timestamp) : '',
   ].filter(Boolean).join(' · ');
-  const delivery = await sendGameDesktopNotification(`${detection.gameName} ${evidence}`, body, `game-${key}`);
+  const targetWs = isFacebookDetection(detection.gameId) ? 'facebook' : 'gaming';
+  const delivery = await sendGameDesktopNotification(`${detection.gameName} ${evidence}`, body, `game-${key}`, targetWs);
   if (delivery === 'failed') {
     shownGameNotificationIds.delete(key);
     gameNotificationMessage = 'The browser could not show a game alert. Check your browser’s Windows notification settings.';
     updateGameNotifyButton();
+    if (typeof updateFacebookNotifyButton === 'function') updateFacebookNotifyButton();
   }
 }
 
@@ -162,6 +173,7 @@ async function requestGameNotificationPermission() {
   } finally {
     gameNotificationBusy = false;
     updateGameNotifyButton();
+    if (typeof updateFacebookNotifyButton === 'function') updateFacebookNotifyButton();
   }
 }
 
@@ -195,6 +207,8 @@ function scrollGameTerminalToBottom(force = false) {
 
 function gameSessionStatus(item) {
   const method = item.detectionMethod || '';
+  if (item.gameId === 'facebook_app') return isGameOpen(item) ? 'Facebook App open' : 'Facebook App';
+  if (item.gameId === 'facebook_web') return 'Facebook Web';
   if (GAME_LAUNCHER_IDS.has(item.gameId)) return 'Client running';
   if (isWebsiteDetection(item.gameId)) return 'Website signal';
   if (isGameOpen(item)) return 'App open';
@@ -236,7 +250,7 @@ function renderActiveGamesLivePanel(activeLogs) {
               </div>
             </div>
             <div class="game-row-actions">
-              ${isMonitorOnlyDetection(item.gameId) ? '' : `
+              ${isMonitorOnlyDetection(item.gameId, item) ? (isVipProtectedItem(item) ? '<span class="status-pill online">VIP · Protected</span>' : '') : `
                 <button type="button" class="btn btn-secondary btn-sm game-btn-danger" onclick="shutOffGameSession(${inlineString(item.id)}, ${inlineString(item.ip)}, ${inlineString(item.gameId)}, 'device_throttle')">Limit Bandwidth</button>
                 <button type="button" class="btn btn-secondary btn-sm game-btn-warn" onclick="shutOffGameSession(${inlineString(item.id)}, ${inlineString(item.ip)}, ${inlineString(item.gameId)}, 'device_wifi_cut')">Block Device Access</button>
               `}
@@ -273,7 +287,7 @@ function renderGameCoverage() {
   ].join(' · ');
   const catalog = document.getElementById('gameSupportedCatalog');
   if (catalog.open) {
-    const titles = [...(activity.catalog || [])].sort((a, b) => a.name.localeCompare(b.name));
+    const titles = [...(activity.catalog || [])].filter(t => !isFacebookDetection(t.id)).sort((a, b) => a.name.localeCompare(b.name));
     document.getElementById('gameSupportedRows').innerHTML = titles.length
       ? `<div class="device-list-table-wrap"><table class="device-list-table">
           <thead><tr><th scope="col">Title</th><th scope="col">Detection signals</th></tr></thead>
@@ -335,8 +349,8 @@ function renderGameCoverage() {
 
 function renderGamingSection() {
   const data = getGameActivityData();
-  const logs = data.logs || [];
-  const blocks = data.blocks || [];
+  const logs = (data.logs || []).filter(item => item && !isFacebookDetection(item.gameId));
+  const blocks = (data.blocks || []).filter(b => b && !isFacebookDetection(b.gameId));
   const summary = data.summary || {};
 
   const findRule = item =>
@@ -515,7 +529,7 @@ function renderGamingSection() {
         ? `<button type="button" class="btn btn-secondary btn-xs game-btn-restore" onclick="unblockGameRule(${inlineString(
             activeRuleMatch.id
           )})">Restore Access</button>`
-        : item.isActive ? `${isMonitorOnlyDetection(item.gameId) ? '' : `<button type="button" class="btn btn-secondary btn-xs game-btn-danger" onclick="shutOffGameSession(${inlineString(
+        : item.isActive ? `${isMonitorOnlyDetection(item.gameId, item) ? (isVipProtectedItem(item) ? '<span class="status-pill online">VIP · Protected</span>' : '') : `<button type="button" class="btn btn-secondary btn-xs game-btn-danger" onclick="shutOffGameSession(${inlineString(
             item.id
           )}, ${inlineString(item.ip)}, ${inlineString(
             item.gameId
@@ -606,10 +620,10 @@ function dismissGameToast(toastId) {
   }
 }
 
-function jumpToGamingWorkspace(toastId) {
+function jumpToGamingWorkspace(toastId, targetWorkspace = 'gaming') {
   dismissGameToast(toastId);
   if (typeof navigateSidebar === 'function') {
-    navigateSidebar('gaming');
+    navigateSidebar(targetWorkspace || 'gaming');
   }
 }
 
@@ -738,11 +752,11 @@ function showGameDetectedToast(detection) {
       </div>
       <div class="game-toast-actions">
         ${
-          isAuto || isMonitorOnlyDetection(detection.gameId)
+          isAuto || isMonitorOnlyDetection(detection.gameId, detection)
             ? ''
             : `<button type="button" class="btn btn-secondary btn-xs game-btn-danger" onclick="shutOffGameFromToast(${inlineString(toastId)}, ${inlineString(detection.id || '')}, ${inlineString(detection.ip || '')}, ${inlineString(detection.gameId || '')})">Limit Bandwidth</button>`
         }
-        <button type="button" class="btn btn-primary btn-xs" onclick="jumpToGamingWorkspace(${inlineString(toastId)})">Inspect</button>
+        <button type="button" class="btn btn-primary btn-xs" onclick="jumpToGamingWorkspace(${inlineString(toastId)}, ${inlineString(isFacebookDetection(detection.gameId) ? 'facebook' : 'gaming')})">Inspect</button>
         ${!isAuto && detection.id
           ? `<button type="button" class="btn btn-secondary btn-xs" onclick="dismissGameSession(${inlineString(detection.id)})">Dismiss session</button>`
           : ''}
@@ -822,6 +836,7 @@ async function dismissGameSession(id) {
     if (res.gameActivity) appState.gameActivity = res.gameActivity;
     dismissGameToast(`game-toast-${id}`);
     renderGamingSection();
+    if (typeof renderFacebookSection === 'function') renderFacebookSection();
     await loadInitialState();
   } catch (err) {
     alert(err.message);
@@ -829,14 +844,16 @@ async function dismissGameSession(id) {
 }
 
 async function clearGameActivity() {
-  if (!window.confirm('Clear all detected mobile/online game history?')) return;
+  if (!window.confirm('Clear all detected mobile/online game history? (Facebook history will not be affected.)')) return;
   try {
     const res = await apiJson('/api/gaming/clear', {
       method: 'POST',
-      body: JSON.stringify({})
+      body: JSON.stringify({ scope: 'games' })
     });
     if (res.gameActivity) appState.gameActivity = res.gameActivity;
+    lastGameTerminalSignature = '';
     renderGamingSection();
+    if (typeof renderFacebookSection === 'function') renderFacebookSection();
     await loadInitialState();
   } catch (err) {
     alert(err.message);
@@ -884,6 +901,7 @@ async function submitGameDeviceControl(event) {
     const result = await apiJson('/api/gaming/block', {method: 'POST', body: JSON.stringify(body)});
     applyGameActivitySnapshot(result.gameActivity);
     renderGamingSection();
+    if (typeof renderFacebookSection === 'function') renderFacebookSection();
     if (!result.success) {
       feedback.textContent = result.enforcementDetails?.setupHint || 'The router did not verify the restriction.';
       return;
@@ -909,6 +927,7 @@ async function unblockGameRule(ruleId) {
     });
     if (res.gameActivity) appState.gameActivity = res.gameActivity;
     renderGamingSection();
+    if (typeof renderFacebookSection === 'function') renderFacebookSection();
     await loadInitialState();
   } catch (err) {
     alert(err.message);
@@ -1186,7 +1205,9 @@ function applyLiveGameDetection(detection, updated = false) {
   const previous = logs.find(item => item.id === detection.id);
   if (previous && Date.parse(previous.timestamp) > Date.parse(detection.timestamp)) return;
   const nextLogs = [detection, ...logs.filter(item => item.id !== detection.id)];
-  const nextActiveCount = nextLogs.filter(item => item && item.isActive && !item.isBlocked && !item.isDismissed && !item.hintType && !item.portHint).length;
+  const isFbDet = isFacebookDetection(detection.gameId);
+  const nextActiveGameCount = nextLogs.filter(item => item && !isFacebookDetection(item.gameId) && item.isActive && !item.isBlocked && !item.isDismissed && !item.hintType && !item.portHint).length;
+  const nextActiveFbCount = nextLogs.filter(item => item && isFacebookDetection(item.gameId) && item.isActive && !item.isBlocked && !item.isDismissed && !item.hintType && !item.portHint).length;
   const nextOnlineDevices = Array.isArray(activity.onlineDevices)
     ? activity.onlineDevices.map(dev => {
         if (dev.ip !== detection.ip) return dev;
@@ -1206,15 +1227,22 @@ function applyLiveGameDetection(detection, updated = false) {
         return { ...dev, activeGames: entry };
       })
     : [];
+  const prevGameTotal = activity.summary?.totalCount ?? logs.filter(item => !isFacebookDetection(item.gameId) && !item.hintType && !item.portHint).length;
+  const prevFbTotal = activity.facebookSummary?.totalCount ?? logs.filter(item => isFacebookDetection(item.gameId) && !item.hintType && !item.portHint).length;
+  const isNewNonHint = !previous || previous.hintType || previous.portHint;
   appState.gameActivity = {
     ...activity,
     logs: nextLogs,
     onlineDevices: nextOnlineDevices,
+    facebookSummary: {
+      ...(activity.facebookSummary || {}),
+      activeCount: nextActiveFbCount,
+      totalCount: prevFbTotal + (isFbDet && isNewNonHint ? 1 : 0)
+    },
     summary: {
       ...activity.summary,
-      activeCount: nextActiveCount,
-      totalCount: (activity.summary?.totalCount ?? logs.filter(item => !item.hintType && !item.portHint).length)
-        + (!previous || previous.hintType || previous.portHint ? 1 : 0)
+      activeCount: nextActiveGameCount,
+      totalCount: prevGameTotal + (!isFbDet && isNewNonHint ? 1 : 0)
     }
   };
   if (!updated && !seenActiveSessionIds.has(detection.id)) showGameDetectedToast(detection);
@@ -1226,7 +1254,8 @@ function applyEndedGameSessions(sessionIds) {
   const ended = new Set(sessionIds);
   gameActivityRevision += 1;
   const nextLogs = (activity.logs || []).map(item => ended.has(item.id) ? {...item, isActive: false} : item);
-  const nextActiveCount = nextLogs.filter(item => item && item.isActive && !item.isBlocked && !item.isDismissed && !item.hintType && !item.portHint).length;
+  const nextActiveGameCount = nextLogs.filter(item => item && !isFacebookDetection(item.gameId) && item.isActive && !item.isBlocked && !item.isDismissed && !item.hintType && !item.portHint).length;
+  const nextActiveFbCount = nextLogs.filter(item => item && isFacebookDetection(item.gameId) && item.isActive && !item.isBlocked && !item.isDismissed && !item.hintType && !item.portHint).length;
   const nextOnlineDevices = Array.isArray(activity.onlineDevices)
     ? activity.onlineDevices.map(dev => ({
         ...dev,
@@ -1237,9 +1266,13 @@ function applyEndedGameSessions(sessionIds) {
     ...activity,
     logs: nextLogs,
     onlineDevices: nextOnlineDevices,
+    facebookSummary: {
+      ...(activity.facebookSummary || {}),
+      activeCount: nextActiveFbCount
+    },
     summary: {
       ...activity.summary,
-      activeCount: nextActiveCount
+      activeCount: nextActiveGameCount
     }
   };
 }
@@ -1247,8 +1280,12 @@ function applyEndedGameSessions(sessionIds) {
 async function refreshGameActivityAuto(force = false) {
   if (gameAutoPollInFlight) return;
   const gSection = document.getElementById('gamingSection');
-  const isViewingGaming = Boolean(gSection && gSection.style.display !== 'none');
-  if (!force && gameEventStreamConnected && (document.hidden || !isViewingGaming)) return;
+  const fSection = document.getElementById('facebookSection');
+  const isViewingActivity = Boolean(
+    (gSection && gSection.style.display !== 'none') ||
+    (fSection && fSection.style.display !== 'none')
+  );
+  if (!force && gameEventStreamConnected && (document.hidden || !isViewingActivity)) return;
 
   gameAutoPollInFlight = true;
   const revision = gameActivityRevision;
@@ -1257,6 +1294,7 @@ async function refreshGameActivityAuto(force = false) {
     if (revision === gameActivityRevision) {
       applyGameActivitySnapshot(activity);
       renderGamingSection();
+      if (typeof renderFacebookSection === 'function') renderFacebookSection();
     }
   } catch (_) {
   } finally {

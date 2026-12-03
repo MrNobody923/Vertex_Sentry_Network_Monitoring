@@ -588,6 +588,7 @@ class StorageMixin:
         updated_count = 0
         removed_placeholders = 0
         authorized_macs: list[str] = []
+        ip_migrations: list[tuple[str, str, str]] = []
 
         def _is_auto_name(name_val: str) -> bool:
             return any(
@@ -637,6 +638,9 @@ class StorageMixin:
                         and not any(d.get("ip") == live_ip for d in self.config.get("devices", []) if d is not dev)
                     ):
                         removed_ips.add(dev_ip)
+                        if dev_ip and dev_ip in str(dev.get("name") or ""):
+                            dev["name"] = str(dev["name"]).replace(dev_ip, live_ip)
+                        ip_migrations.append((dev_id, dev_ip, live_ip))
                         dev["ip"] = live_ip
                         updated_count += 1
                 kept_devices.append(dev)
@@ -664,6 +668,7 @@ class StorageMixin:
                         old_ip = existing.get("ip")
                         existing["ip"] = cand["ip"]
                         if old_ip:
+                            ip_migrations.append((str(existing.get("id") or ""), str(old_ip), cand["ip"]))
                             self._clear_ip_state_and_alerts(old_ip)
                         if _is_auto_name(str(existing.get("name") or "")):
                             existing["name"] = cand["name"]
@@ -734,17 +739,33 @@ class StorageMixin:
             if added_count or updated_count or removed_placeholders:
                 self.save_config()
 
-        if authorized_macs:
-            with self._connect() as db:
+        with self._connect() as db:
+            if authorized_macs:
                 db.executemany(
                     "UPDATE discovered_devices SET authorized=1 WHERE mac=?",
                     [(m,) for m in authorized_macs],
                 )
+            # Keep topology_nodes IPs synchronized with MAC-tracked dynamic DHCP changes
+            for d in kept_devices:
+                did = str(d.get("id") or "")
+                dip = str(d.get("ip") or "")
+                if did and dip:
+                    db.execute(
+                        "UPDATE topology_nodes SET ip=? WHERE device_id=? AND ip!=?",
+                        (dip, did, dip),
+                    )
+            for _did, old_ip, new_ip in ip_migrations:
+                if old_ip and new_ip and old_ip != new_ip:
+                    db.execute(
+                        "UPDATE topology_nodes SET ip=? WHERE (device_id IS NULL OR device_id='') AND ip=?",
+                        (new_ip, old_ip),
+                    )
 
         return {
             "synced": len(infra_candidates),
             "added": added_count,
             "updated": updated_count,
+            "migratedIps": len(ip_migrations),
             "removedPlaceholders": removed_placeholders,
         }
 
@@ -1051,9 +1072,9 @@ class StorageMixin:
 
     _ALLOWED_PROFILE_ROLES = frozenset({
         "", "infrastructure", "router", "ap", "switch", "server",
-        "staff_pc", "mobile", "iot", "guest", "printer", "gateway",
+        "staff_pc", "mobile", "iot", "guest", "printer", "gateway", "vip",
     })
-    _NON_INFRA_PROFILE_ROLES = frozenset({"staff_pc", "mobile", "iot", "guest", "printer"})
+    _NON_INFRA_PROFILE_ROLES = frozenset({"staff_pc", "mobile", "iot", "guest", "printer", "vip"})
 
     def get_device_profiles(self) -> dict[str, dict]:
         try:

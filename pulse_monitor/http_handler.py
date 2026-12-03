@@ -284,6 +284,8 @@ class RequestHandler(View):
                 asset = "vertex-sentry-192.png" if path == "/favicon.ico" else path.lstrip("/")
                 if not self._send_static_file(asset, "image/png"):
                     self._send_error_json("Not found", 404)
+            elif path == "/api/boot-status":
+                self._send_json(mon.get_boot_status())
             elif path == "/api/status":
                 self._send_json(mon.snapshot())
             elif path == "/api/events":
@@ -716,6 +718,8 @@ class RequestHandler(View):
             self._simulate_port(mon, body)
         elif path == "/api/network/import-devices":
             self._import_devices(mon, body)
+        elif path == "/api/network/bootstrap":
+            self._send_json(mon.trigger_dynamic_ip_sync(force=bool(body.get("force"))))
         elif path == "/api/network/discover":
             self._send_json(mon.discover_devices())
         elif path == "/api/network/inventory/authorize":
@@ -782,7 +786,7 @@ class RequestHandler(View):
         elif path == "/api/gaming/scan":
             self._send_json(mon.scan_lan_for_games(include_topology_refresh=True))
         elif path == "/api/gaming/clear":
-            self._send_json(mon.clear_game_activity())
+            self._send_json(mon.clear_game_activity(str(body.get("scope") or "")))
         elif path == "/api/gaming/dismiss":
             if body.get("id"):
                 self._send_json(mon.dismiss_game_session(body.get("id", "")))

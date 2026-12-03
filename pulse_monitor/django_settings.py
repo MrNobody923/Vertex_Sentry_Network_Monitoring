@@ -4,7 +4,25 @@ import os
 import secrets
 from .config import DATA_DIR, ROOT
 
-SECRET_KEY = os.environ.get("PULSE_DJANGO_SECRET_KEY") or secrets.token_urlsafe(48)
+def _load_or_create_secret_key() -> str:
+    env_key = os.environ.get("PULSE_DJANGO_SECRET_KEY", "").strip()
+    if env_key:
+        return env_key
+    key_file = DATA_DIR / "django-secret.key"
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        if key_file.is_file():
+            saved = key_file.read_text(encoding="utf-8").strip()
+            if len(saved) >= 32:
+                return saved
+        generated = secrets.token_urlsafe(48)
+        key_file.write_text(generated, encoding="utf-8")
+        return generated
+    except OSError:
+        return secrets.token_urlsafe(48)
+
+
+SECRET_KEY = _load_or_create_secret_key()
 DEBUG = False
 ROOT_URLCONF = "pulse_monitor.urls"
 ALLOWED_HOSTS = ["localhost", "127.0.0.1", "[::1]"]

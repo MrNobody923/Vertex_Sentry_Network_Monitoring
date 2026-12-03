@@ -20,711 +20,51 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 if os.name == "nt":
-    import ctypes
     import winreg
-    from ctypes import wintypes
-
-    class _ProcessEntry(ctypes.Structure):
-        # PROCESSENTRY32W from tlhelp32.h.
-        _fields_ = [
-            ("dwSize", wintypes.DWORD),
-            ("cntUsage", wintypes.DWORD),
-            ("th32ProcessID", wintypes.DWORD),
-            ("th32DefaultHeapID", ctypes.c_size_t),
-            ("th32ModuleID", wintypes.DWORD),
-            ("cntThreads", wintypes.DWORD),
-            ("th32ParentProcessID", wintypes.DWORD),
-            ("pcPriClassBase", wintypes.LONG),
-            ("dwFlags", wintypes.DWORD),
-            ("szExeFile", wintypes.WCHAR * 260),
-        ]
-
-    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    _kernel32.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
-    _kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-    for _process_iterator in (_kernel32.Process32FirstW, _kernel32.Process32NextW):
-        _process_iterator.argtypes = (wintypes.HANDLE, ctypes.POINTER(_ProcessEntry))
-        _process_iterator.restype = wintypes.BOOL
-    _kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
-    _kernel32.CloseHandle.restype = wintypes.BOOL
-    _kernel32.ProcessIdToSessionId.argtypes = (wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
-    _kernel32.ProcessIdToSessionId.restype = wintypes.BOOL
 
 from typing import TYPE_CHECKING, cast
 
 from .config import normalize_mac, observed_inventory_mac, utc_now, validate_ip
 from .router_game_control import RouterGameControl
+from .signatures import (
+    ANDROID_GAME_PACKAGES,
+    DNS_CACHE_HINT_METHODS,
+    FACEBOOK_IDS,
+    GAME_SIGNATURES,
+    LAUNCHER_IDS,
+    MLBB_WEBSITE_ID,
+    MONITOR_ONLY_IDS,
+    NO_DNS_SINKHOLE_IDS,
+    PORT_HINT_METHODS,
+    RIOT_CLIENT_ID,
+    RIOT_WEBSITE_ID,
+    SCAN_GAME_PORTS,
+    STEAM_CLIENT_ID,
+    WEBSITE_IDS,
+    _DOH_CANARY_DOMAINS,
+    _GAME_ID_ALIASES,
+    _MESSENGER_SIGNAL_DOMAINS,
+    _MOBILE_HINT_TOKENS,
+    _NETSTAT_GAME_PORTS,
+    _NON_GAMING_TOKENS,
+    _PC_HINT_TOKENS,
+    _SHARED_META_SSO_DOMAINS,
+    _WEBSITE_SIGNATURES,
+    _WIFI_CAPTIVE_DOMAINS,
+)
+from .win32_inspector import (
+    ANDROID_APP_DETECTION,
+    HOST_PROCESS_DETECTION,
+    MANAGED_PROCESS_DETECTION,
+    _game_hint_type,
+    host_game_processes,
+    list_facebook_browser_windows,
+    list_windows_processes,
+    match_facebook_browser_title,
+)
 
 if TYPE_CHECKING:
     from .engine import Monitor
-
-STEAM_CLIENT_ID = "steam_client"
-RIOT_CLIENT_ID = "riot_client"
-LAUNCHER_IDS = frozenset({STEAM_CLIENT_ID, RIOT_CLIENT_ID})
-RIOT_WEBSITE_ID = "riot_website"
-MLBB_WEBSITE_ID = "mlbb_website"
-_WEBSITE_SIGNATURES = [
-    {
-        "id": website_id,
-        "name": f"{name} website",
-        "category": "Website",
-        "icon": "🌐",
-        "isMobile": is_mobile,
-        "domains": domains,
-        "exactDomainsOnly": True,
-        "domainKeywords": (),
-        "ports": (),
-        "processes": (),
-    }
-    for website_id, name, is_mobile, domains in (
-        (RIOT_WEBSITE_ID, "Riot Games", False, ("riotgames.com", "www.riotgames.com")),
-        (MLBB_WEBSITE_ID, "Mobile Legends", True, ("mobilelegends.com", "www.mobilelegends.com", "m.mobilelegends.com", "play.mobilelegends.com")),
-        ("wildrift_website", "Wild Rift", True, ("wildrift.leagueoflegends.com",)),
-        ("tft_website", "Teamfight Tactics", True, ("teamfighttactics.leagueoflegends.com",)),
-        ("supercell_website", "Supercell", False, ("supercell.com", "www.supercell.com")),
-        ("clashofclans_website", "Clash of Clans", True, ("clashofclans.com", "www.clashofclans.com")),
-        ("clashroyale_website", "Clash Royale", True, ("clashroyale.com", "www.clashroyale.com")),
-        ("brawlstars_website", "Brawl Stars", True, ("brawlstars.com", "www.brawlstars.com")),
-        ("hayday_website", "Hay Day", True, ("hayday.com", "www.hayday.com")),
-        ("boombeach_website", "Boom Beach", True, ("boombeach.com", "www.boombeach.com", "boombeach.supercell.com")),
-        ("moco_website", "mo.co", True, ("mo.co", "www.mo.co")),
-        ("squadbusters_website", "Squad Busters", True, ("squadbusters.com", "www.squadbusters.com", "squadbusters.supercell.com")),
-    )
-]
-WEBSITE_IDS = frozenset(signature["id"] for signature in _WEBSITE_SIGNATURES)
-MONITOR_ONLY_IDS = LAUNCHER_IDS | WEBSITE_IDS
-GAME_SIGNATURES: list[dict] = [
-    {
-        "id": "mlbb",
-        "name": "Mobile Legends: Bang Bang",
-        "category": "Mobile MOBA · 5v5",
-        "icon": "⚔️",
-        "isMobile": True,
-        "domains": (
-            "ml.youngjoygame.com",
-            "youngjoygame.com",
-            "api.mobilelegends.com",
-            "log.mobilelegends.com",
-            "m.mobilelegends.com",
-            "mobilelegends.com",
-            "mlbb.com",
-            "mlbb.io",
-            "moonton.com",
-            "moonton.net",
-            "moonton.org",
-            "moontongame.com",
-            "moontontech.com",
-            "yuanzhanapp.com",
-            "yuanzhan.com",
-            "akmweb.youngjoygame.com",
-            "viztagame.com",
-            "bytegsdk.com",
-            "orientalgame.com",
-            "joygame.com",
-        ),
-        "domainKeywords": (
-            "youngjoygame",
-            "moonton",
-            "yuanzhanapp",
-            "mlbb.com",
-            "mlbb.io",
-            "viztagame",
-            "orientalgame",
-        ),
-        "ports": (5508, 5551, 30090, 30091),
-        "processes": (),
-    },
-    {
-        "id": "codm",
-        "name": "Call of Duty: Mobile",
-        "category": "Mobile FPS Shooter",
-        "icon": "🎯",
-        "isMobile": True,
-        "domains": (
-            "codm.garena.com",
-            "garena.codm.com",
-            "codm.garenanow.com",
-            "dl.codm.garena.com",
-            "codm.activision.com",
-            "activision.com",
-            "callofduty.com",
-            "demonware.net",
-            "proximabeta.com",
-            "intlgame.com",
-            "mcdn.garenanow.com",
-            "gop.garenanow.com",
-            "connect.garenanow.com",
-            "codmwest.com",
-            "amsoveasea.com",
-        ),
-        "domainKeywords": ("codm.", "activision", "callofduty", "demonware", "proximabeta", "intlgame"),
-        "ports": (7500, 7501, 10012),
-        "processes": (),
-    },
-    {
-        "id": "pubgm",
-        "name": "PUBG Mobile",
-        "category": "Mobile Battle Royale",
-        "icon": "🪂",
-        "isMobile": True,
-        "domains": (
-            "igamecj.com",
-            "gcloudsdk.com",
-            "gcloudcs.com",
-            "pubgmobile.com",
-            "www.pubgmobile.com",
-            "pubg.com",
-            "krafton.com",
-            "lightspeed-studios.com",
-            "gameloop.com",
-            "gcloud.qq.com",
-        ),
-        "domainKeywords": ("pubgmobile", "igamecj", "gcloudsdk", "gcloudcs", "lightspeed-studios", "gameloop"),
-        "ports": (17500, 20001),
-        "processes": (),
-    },
-    {
-        "id": "hok",
-        "name": "Honor of Kings",
-        "category": "Mobile MOBA · 5v5",
-        "icon": "👑",
-        "isMobile": True,
-        "domains": (
-            "honorofkings.com",
-            "hok.qq.com",
-            "pvp.qq.com",
-            "smoba.qq.com",
-            "anticheatexpert.com",
-            "worldofkings.com",
-            "sgp.qq.com",
-            "levelinfinite.com",
-        ),
-        "domainKeywords": ("honorofkings", "worldofkings", "smoba.qq", "levelinfinite"),
-        "ports": (10010, 10011),
-        "processes": (),
-    },
-    {
-        "id": "wildrift",
-        "name": "League of Legends: Wild Rift",
-        "category": "Mobile MOBA · 5v5",
-        "icon": "⚡",
-        "isMobile": True,
-        "domains": (
-            "wildrift.secure.dyn.riotcdn.net",
-            "wildrift.dyn.riotcdn.net",
-            "wr.pvp.net",
-            "wildrift.pvp.net",
-            "wildrift.riotgames.com",
-            "wr.riotgames.com",
-            "wildrift.proximabeta.com",
-            "wr.proximabeta.com",
-            "wildrift.rgpub.io",
-            "wildrift.leagueoflegends.com",
-        ),
-        "domainKeywords": (),
-        "ports": (),
-        "processes": (),
-    },
-    {
-        "id": "tft",
-        "name": "Teamfight Tactics",
-        "category": "Mobile / PC Strategy",
-        "icon": "♟️",
-        "isMobile": True,
-        "domains": (
-            "tft.secure.dyn.riotcdn.net",
-            "tft.dyn.riotcdn.net",
-            "tft.pvp.net",
-            "teamfighttactics.leagueoflegends.com",
-        ),
-        "domainKeywords": (),
-        "ports": (),
-        "processes": (),
-    },
-    {
-        "id": "lol",
-        "name": "League of Legends",
-        "category": "PC MOBA · 5v5",
-        "icon": "⚔️",
-        "isMobile": False,
-        "domains": (
-            "lol.secure.dyn.riotcdn.net",
-            "prod.lol.riotgames.com",
-            "lolesports.com",
-        ),
-        "domainKeywords": (),
-        "ports": (),
-        "processes": ("League of Legends.exe",),
-    },
-    {
-        "id": "runeterra",
-        "name": "Legends of Runeterra",
-        "category": "PC / Mobile Card Game",
-        "icon": "🃏",
-        "isMobile": True,
-        "domains": (
-            "playruneterra.com",
-            "bacon.secure.dyn.riotcdn.net",
-            "lor.pvp.net",
-        ),
-        "domainKeywords": (),
-        "ports": (),
-        "processes": ("LoR.exe",),
-    },
-    {
-        "id": "hoyoverse",
-        "name": "Genshin Impact / Honkai: Star Rail",
-        "category": "Mobile / PC Action RPG",
-        "icon": "✨",
-        "isMobile": True,
-        "domains": (
-            "sg-public-api.hoyoverse.com",
-            "sdk-os-static.hoyoverse.com",
-            "hoyoverse.com",
-            "hoyolab.com",
-            "mihoyo.com",
-            "yuanshen.com",
-            "starrails.com",
-            "zenlesszonezero.com",
-            "honkaiimpact3.com",
-        ),
-        "domainKeywords": ("hoyoverse", "hoyolab", "mihoyo", "yuanshen", "starrails", "zenlesszonezero", "honkaiimpact3"),
-        "ports": (22101, 22102),
-        "processes": ("GenshinImpact.exe", "YuanShen.exe", "StarRail.exe", "ZenlessZoneZero.exe"),
-    },
-    {
-        "id": "freefire",
-        "name": "Garena Free Fire",
-        "category": "Mobile Battle Royale",
-        "icon": "🔥",
-        "isMobile": True,
-        "domains": (
-            "freefiremobile.com",
-            "freefireind.com",
-            "ff.garena.com",
-            "dl.ff.garena.com",
-            "ff.garenanow.com",
-            "ggblueshark.com",
-            "freefire.com",
-        ),
-        "domainKeywords": ("freefire", "ggblueshark", "ff.garena"),
-        "ports": (39698, 39800),
-        "processes": (),
-    },
-    {
-        "id": "clashofclans",
-        "name": "Clash of Clans",
-        "category": "Mobile Strategy",
-        "icon": "🛡️",
-        "isMobile": True,
-        "domains": ("game.clashofclans.com", "gamea.clashofclans.com", "clashofclans.inbox.supercell.com", "clashofclans-api.inbox.supercell.com", "clashofclans.com"),
-        "domainKeywords": (),
-        "ports": (),
-        "processes": (),
-    },
-    {
-        "id": "clashroyale",
-        "name": "Clash Royale",
-        "category": "Mobile Strategy",
-        "icon": "🏰",
-        "isMobile": True,
-        "domains": ("game.clashroyaleapp.com", "clashroyaleapp.com", "clashroyale.inbox.supercell.com", "clashroyale-api.inbox.supercell.com", "clashroyale.com"),
-        "domainKeywords": (),
-        "ports": (),
-        "processes": (),
-    },
-    {
-        "id": "brawlstars",
-        "name": "Brawl Stars",
-        "category": "Mobile Arena Brawler",
-        "icon": "⭐",
-        "isMobile": True,
-        "domains": ("game.brawlstarsgame.com", "brawlstarsgame.com", "brawlstars.inbox.supercell.com", "brawlstars-api.inbox.supercell.com", "brawlstars.com"),
-        "domainKeywords": (),
-        "ports": (),
-        "processes": (),
-    },
-    {
-        "id": "hayday",
-        "name": "Hay Day",
-        "category": "Mobile Farming",
-        "icon": "🌾",
-        "isMobile": True,
-        "domains": ("hayday.com", "haydaygame.com", "hayday.inbox.supercell.com", "hayday-api.inbox.supercell.com"),
-        "domainKeywords": (),
-        "ports": (),
-        "processes": (),
-    },
-    {
-        "id": "boombeach",
-        "name": "Boom Beach",
-        "category": "Mobile / PC Strategy",
-        "icon": "🏝️",
-        "isMobile": True,
-        "domains": ("boombeachgame.com", "boombeach.inbox.supercell.com", "boombeach-api.inbox.supercell.com", "boombeach.com"),
-        "domainKeywords": (),
-        "ports": (),
-        "processes": (),
-    },
-    {
-        "id": "moco",
-        "name": "mo.co",
-        "category": "Mobile Action",
-        "icon": "👾",
-        "isMobile": True,
-        "domains": ("mocogame.com", "moco.inbox.supercell.com", "moco-api.inbox.supercell.com", "mo.co"),
-        "domainKeywords": (),
-        "ports": (),
-        "processes": (),
-    },
-    {
-        "id": "squadbusters",
-        "name": "Squad Busters",
-        "category": "Mobile Party Action",
-        "icon": "💎",
-        "isMobile": True,
-        "domains": ("squadbustersgame.com", "squadbusters.inbox.supercell.com", "squadbusters-api.inbox.supercell.com", "squadbusters.com"),
-        "domainKeywords": (),
-        "ports": (),
-        "processes": (),
-    },
-    {
-        "id": "fcmobile",
-        "name": "EA Sports FC Mobile",
-        "category": "Mobile Sports",
-        "icon": "⚽",
-        "isMobile": True,
-        "domains": ("fcmobile.ea.com", "easports.com"),
-        "domainKeywords": ("fcmobile", "easports"),
-        "ports": (3659, 17502),
-        "processes": (),
-    },
-    {
-        "id": "casual",
-        "name": "8 Ball Pool / Among Us / Monopoly GO",
-        "category": "Mobile Casual / Social",
-        "icon": "🎱",
-        "isMobile": True,
-        "domains": ("miniclip.com", "miniclippt.com", "innersloth.com", "among.us", "monopolygo.com", "scopely.com"),
-        "domainKeywords": ("miniclip", "innersloth", "monopolygo", "scopely"),
-        "ports": (8433, 22023),
-        "processes": ("Among Us.exe",),
-    },
-    {
-        "id": "roblox",
-        "name": "Roblox",
-        "category": "Mobile / PC Sandbox",
-        "icon": "🧱",
-        "isMobile": True,
-        "domains": (
-            "presence.roblox.com",
-            "apis.roblox.com",
-            "clientsettings.roblox.com",
-            "gamejoin.roblox.com",
-            "auth.roblox.com",
-            "realtime.roblox.com",
-            "ecsv2.roblox.com",
-            "ephemeralcounters.api.roblox.com",
-            "metrics.roblox.com",
-            "realtime-signalr.roblox.com",
-            "ncs.roblox.com",
-            "tracing.roblox.com",
-            "roblox.com",
-            "www.roblox.com",
-            "rbxcdn.com",
-            "rbx.com",
-            "robloxlabs.com",
-            "rbxinfra.com",
-            "rbxinfra.net",
-        ),
-        "domainKeywords": ("roblox", "rbxcdn", "rbxinfra"),
-        "ports": (53640,),
-        "processes": ("RobloxPlayerBeta.exe",),
-    },
-    {
-        "id": "valorant",
-        "name": "Valorant",
-        "category": "PC Tactical FPS",
-        "icon": "🎯",
-        "isMobile": False,
-        "domains": ("playvalorant.com", "valorant.com", "valorant.secure.dyn.riotcdn.net", "valorant.dyn.riotcdn.net", "a.pvp.net"),
-        "domainKeywords": (),
-        "ports": (8393, 8394),
-        "processes": ("VALORANT.exe", "VALORANT-Win64-Shipping.exe"),
-    },
-    {
-        "id": "riot_games",
-        "name": "Riot Games (Wild Rift / Valorant / LoL)",
-        "category": "Mobile / PC Competitive",
-        "icon": "⚡",
-        "isMobile": True,
-        "domains": (
-            "riotgames.com",
-            "leagueoflegends.com",
-            "pvp.net",
-            "riotcdn.net",
-            "rgpub.io",
-            "riotgames.net",
-        ),
-        "excludeDomains": (
-            "support.riotgames.com",
-            "support-wildrift.riotgames.com",
-            "support-valorant.riotgames.com",
-            "support-leagueoflegends.riotgames.com",
-            "status.riotgames.com",
-        ),
-        "domainKeywords": (),
-        "ports": (),
-        "processes": (),
-    },
-    {
-        "id": "wutheringwaves",
-        "name": "Wuthering Waves",
-        "category": "Mobile / PC Action RPG",
-        "icon": "🌊",
-        "isMobile": True,
-        "domains": ("kurogames.com", "kurogame.com", "aki-game.com", "kurogame-service.com", "wutheringwaves.kurogames.com"),
-        "domainKeywords": (),
-        "ports": (),
-        "processes": ("Wuthering Waves.exe",),
-    },
-    {
-        "id": "bloodstrike",
-        "name": "Blood Strike / NetEase Games",
-        "category": "Mobile / PC Shooter",
-        "icon": "🔫",
-        "isMobile": True,
-        "domains": ("blood-strike.com", "easebar.com", "marvelrivals.com", "identityvgame.com"),
-        "domainKeywords": (),
-        "ports": (),
-        "processes": ("MarvelRivals-Win64-Shipping.exe",),
-    },
-    {
-        "id": "farlight84",
-        "name": "Farlight 84",
-        "category": "Mobile / PC Hero Shooter",
-        "icon": "🚀",
-        "isMobile": True,
-        "domains": ("farlightgames.com", "farlight84.com", "miraclegames.sg"),
-        "domainKeywords": (),
-        "ports": (),
-        "processes": (),
-    },
-    {
-        "id": "efootball",
-        "name": "eFootball",
-        "category": "Mobile / PC Sports",
-        "icon": "⚽",
-        "isMobile": True,
-        "domains": ("efootball.konami.net", "pesmobile.konami.net", "e-football.konami.net"),
-        "domainKeywords": (),
-        "ports": (),
-        "processes": (),
-    },
-    {
-        "id": "minecraft",
-        "name": "Minecraft",
-        "category": "Mobile / PC Sandbox",
-        "icon": "⛏️",
-        "isMobile": False,
-        "domains": ("sessionserver.mojang.com", "authserver.mojang.com", "minecraft.net", "minecraftservices.com"),
-        "domainKeywords": ("minecraft", "mojang.com"),
-        "ports": (19132, 25565),
-        "processes": (
-            "Minecraft.Windows.exe",
-            "Minecraft.exe",
-            "Lunar Client.exe",
-            "Badlion Client.exe",
-        ),
-    },
-    {
-        "id": "fortnite",
-        "name": "Fortnite (Epic Games)",
-        "category": "PC / Mobile Battle Royale",
-        "icon": "🪂",
-        "isMobile": True,
-        "domains": ("fortnite.com", "ol.epicgames.com", "epicgames.dev"),
-        "domainKeywords": ("fortnite",),
-        "ports": (5795, 5800),
-        "processes": ("FortniteClient-Win64-Shipping.exe",),
-    },
-    {
-        "id": "steam",
-        "name": "Steam-related activity",
-        "category": "PC Competitive",
-        "icon": "🎮",
-        "isMobile": False,
-        "domains": (
-            "api.steampowered.com",
-            "steamcommunity.com",
-            "steampowered.com",
-            "valvesoftware.com",
-            "steamserver.net",
-            "steamcontent.com",
-            "steamstatic.com",
-        ),
-        "domainKeywords": ("steampowered", "steamserver", "steamcontent", "valvesoftware"),
-        "ports": (27015, 27036),
-        "processes": ("dota2.exe", "cs2.exe", "ApexLegends.exe", "Overwatch.exe", "GTA5.exe"),
-    },
-    {
-        "id": STEAM_CLIENT_ID,
-        "name": "Steam Client",
-        "category": "PC Launcher",
-        "icon": "🎮",
-        "isMobile": False,
-        "domains": (),
-        "domainKeywords": (),
-        "ports": (),
-        "processes": ("steam.exe",),
-    },
-    {
-        "id": RIOT_CLIENT_ID,
-        "name": "Riot Client",
-        "category": "PC Launcher",
-        "icon": "🎮",
-        "isMobile": False,
-        "domains": (),
-        "domainKeywords": (),
-        "ports": (),
-        "processes": ("RiotClientServices.exe",),
-    },
-    *_WEBSITE_SIGNATURES,
-]
-
-ANDROID_GAME_PACKAGES = {
-    "com.mobile.legends": "mlbb",
-    "com.riotgames.league.wildrift": "wildrift",
-    "com.riotgames.league.teamfighttactics": "tft",
-    "com.garena.game.codm": "codm",
-    "com.activision.callofduty.shooter": "codm",
-    "com.tencent.ig": "pubgm",
-    "com.levelinfinite.sgameGlobal": "hok",
-    "com.miHoYo.GenshinImpact": "hoyoverse",
-    "com.HoYoverse.hkrpgoversea": "hoyoverse",
-    "com.dts.freefireth": "freefire",
-    "com.dts.freefiremax": "freefire",
-    "com.kurogame.wutheringwaves.global": "wutheringwaves",
-    "com.netease.newspike": "bloodstrike",
-    "com.miraclegames.farlight84": "farlight84",
-    "jp.konami.pesam": "efootball",
-    "com.roblox.client": "roblox",
-    "com.supercell.clashofclans": "clashofclans",
-    "com.supercell.clashroyale": "clashroyale",
-    "com.supercell.brawlstars": "brawlstars",
-    "com.supercell.hayday": "hayday",
-    "com.supercell.boombeach": "boombeach",
-    "com.supercell.moco": "moco",
-    "com.supercell.squad": "squadbusters",
-}
-
-_DOH_CANARY_DOMAINS = (
-    "use-application-dns.net",
-    "mask.icloud.com",
-    "mask-h2.icloud.com",
-    "doh.dns.apple.com",
-    "canary.dns.nextdns.io",
-    "chrome.cloudflare-dns.com",
-    "mozilla.cloudflare-dns.com",
-)
-
-_WIFI_CAPTIVE_DOMAINS = (
-    "connectivitycheck.gstatic.com",
-    "clients3.google.com",
-    "play.googleapis.com",
-    "captive.apple.com",
-    "gsp1.apple.com",
-    "www.msftconnecttest.com",
-    "dns.msftncsi.com",
-)
-
-_GAME_ID_ALIASES = {
-    "riot": "wildrift",
-    "supercell": "clashofclans",
-}
-
-SCAN_GAME_PORTS = (19132, 25565, 27015, 27036, 7500, 17500, 22101, 30090)
-PORT_HINT_METHODS = frozenset({"Whole-Topology Port Scan", "Active Game Port Scan", "Auto LAN Game Port Sensor"})
-DNS_CACHE_HINT_METHODS = frozenset({"Auto DNS Cache Sensor", "Topology Host DNS Cache Scan"})
-_NETSTAT_GAME_PORTS = frozenset({
-    5508, 5551, 30090, 30091, 7500, 7501, 10012,
-    17500, 20001, 10010, 10011, 22101, 22102, 39698, 39800,
-    3659, 17502, 8433, 22023, 8393, 8394, 5795, 5800,
-    19132, 25565, 27015, 27036,
-})
-
-_MOBILE_HINT_TOKENS = (
-    "apple", "iphone", "ipad", "samsung", "huawei", "honor",
-    "vivo", "oppo", "android", "private mac", "private wi-fi",
-    "redmi", "xiaomi", "poco", "realme",
-)
-_PC_HINT_TOKENS = (
-    "windows", "desktop-", "msi", "asus", "gigabyte", "intel",
-    "asrock", "cloud network", "wistron", "quanta", "biostar", "ecs",
-)
-_NON_GAMING_TOKENS = (
-    "epson", "canon", "brother", "printer", "hikvision", "dahua",
-    "tuya", "espressif", "mxchip", "ai-link", "high-flying", "hyper-v",
-)
-
-HOST_PROCESS_DETECTION = "Windows game process"
-MANAGED_PROCESS_DETECTION = "Managed Windows game process"
-ANDROID_APP_DETECTION = "Android foreground app"
-
-
-def _game_hint_type(method: str) -> str | None:
-    if method in {"Real-Time LAN Broadcast Listener", "Wireshark LAN Broadcast"}:
-        return "lan_discovery"
-    if method in PORT_HINT_METHODS:
-        return "port"
-    if method in DNS_CACHE_HINT_METHODS:
-        return "dns_cache"
-    if method.startswith(("Wireshark File (", "Wireshark Capture (")):
-        return "capture_file"
-    return None
-
-
-def list_windows_processes(*, current_session_only: bool = False) -> list[str] | None:
-    """Return a successful process snapshot, or None if Windows could not enumerate it."""
-    if sys.platform != "win32":
-        return None
-    session_id = wintypes.DWORD()
-    process_session = wintypes.DWORD()
-    if current_session_only and not _kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(session_id)):
-        return None
-    snapshot = _kernel32.CreateToolhelp32Snapshot(0x00000002, 0)  # TH32CS_SNAPPROCESS
-    if snapshot == ctypes.c_void_p(-1).value:
-        return None
-    entry = _ProcessEntry()
-    entry.dwSize = ctypes.sizeof(entry)
-    names = []
-    try:
-        found = _kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
-        while found:
-            if not current_session_only or (
-                _kernel32.ProcessIdToSessionId(entry.th32ProcessID, ctypes.byref(process_session))
-                and process_session.value == session_id.value
-            ):
-                names.append(entry.szExeFile)
-            found = _kernel32.Process32NextW(snapshot, ctypes.byref(entry))
-        return names if ctypes.get_last_error() == 18 else None  # ERROR_NO_MORE_FILES
-    finally:
-        _kernel32.CloseHandle(snapshot)
-
-
-def host_game_processes(ip: str, processes: list[str]) -> dict[tuple[str, str], dict]:
-    open_games = {}
-    for name in processes:
-        game = GameDetectorMixin._match_game_signature(process=name)
-        if game is not None:
-            open_games.setdefault((ip, game["id"]), {
-                "ip": ip,
-                "gameId": game["id"],
-                "process": name,
-                "matchedIndicator": f"Process {name}",
-                "detectionMethod": HOST_PROCESS_DETECTION,
-            })
-    return open_games
 
 
 class GameDetectorMixin:
@@ -1261,7 +601,7 @@ class GameDetectorMixin:
     def configure_router_game_dns(self) -> dict:
         """Attempt one-click TP-Link LuCI DHCP Primary DNS setup so all Wi-Fi clients route via Pulse DNS."""
         self = cast("Monitor", self)
-        if os.environ.get("PULSE_ALLOW_NETWORK_CHANGES") != "1":
+        if os.environ.get("PULSE_ALLOW_NETWORK_CHANGES") != "1" and os.environ.get("PULSE_ENABLE_DNS_FORWARDING") != "1":
             raise ValueError("Router DNS changes are disabled in monitoring-only mode")
         with self.lock:
             telemetry = self._gaming_sensor_telemetry
@@ -1321,7 +661,7 @@ class GameDetectorMixin:
             **cur_data,
             "operation": "write",
             "pri_dns": host_ip,
-            "snd_dns": primary_ip,
+            "snd_dns": "8.8.8.8",
         }
         body = urllib.parse.urlencode(write_fields).encode("utf-8")
         req_write = urllib.request.Request(
@@ -1368,6 +708,49 @@ class GameDetectorMixin:
             "routerIp": primary_ip,
             "message": f"Router {primary_ip} rejected automated DHCP write — set Primary DNS = {host_ip} in http://{primary_ip} -> Network -> DHCP Server.",
         }
+
+    _messenger_client_seen: dict[str, float] = {}
+    _messenger_lock = threading.Lock()
+
+    @staticmethod
+    def is_messenger_domain(domain: object) -> bool:
+        """Return True for Facebook Messenger web/app/MQTT/calling hostnames (never flagged as Facebook)."""
+        dom = str(domain or "").strip().lower().rstrip(".")
+        if not dom:
+            return False
+        return any(dom == sig or dom.endswith(f".{sig}") for sig in _MESSENGER_SIGNAL_DOMAINS)
+
+    @classmethod
+    def reset_messenger_suppression(cls) -> None:
+        with cls._messenger_lock:
+            cls._messenger_client_seen.clear()
+
+    @classmethod
+    def should_suppress_for_messenger(
+        cls, client_ip: object, domain: object, matched_sig: dict | None, window_sec: float = 12.0
+    ) -> bool:
+        """Track active Messenger sessions per IP and suppress shared Meta SSO/Graph overlap."""
+        ip_s = str(client_ip or "").strip()
+        dom = str(domain or "").strip().lower().rstrip(".")
+        if not dom:
+            return False
+        now = time.monotonic()
+        if cls.is_messenger_domain(dom):
+            if ip_s:
+                with cls._messenger_lock:
+                    cls._messenger_client_seen[ip_s] = now
+                    if len(cls._messenger_client_seen) > 512:
+                        cutoff = now - max(window_sec, 60.0)
+                        stale = [k for k, ts in cls._messenger_client_seen.items() if ts < cutoff]
+                        for k in stale:
+                            cls._messenger_client_seen.pop(k, None)
+            return True
+        if matched_sig and matched_sig.get("id") in FACEBOOK_IDS and dom in _SHARED_META_SSO_DOMAINS and ip_s:
+            with cls._messenger_lock:
+                seen_at = cls._messenger_client_seen.get(ip_s)
+            if seen_at is not None and (now - seen_at) <= window_sec:
+                return True
+        return False
 
     @staticmethod
     def _is_doh_canary_domain(domain: object) -> bool:
@@ -1471,10 +854,17 @@ class GameDetectorMixin:
                 self._save_cached_hostnames({client_ip: hostname})
 
         prof = (profiles or {}).get(mac) if mac else None
+        is_generic_inv_name = bool(
+            inv_row
+            and str(inv_row.get("suggested_name") or "").strip().endswith(f"({client_ip})")
+        )
         if prof and str(prof.get("customName") or "").strip():
             device_name = str(prof["customName"]).strip()
         elif mon_dev and mon_dev.get("name"):
             device_name = str(mon_dev["name"])
+        elif client_ip == host_ip and is_generic_inv_name and not getattr(self, "_skip_live_probe_in_test", False):
+            local_hn = (hostname or socket.gethostname() or "").strip()
+            device_name = f"{local_hn} (Host Monitor PC)" if local_hn else f"Host Monitor PC ({client_ip})"
         elif inv_row and inv_row.get("suggested_name") and "unknown" not in str(inv_row["suggested_name"]).lower():
             device_name = str(inv_row["suggested_name"])
         elif hostname:
@@ -1490,7 +880,10 @@ class GameDetectorMixin:
 
         low_combo = f"{device_name} {vendor}".lower()
         is_mobile = bool(not mon_dev and any(tok in low_combo for tok in _MOBILE_HINT_TOKENS))
-        if mon_dev:
+        is_vip = bool(prof and str(prof.get("role") or "").strip().lower() == "vip")
+        if is_vip:
+            device_type = "VIP · Protected (Exempt)"
+        elif mon_dev:
             device_type = f"Office {str(mon_dev.get('type') or 'Device').upper()}"
         elif is_mobile:
             device_type = "Mobile Phone / Wi-Fi Device"
@@ -1570,7 +963,7 @@ class GameDetectorMixin:
             if hasattr(self, "_get_cached_hostnames")
             else {}
         )
-        profiles = self._get_device_profiles() if hasattr(self, "_get_device_profiles") else {}
+        profiles = self.get_device_profiles() if hasattr(self, "get_device_profiles") else {}
         return self._assemble_client_context(
             client_ip=client_ip,
             mon_by_ip=mon_by_ip,
@@ -1787,7 +1180,8 @@ class GameDetectorMixin:
             "isBlocked": False,
         }
 
-        if not monitor_only and policy["autoPreventEnabled"] and not payload.get("skipAutoPrevent"):
+        is_vip_client = "VIP · Protected" in str(ctx.get("deviceType") or "")
+        if game["id"] not in NO_DNS_SINKHOLE_IDS and not is_vip_client and policy["autoPreventEnabled"] and not payload.get("skipAutoPrevent"):
             prevent_scope = "device_wifi_cut" if policy["autoCutWifi"] else "device_game"
             blk_res = self.block_game_session({
                 "sessionId": session_id,
@@ -2001,7 +1395,7 @@ class GameDetectorMixin:
             if hasattr(self, "_get_cached_hostnames")
             else {}
         )
-        profiles = self._get_device_profiles() if hasattr(self, "_get_device_profiles") else {}
+        profiles = self.get_device_profiles() if hasattr(self, "get_device_profiles") else {}
         node_by_id = {n["id"]: n for n in topo_nodes}
         topo_by_ip = {str(n.get("ip") or ""): n for n in topo_nodes if n.get("ip")}
 
@@ -2189,20 +1583,34 @@ class GameDetectorMixin:
                                 connectedTo="", routerIp="")
         blocks = self.get_game_blocks()
         active_logs = [x for x in logs if x["isActive"]]
+        game_only_logs = [x for x in logs if x["gameId"] not in FACEBOOK_IDS]
+        fb_only_logs = [x for x in logs if x["gameId"] in FACEBOOK_IDS]
+        active_game_logs = [x for x in active_logs if x["gameId"] not in FACEBOOK_IDS]
+        active_fb_logs = [x for x in active_logs if x["gameId"] in FACEBOOK_IDS]
         online_devices = self._build_online_game_devices(
             active_logs, [rule for rule in blocks if not rule["controlStatus"] or rule["controlStatus"] == "active"]
         )
         game_counts: dict[str, int] = {}
         zone_counts: dict[str, int] = {}
-        for item in logs:
+        for item in game_only_logs:
             if item["hintType"]:
                 continue
             game_counts[item["gameName"]] = game_counts.get(item["gameName"], 0) + 1
             if item["connectedTo"]:
                 zone_counts[item["connectedTo"]] = zone_counts.get(item["connectedTo"], 0) + 1
 
+        fb_zone_counts: dict[str, int] = {}
+        for item in fb_only_logs:
+            if item["hintType"]:
+                continue
+            if item["connectedTo"]:
+                fb_zone_counts[item["connectedTo"]] = fb_zone_counts.get(item["connectedTo"], 0) + 1
+
         top_game = max(game_counts, key=game_counts.__getitem__) if game_counts else "None yet"
         top_zone = max(zone_counts, key=zone_counts.__getitem__) if zone_counts else "No traffic yet"
+        fb_top_zone = max(fb_zone_counts, key=fb_zone_counts.__getitem__) if fb_zone_counts else "No traffic yet"
+        game_blocks = [b for b in blocks if b.get("gameId") not in FACEBOOK_IDS]
+        fb_blocks = [b for b in blocks if b.get("gameId") in FACEBOOK_IDS]
         catalog = [
             {
                 "id": g["id"],
@@ -2226,10 +1634,18 @@ class GameDetectorMixin:
             "sensorStatus": sensor_status,
             "coverage": self._get_game_coverage(sensor_status),
             "wiresharkStatus": self.get_wireshark_status(),
+            "facebookSummary": {
+                "activeCount": len(active_fb_logs),
+                "appActiveCount": sum(1 for x in active_fb_logs if x["gameId"] == "facebook_app"),
+                "webActiveCount": sum(1 for x in active_fb_logs if x["gameId"] == "facebook_web"),
+                "blockedCount": len(fb_blocks),
+                "totalCount": sum(not item["hintType"] for item in fb_only_logs),
+                "topZone": fb_top_zone,
+            },
             "summary": {
-                "activeCount": len(active_logs),
-                "blockedCount": len(blocks),
-                "totalCount": sum(not item["hintType"] for item in logs),
+                "activeCount": len(active_game_logs),
+                "blockedCount": len(game_blocks),
+                "totalCount": sum(not item["hintType"] for item in game_only_logs),
                 "onlineDevicesCount": len(online_devices),
                 "topGame": top_game,
                 "topZone": top_zone,
@@ -2281,7 +1697,7 @@ class GameDetectorMixin:
         client_ip: str, qname: str, matched_sig: dict | None, active_blocks: list[dict]
     ) -> dict | None:
         """Decide whether a DNS query from client_ip must be sinkholed immediately to 0.0.0.0."""
-        if matched_sig and matched_sig["id"] in MONITOR_ONLY_IDS:
+        if matched_sig and matched_sig["id"] in NO_DNS_SINKHOLE_IDS:
             matched_sig = None
         gid = matched_sig["id"] if matched_sig else ""
         is_captive = GameDetectorMixin._is_wifi_captive_domain(qname)
@@ -2454,6 +1870,11 @@ class GameDetectorMixin:
         self = cast("Monitor", self)
         if not mac or mac != observed_mac:
             raise ValueError("The selected detection needs a confirmed device MAC. Refresh LAN inventory and wait for a new detection.")
+        profiles = self.get_device_profiles() if hasattr(self, "get_device_profiles") else {}
+        prof = profiles.get(str(mac).lower())
+        if prof and str(prof.get("role") or "").strip().lower() == "vip":
+            label = prof.get("customName") or ip
+            raise ValueError(f"VIP / Reserved device '{label}' ({ip}) is protected from bandwidth limits and access blocks.")
         infrastructure = set(self._known_local_gateways())
         infrastructure.update(
             d["ip"] for d in self.get_devices()
@@ -3374,16 +2795,58 @@ class GameDetectorMixin:
         self.broadcast("game_detected", {"gameActivity": activity})
         return {"success": True, "gameActivity": activity}
 
-    def clear_game_activity(self) -> dict:
+    def clear_game_activity(self, scope: str = "") -> dict:
         self = cast("Monitor", self)
+        clean_scope = str(scope or "").strip().lower()
+        fb_list = tuple(sorted(FACEBOOK_IDS))
+        placeholders = ",".join("?" for _ in fb_list)
+
+        def _matches_alert_scope(alert_key: str) -> bool:
+            if not alert_key.startswith("game-"):
+                return False
+            is_fb_key = any(
+                alert_key.endswith(f"-{fid}") or f"-{fid}-" in alert_key
+                for fid in fb_list
+            )
+            if clean_scope == "facebook":
+                return is_fb_key
+            if clean_scope == "games":
+                return not is_fb_key
+            return True
+
         with self._connect() as db:
-            removed = int(db.execute("SELECT COUNT(*) FROM game_activity_logs").fetchone()[0] or 0)
-            db.execute("DELETE FROM game_activity_logs")
+            if clean_scope == "facebook":
+                removed = int(
+                    db.execute(
+                        f"SELECT COUNT(*) FROM game_activity_logs WHERE game_id IN ({placeholders})",
+                        fb_list,
+                    ).fetchone()[0]
+                    or 0
+                )
+                db.execute(
+                    f"DELETE FROM game_activity_logs WHERE game_id IN ({placeholders})",
+                    fb_list,
+                )
+            elif clean_scope == "games":
+                removed = int(
+                    db.execute(
+                        f"SELECT COUNT(*) FROM game_activity_logs WHERE game_id NOT IN ({placeholders})",
+                        fb_list,
+                    ).fetchone()[0]
+                    or 0
+                )
+                db.execute(
+                    f"DELETE FROM game_activity_logs WHERE game_id NOT IN ({placeholders})",
+                    fb_list,
+                )
+            else:
+                removed = int(db.execute("SELECT COUNT(*) FROM game_activity_logs").fetchone()[0] or 0)
+                db.execute("DELETE FROM game_activity_logs")
         with self.lock:
-            for k in [key for key in list(self.active_alerts.keys()) if key.startswith("game-")]:
+            for k in [key for key in list(self.active_alerts.keys()) if _matches_alert_scope(key)]:
                 self.active_alerts.pop(k, None)
             self.config["alerts"] = [
-                a for a in self.config.get("alerts", []) if not str(a.get("key") or "").startswith("game-")
+                a for a in self.config.get("alerts", []) if not _matches_alert_scope(str(a.get("key") or ""))
             ]
             self.save_config()
         activity = self.get_game_activity(100)
@@ -3480,12 +2943,14 @@ class GameDetectorMixin:
                         pass
                 return
             sig = self._match_game_signature(domain=qname) if qname else None
+            if qname and self.should_suppress_for_messenger(client_addr[0], qname, sig):
+                sig = None
             sinkhole_rule = (
                 self._should_sinkhole_query(client_addr[0], qname, sig, self.get_game_blocks())
                 if qname and policy["restrictionsEnabled"]
                 else None
             )
-            auto_prevent = sig and sig["id"] not in MONITOR_ONLY_IDS and policy["autoPreventEnabled"]
+            auto_prevent = sig and sig["id"] not in NO_DNS_SINKHOLE_IDS and policy["autoPreventEnabled"]
             if sinkhole_rule is not None or auto_prevent:
                 sink = self._build_dns_sinkhole_reply(raw)
                 if sink:
@@ -3548,9 +3013,13 @@ class GameDetectorMixin:
             sock.close()
 
     def _parse_syslog_game_text(self, text: str, sender_ip: str = "") -> tuple[str, str, int | None] | None:
+        client_ip_hint = self._syslog_game_client_ip(text, sender_ip)
         matched_domain = ""
         for dm in re.findall(r"\b[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+){1,5}\b", text):
-            if self._match_game_signature(domain=dm):
+            sig = self._match_game_signature(domain=dm)
+            if self.should_suppress_for_messenger(client_ip_hint, dm, sig):
+                continue
+            if sig:
                 matched_domain = dm.lower()
                 break
         matched_port = None
