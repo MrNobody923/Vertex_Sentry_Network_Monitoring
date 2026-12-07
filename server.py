@@ -8,12 +8,16 @@ from pulse_monitor.http_handler import (
     PUBLIC_DIR,
     RequestHandler,
 )
-from pulse_monitor.runtime import DashboardServer, PORT, run_server
+from pulse_monitor.runtime import PORT, DashboardServer, run_server
 from pulse_monitor.views import (
     PAGE_STYLE,
     REFRESH_SECONDS,
-    dashboard_rows as _dashboard_rows,
     render_page,
+)
+from pulse_monitor.views import (
+    dashboard_rows as _dashboard_rows,
+)
+from pulse_monitor.views import (
     render_table as _render_table,
 )
 

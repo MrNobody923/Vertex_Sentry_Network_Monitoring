@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
-
 from typing import TYPE_CHECKING, cast
 
 from .config import utc_now
@@ -61,7 +60,9 @@ class AlertsMixin:
             self._evaluate_performance(result)
         else:
             try:
-                confirm_needed = max(1, min(5, int((self.config.get("thresholds") or {}).get("offlineConfirmCount", 1))))
+                confirm_needed = max(
+                    1, min(5, int((self.config.get("thresholds") or {}).get("offlineConfirmCount", 1)))
+                )
             except (TypeError, ValueError):
                 confirm_needed = 1
             if outage_key not in self.active_alerts and confirm_needed > 1:
@@ -80,14 +81,18 @@ class AlertsMixin:
                     alert = self._make_alert(
                         outage_key, severity, title, message, key, result.get("port", 80)
                     )
-                    alert.update({
-                        "deviceName": result["name"],
-                        "mac": result.get("mac", ""),
-                        "subnet": result.get("subnet", ""),
-                        "location": result.get("location", ""),
-                        "lastChecked": checked,
-                        "remediation": ["Verify the configured IP and check the device's power and network link."],
-                    })
+                    alert.update(
+                        {
+                            "deviceName": result["name"],
+                            "mac": result.get("mac", ""),
+                            "subnet": result.get("subnet", ""),
+                            "location": result.get("location", ""),
+                            "lastChecked": checked,
+                            "remediation": [
+                                "Verify the configured IP and check the device's power and network link."
+                            ],
+                        }
+                    )
                     self.active_alerts[outage_key] = alert
                     self.save_alert(alert)
                     self._record_event(
@@ -138,19 +143,17 @@ class AlertsMixin:
         thresholds = self.config.get("thresholds", {})
         high_loss = int(thresholds.get("packetLossWarningPct", 5))
         high_latency = float(thresholds.get("highLatencyMs", 80))
-        degraded = (
-            (result.get("packetLossPct") or 0) >= high_loss
-            or (
-                result.get("avgLatencyMs") is not None
-                and result["avgLatencyMs"] > high_latency
-            )
+        degraded = (result.get("packetLossPct") or 0) >= high_loss or (
+            result.get("avgLatencyMs") is not None and result["avgLatencyMs"] > high_latency
         )
         existing = self.active_alerts.get(key)
         measurements = [
-            f"{value}{unit}" for value, unit in (
+            f"{value}{unit}"
+            for value, unit in (
                 (result.get("packetLossPct"), "% probe loss"),
                 (result.get("avgLatencyMs"), " ms average response time"),
-            ) if value is not None
+            )
+            if value is not None
         ]
         message = f"{result['name']} ({result['ip']}): {', '.join(measurements)}."
         if degraded and existing is None:
@@ -162,18 +165,20 @@ class AlertsMixin:
                 result["ip"],
                 result.get("port", 80),
             )
-            alert.update({
-                "type": "HIGH_LATENCY_PACKET_LOSS",
-                "lastChecked": result.get("lastChecked") or utc_now(),
-                "errorCode": "WARN_PACKET_LOSS_LATENCY_SPIKE",
-                "metrics": {
-                    "measuredLatency": result.get("avgLatencyMs"),
-                    "packetLoss": result.get("packetLossPct"),
-                    "jitter": result.get("jitterMs"),
-                },
-                "rootCause": "Network congestion, wireless interference, or an intermediate link issue.",
-                "solution": "Check the device's wireless signal, switch link, and network load.",
-            })
+            alert.update(
+                {
+                    "type": "HIGH_LATENCY_PACKET_LOSS",
+                    "lastChecked": result.get("lastChecked") or utc_now(),
+                    "errorCode": "WARN_PACKET_LOSS_LATENCY_SPIKE",
+                    "metrics": {
+                        "measuredLatency": result.get("avgLatencyMs"),
+                        "packetLoss": result.get("packetLossPct"),
+                        "jitter": result.get("jitterMs"),
+                    },
+                    "rootCause": "Network congestion, wireless interference, or an intermediate link issue.",
+                    "solution": "Check the device's wireless signal, switch link, and network load.",
+                }
+            )
             self.active_alerts[key] = alert
             self.save_alert(alert)
             self._record_event(
@@ -195,11 +200,13 @@ class AlertsMixin:
                 existing["deviceName"] = result["name"]
                 existing["title"] = f"Latency / packet loss on {result['name']}"
             existing["consecutiveFailures"] = int(existing.get("consecutiveFailures") or 1) + 1
-            existing.setdefault("metrics", {}).update({
-                "measuredLatency": result.get("avgLatencyMs"),
-                "packetLoss": result.get("packetLossPct"),
-                "jitter": result.get("jitterMs"),
-            })
+            existing.setdefault("metrics", {}).update(
+                {
+                    "measuredLatency": result.get("avgLatencyMs"),
+                    "packetLoss": result.get("packetLossPct"),
+                    "jitter": result.get("jitterMs"),
+                }
+            )
             if was_unverified:
                 self.save_alert(existing)
         elif existing:
@@ -266,21 +273,23 @@ class AlertsMixin:
                     state.get("ip", ""),
                     int(self.config["router"].get("port", 80)),
                 )
-                alert.update({
-                    "type": "WAN_DISCONNECTED" if wan_outage else "DUPLEX_MISMATCH",
-                    "category": "router",
-                    "lastChecked": checked,
-                    "errorCode": "ERR_ROUTER_PORT_LINK",
-                    "target": f"{state.get('ip', '')} / {port['name']}",
-                    "metrics": {
-                        "port": port["name"],
-                        "speed": port.get("speedText"),
-                        "duplex": port.get("duplex"),
-                        "linkStatus": port.get("linkStatus"),
-                    },
-                    "rootCause": "A damaged or disconnected cable, wall jack, or connected device may be causing this link state.",
-                    "solution": "Check both ends of the cable and verify the connected device's network port.",
-                })
+                alert.update(
+                    {
+                        "type": "WAN_DISCONNECTED" if wan_outage else "DUPLEX_MISMATCH",
+                        "category": "router",
+                        "lastChecked": checked,
+                        "errorCode": "ERR_ROUTER_PORT_LINK",
+                        "target": f"{state.get('ip', '')} / {port['name']}",
+                        "metrics": {
+                            "port": port["name"],
+                            "speed": port.get("speedText"),
+                            "duplex": port.get("duplex"),
+                            "linkStatus": port.get("linkStatus"),
+                        },
+                        "rootCause": "A damaged or disconnected cable, wall jack, or connected device may be causing this link state.",
+                        "solution": "Check both ends of the cable and verify the connected device's network port.",
+                    }
+                )
                 if simulated:
                     alert["isDrill"] = True
                 self.active_alerts[key] = alert
@@ -296,20 +305,20 @@ class AlertsMixin:
                 self.broadcast("new_alert", alert)
             elif issue and existing:
                 existing.update(
-                    title=title, message=message, lastChecked=checked,
+                    title=title,
+                    message=message,
+                    lastChecked=checked,
                     severity="CRITICAL" if wan_outage else "WARNING",
                     verificationUnavailable=False,
                 )
             elif existing and port.get("linkStatus") == "unknown":
                 existing.update(
                     message=f"The router did not report a current link state for {port['name']}.",
-                    lastChecked=checked, verificationUnavailable=True, severity="WARNING",
+                    lastChecked=checked,
+                    verificationUnavailable=True,
+                    severity="WARNING",
                 )
-            elif (
-                not issue
-                and existing
-                and port.get("status") in {"optimal", "disconnected"}
-            ):
+            elif not issue and existing and port.get("status") in {"optimal", "disconnected"}:
                 if port.get("status") == "disconnected" and not port.get("isWan"):
                     continue
                 self.active_alerts.pop(key, None)
@@ -332,13 +341,15 @@ class AlertsMixin:
     ) -> None:
         self = cast("Monitor", self)
         resolved = dict(alert)
-        resolved.update({
-            "status": "RESOLVED",
-            "severity": "RESOLVED",
-            "resolvedAt": utc_now(),
-            "message": message,
-            "resolution": "superseded" if event_type == "DEVICE_OFFLINE" else "recovered",
-        })
+        resolved.update(
+            {
+                "status": "RESOLVED",
+                "severity": "RESOLVED",
+                "resolvedAt": utc_now(),
+                "message": message,
+                "resolution": "superseded" if event_type == "DEVICE_OFFLINE" else "recovered",
+            }
+        )
         self.save_alert(resolved)
         self._record_event(
             event_type,
@@ -400,9 +411,7 @@ class AlertsMixin:
             "notes": [],
         }
 
-    def _evaluate_isp_alert(
-        self, overall: str, diagnosis: dict, probes: list[dict]
-    ) -> None:
+    def _evaluate_isp_alert(self, overall: str, diagnosis: dict, probes: list[dict]) -> None:
         self = cast("Monitor", self)
         key = "isp-wan"
         existing = self.active_alerts.get(key)
@@ -415,15 +424,17 @@ class AlertsMixin:
             message = diagnosis.get("summary") or "External internet probes failed."
             if existing is None:
                 alert = self._make_alert(key, "CRITICAL", title, message, target_ip, 443)
-                alert.update({
-                    "type": "ISP_OUTAGE",
-                    "category": "isp",
-                    "errorCode": "ERR_WAN_OUTAGE",
-                    "target": "External Internet (1.1.1.1 / 8.8.8.8)",
-                    "likelyFault": diagnosis.get("bottleneckLayer") or "ISP WAN Link",
-                    "remediation": diagnosis.get("solutions") or [],
-                    "metrics": {"gatewayAlive": gw_probe.get("alive")},
-                })
+                alert.update(
+                    {
+                        "type": "ISP_OUTAGE",
+                        "category": "isp",
+                        "errorCode": "ERR_WAN_OUTAGE",
+                        "target": "External Internet (1.1.1.1 / 8.8.8.8)",
+                        "likelyFault": diagnosis.get("bottleneckLayer") or "ISP WAN Link",
+                        "remediation": diagnosis.get("solutions") or [],
+                        "metrics": {"gatewayAlive": gw_probe.get("alive")},
+                    }
+                )
                 self.active_alerts[key] = alert
                 self.save_alert(alert)
                 self._record_event(
@@ -484,18 +495,24 @@ class AlertsMixin:
         archived = self._archived_keys()
         with self.lock:
             archived_ips = {
-                device["ip"] for device in self.config.get("devices", [])
+                device["ip"]
+                for device in self.config.get("devices", [])
                 if f"ip:{device.get('ip')}" in archived
                 or f"mac:{str(device.get('mac') or '').lower()}" in archived
             }
             alerts = [
-                dict(alert) for key, alert in self.active_alerts.items()
-                if not (key.startswith(("dev-", "perf-")) and alert.get("ip") in archived_ips
-                        and not alert.get("isDrill"))
+                dict(alert)
+                for key, alert in self.active_alerts.items()
+                if not (
+                    key.startswith(("dev-", "perf-"))
+                    and alert.get("ip") in archived_ips
+                    and not alert.get("isDrill")
+                )
             ]
             devices = {
                 device["id"]: {**device, "probeIntervalSec": self.device_probe_interval(device)}
-                for device in self.config.get("devices", []) if device["ip"] not in archived_ips
+                for device in self.config.get("devices", [])
+                if device["ip"] not in archived_ips
             }
             self._correlate_device_alerts(alerts, devices, self.latest_devices)
             return alerts
@@ -513,14 +530,20 @@ class AlertsMixin:
             ip = alert.get("ip")
             probe = latest.get(ip, {})
             if (
-                alert.get("key") != f"dev-{ip}" or alert.get("isDrill") or alert.get("verificationUnavailable")
+                alert.get("key") != f"dev-{ip}"
+                or alert.get("isDrill")
+                or alert.get("verificationUnavailable")
                 or probe.get("connectivityState") != "DEVICE_DOWN"
                 or probe.get("lastChecked") != alert.get("lastChecked")
             ):
                 continue
             try:
-                checked = datetime.fromisoformat(str(probe.get("lastChecked")).replace("Z", "+00:00")).timestamp()
-                started = datetime.fromisoformat(str(alert.get("firstSeen")).replace("Z", "+00:00")).timestamp()
+                checked = datetime.fromisoformat(
+                    str(probe.get("lastChecked")).replace("Z", "+00:00")
+                ).timestamp()
+                started = datetime.fromisoformat(
+                    str(alert.get("firstSeen")).replace("Z", "+00:00")
+                ).timestamp()
             except ValueError:
                 continue
             if 0 <= now - checked <= max(60, by_device_ip.get(ip, {}).get("probeIntervalSec", 60) + 10):
@@ -528,7 +551,11 @@ class AlertsMixin:
                 outage_started[ip] = started
         for device_id, device in devices.items():
             alert = by_ip.get(device["ip"])
-            if alert is None or latest[device["ip"]].get("id") != device_id or not device.get("upstreamDeviceId"):
+            if (
+                alert is None
+                or latest[device["ip"]].get("id") != device_id
+                or not device.get("upstreamDeviceId")
+            ):
                 continue
             seen = {device_id}
             upstream_id = device["upstreamDeviceId"]
@@ -538,7 +565,10 @@ class AlertsMixin:
                 if upstream is None or upstream["ip"] not in by_ip:
                     break
                 upstream_ip = upstream["ip"]
-                if latest[upstream_ip].get("id") != upstream_id or outage_started[upstream_ip] > outage_started[device["ip"]] + 60:
+                if (
+                    latest[upstream_ip].get("id") != upstream_id
+                    or outage_started[upstream_ip] > outage_started[device["ip"]] + 60
+                ):
                     break
                 root = upstream
                 seen.add(upstream_id)
@@ -565,8 +595,7 @@ class AlertsMixin:
         history = self.get_alerts(100)
         resolved_all = [a for a in history if a.get("severity") == "RESOLVED"]
         resolved_today = sum(
-            self._is_today_iso(a.get("resolvedAt") or a.get("timestamp"))
-            for a in resolved_all
+            self._is_today_iso(a.get("resolvedAt") or a.get("timestamp")) for a in resolved_all
         )
         return {
             "activeCount": len(active),
@@ -583,11 +612,7 @@ class AlertsMixin:
         with self.lock:
             alerts = self.config.setdefault("alerts", [])
             existing_index = next(
-                (
-                    index
-                    for index, item in enumerate(alerts)
-                    if item.get("id") == alert.get("id")
-                ),
+                (index for index, item in enumerate(alerts) if item.get("id") == alert.get("id")),
                 None,
             )
             if existing_index is None:
@@ -596,4 +621,3 @@ class AlertsMixin:
                 alerts[existing_index] = alert
             self.config["alerts"] = self.config["alerts"][:50]
             self.save_config()
-

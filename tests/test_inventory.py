@@ -1,8 +1,9 @@
-import json
 import ipaddress
+import json
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
+
 import monitor as monitor_module
 from tests.support import MonitorTestCase
 
@@ -44,10 +45,13 @@ class InventoryTests(MonitorTestCase):
             patch.object(self.monitor, "sync_infrastructure_devices", return_value={}),
         ):
             result = self.monitor.discover_devices()
-        self.assertEqual(result["coverage"], [
-            {"subnet": "10.20.10.0/24", "addressesProbed": 254, "icmpReplies": 0, "addressesObserved": 1},
-            {"subnet": "10.20.20.0/24", "addressesProbed": 254, "icmpReplies": 1, "addressesObserved": 1},
-        ])
+        self.assertEqual(
+            result["coverage"],
+            [
+                {"subnet": "10.20.10.0/24", "addressesProbed": 254, "icmpReplies": 0, "addressesObserved": 1},
+                {"subnet": "10.20.20.0/24", "addressesProbed": 254, "icmpReplies": 1, "addressesObserved": 1},
+            ],
+        )
         self.assertEqual(self.monitor.get_discovery_coverage()["lastScan"], result["coverage"])
         self.assertEqual(self.monitor.get_discovery_coverage()["lastScanAt"], result["timestamp"])
         devices = {item["ip"]: item for item in result["inventory"] if item["isOnline"]}
@@ -142,9 +146,12 @@ class InventoryTests(MonitorTestCase):
         self.assertFalse(self.monitor.get_inventory()[0]["archived"])
 
     def test_monitored_device_can_be_archived_by_ip(self):
-        device = self.monitor.add_device({
-            "name": "Office AP", "ip": "192.168.10.31",
-        })
+        device = self.monitor.add_device(
+            {
+                "name": "Office AP",
+                "ip": "192.168.10.31",
+            }
+        )
         self.assertTrue(self.monitor.toggle_archive(f"ip:{device['ip']}"))
         self.assertTrue(self.monitor.get_devices()[-1]["archived"])
 
@@ -159,23 +166,30 @@ class InventoryTests(MonitorTestCase):
         self.assertIsNotNone(self.monitor.last_discovery_at())
 
     def test_lan_network_discovery_filters_to_small_private_physical_subnets(self):
-        output = json.dumps([
-            {"ip": "192.168.10.8", "prefix": 24, "name": "Wi-Fi"},
-            {"ip": "10.0.0.8", "prefix": 16, "name": "Ethernet"},
-            {"ip": "172.20.1.4", "prefix": 24, "name": "VMware Network"},
-            {"ip": "169.254.1.4", "prefix": 16, "name": "Ethernet"},
-        ])
+        output = json.dumps(
+            [
+                {"ip": "192.168.10.8", "prefix": 24, "name": "Wi-Fi"},
+                {"ip": "10.0.0.8", "prefix": 16, "name": "Ethernet"},
+                {"ip": "172.20.1.4", "prefix": 24, "name": "VMware Network"},
+                {"ip": "169.254.1.4", "prefix": 16, "name": "Ethernet"},
+            ]
+        )
         completed = subprocess.CompletedProcess([], 0, output, "")
-        with patch.object(monitor_module.os, "name", "nt"), patch.object(
-            monitor_module.subprocess, "run", return_value=completed
+        with (
+            patch.object(monitor_module.os, "name", "nt"),
+            patch.object(monitor_module.subprocess, "run", return_value=completed),
         ):
             networks = self.monitor._local_lan_networks()
         self.assertEqual(networks, [ipaddress.ip_network("192.168.10.0/24")])
 
     def test_device_configuration_survives_restart_and_rejects_duplicate_ip(self):
-        device = self.monitor.add_device({
-            "name": "Office AP", "ip": "192.168.10.30", "port": 443,
-        })
+        device = self.monitor.add_device(
+            {
+                "name": "Office AP",
+                "ip": "192.168.10.30",
+                "port": 443,
+            }
+        )
         self.assertEqual(device["port"], 443)
         with self.assertRaisesRegex(ValueError, "already uses"):
             self.monitor.add_device({"name": "Another AP", "ip": "192.168.10.30"})
@@ -209,7 +223,9 @@ class InventoryTests(MonitorTestCase):
         self.monitor.update_device(device["id"], {"ip": "192.168.10.51"})
         history = self.monitor.get_device_history(device["id"], second["mac"])
         self.assertEqual(history["ip"], "192.168.10.51")
-        self.assertEqual([event["eventType"] for event in history["events"]], ["MONITORED_IP_CHANGED", "DEVICE_ADDED"])
+        self.assertEqual(
+            [event["eventType"] for event in history["events"]], ["MONITORED_IP_CHANGED", "DEVICE_ADDED"]
+        )
 
     def test_inventory_review_ignore_is_reversible_and_persists(self):
         device = self.discovered_device()
@@ -225,27 +241,33 @@ class InventoryTests(MonitorTestCase):
         self.assertFalse(reloaded.set_device_review_ignored(device["mac"], True))
 
     def test_sync_infrastructure_enrolls_discovered_aps_and_switches_and_diagnoses_downed_ap(self) -> None:
-        self.monitor._upsert_inventory({
-            "ip": "192.168.0.65",
-            "mac": "00:16:96:ed:df:59",
-            "vendor": "Cisco",
-            "suggestedName": "Cisco (192.168.0.65)",
-            "arpType": "dynamic",
-        })
-        self.monitor._upsert_inventory({
-            "ip": "192.168.0.56",
-            "mac": "68:7f:f0:1c:fe:6c",
-            "vendor": "TP-Link",
-            "suggestedName": "TP-Link (192.168.0.56)",
-            "arpType": "dynamic",
-        })
-        self.monitor._upsert_inventory({
-            "ip": "192.168.0.248",
-            "mac": "4c:23:38:06:28:e7",
-            "vendor": "TP-Link",
-            "suggestedName": "TP-Link (192.168.0.248)",
-            "arpType": "dynamic",
-        })
+        self.monitor._upsert_inventory(
+            {
+                "ip": "192.168.0.65",
+                "mac": "00:16:96:ed:df:59",
+                "vendor": "Cisco",
+                "suggestedName": "Cisco (192.168.0.65)",
+                "arpType": "dynamic",
+            }
+        )
+        self.monitor._upsert_inventory(
+            {
+                "ip": "192.168.0.56",
+                "mac": "68:7f:f0:1c:fe:6c",
+                "vendor": "TP-Link",
+                "suggestedName": "TP-Link (192.168.0.56)",
+                "arpType": "dynamic",
+            }
+        )
+        self.monitor._upsert_inventory(
+            {
+                "ip": "192.168.0.248",
+                "mac": "4c:23:38:06:28:e7",
+                "vendor": "TP-Link",
+                "suggestedName": "TP-Link (192.168.0.248)",
+                "arpType": "dynamic",
+            }
+        )
 
         sync_res = self.monitor.sync_infrastructure_devices()
         self.assertEqual(sync_res["synced"], 3)
@@ -266,8 +288,9 @@ class InventoryTests(MonitorTestCase):
                 return False, None
             return True, 1.8
 
-        with patch.object(self.monitor, "_probe_tcp_socket", side_effect=fake_tcp_socket), patch.object(
-            self.monitor, "_probe_icmp", side_effect=fake_icmp
+        with (
+            patch.object(self.monitor, "_probe_tcp_socket", side_effect=fake_tcp_socket),
+            patch.object(self.monitor, "_probe_icmp", side_effect=fake_icmp),
         ):
             results = self.monitor.probe_all_devices()
 
@@ -285,29 +308,35 @@ class InventoryTests(MonitorTestCase):
         self.monitor._discovered_networks = [ipaddress.IPv4Network("192.168.0.0/22")]
         self.monitor._discovered_gateways = {"192.168.0.1"}
 
-        self.monitor._upsert_inventory({
-            "ip": "192.168.0.1",
-            "mac": "68:7f:f0:1d:06:e0",
-            "vendor": "TP-Link",
-            "suggestedName": "Subnet Gateway (192.168.0.1)",
-            "arpType": "dynamic",
-        })
+        self.monitor._upsert_inventory(
+            {
+                "ip": "192.168.0.1",
+                "mac": "68:7f:f0:1d:06:e0",
+                "vendor": "TP-Link",
+                "suggestedName": "Subnet Gateway (192.168.0.1)",
+                "arpType": "dynamic",
+            }
+        )
         # Client phone on .2.1 inside the /22 subnet must NOT become a Subnet Gateway Router
-        self.monitor._upsert_inventory({
-            "ip": "192.168.2.1",
-            "mac": "36:eb:2b:ae:36:8f",
-            "vendor": "Unknown vendor",
-            "suggestedName": "Unknown vendor (192.168.2.1)",
-            "arpType": "dynamic",
-        })
+        self.monitor._upsert_inventory(
+            {
+                "ip": "192.168.2.1",
+                "mac": "36:eb:2b:ae:36:8f",
+                "vendor": "Unknown vendor",
+                "suggestedName": "Unknown vendor (192.168.2.1)",
+                "arpType": "dynamic",
+            }
+        )
         # Real TP-Link AP initially at 192.168.0.152
-        self.monitor._upsert_inventory({
-            "ip": "192.168.0.152",
-            "mac": "4c:23:38:3b:20:55",
-            "vendor": "TP-Link",
-            "suggestedName": "TP-Link (192.168.0.152)",
-            "arpType": "dynamic",
-        })
+        self.monitor._upsert_inventory(
+            {
+                "ip": "192.168.0.152",
+                "mac": "4c:23:38:3b:20:55",
+                "vendor": "TP-Link",
+                "suggestedName": "TP-Link (192.168.0.152)",
+                "arpType": "dynamic",
+            }
+        )
 
         self.monitor.sync_infrastructure_devices()
         by_mac = {d.get("mac"): d for d in self.monitor.get_devices() if d.get("mac")}
@@ -315,25 +344,29 @@ class InventoryTests(MonitorTestCase):
         self.assertEqual(by_mac["4c:23:38:3b:20:55"]["subnet"], "192.168.0.0/22")
 
         # Raise an outage alert on the AP's old IP 192.168.0.152
-        self.monitor._evaluate_device({
-            **by_mac["4c:23:38:3b:20:55"],
-            "alive": False,
-            "status": "offline",
-            "packetLossPct": 100,
-            "avgLatencyMs": None,
-            "jitterMs": 0,
-            "lastChecked": "2026-01-01T00:00:00Z",
-        })
+        self.monitor._evaluate_device(
+            {
+                **by_mac["4c:23:38:3b:20:55"],
+                "alive": False,
+                "status": "offline",
+                "packetLossPct": 100,
+                "avgLatencyMs": None,
+                "jitterMs": 0,
+                "lastChecked": "2026-01-01T00:00:00Z",
+            }
+        )
         self.assertEqual(len(self.monitor.get_active_alerts()), 1)
 
         # AP changes DHCP IP to 192.168.1.18 -> name updates and stale old-IP alert clears
-        self.monitor._upsert_inventory({
-            "ip": "192.168.1.18",
-            "mac": "4c:23:38:3b:20:55",
-            "vendor": "TP-Link",
-            "suggestedName": "TP-Link (192.168.1.18)",
-            "arpType": "dynamic",
-        })
+        self.monitor._upsert_inventory(
+            {
+                "ip": "192.168.1.18",
+                "mac": "4c:23:38:3b:20:55",
+                "vendor": "TP-Link",
+                "suggestedName": "TP-Link (192.168.1.18)",
+                "arpType": "dynamic",
+            }
+        )
         self.monitor.sync_infrastructure_devices()
         updated_ap = next(d for d in self.monitor.get_devices() if d.get("mac") == "4c:23:38:3b:20:55")
         self.assertEqual(updated_ap["ip"], "192.168.1.18")
@@ -351,22 +384,25 @@ class InventoryTests(MonitorTestCase):
         fake_resp.__enter__.return_value = fake_resp
         fake_resp.__exit__.return_value = False
 
-        with patch.object(
-            self.monitor, "_inspect_tls_cert_der", return_value=b"CN=tplinkdeco.net"
-        ), patch("urllib.request.urlopen", side_effect=OSError("no root html")):
+        with (
+            patch.object(self.monitor, "_inspect_tls_cert_der", return_value=b"CN=tplinkdeco.net"),
+            patch("urllib.request.urlopen", side_effect=OSError("no root html")),
+        ):
             deco_fp = self.monitor.identify_network_device("192.168.2.134", open_ports=[443, 20001])
         self.assertEqual(deco_fp["role"], "router")
         self.assertIn("Deco", deco_fp["model"])
 
-        with patch.object(
-            self.monitor, "_inspect_tls_cert_der", return_value=b"CN=omadaeap.net"
-        ), patch("urllib.request.urlopen", side_effect=OSError("no root html")):
+        with (
+            patch.object(self.monitor, "_inspect_tls_cert_der", return_value=b"CN=omadaeap.net"),
+            patch("urllib.request.urlopen", side_effect=OSError("no root html")),
+        ):
             omada_fp = self.monitor.identify_network_device("192.168.0.203", open_ports=[443])
         self.assertEqual(omada_fp["role"], "ap")
         self.assertIn("Omada", omada_fp["model"])
 
-        with patch.object(self.monitor, "_inspect_tls_cert_der", return_value=b""), patch(
-            "urllib.request.urlopen", return_value=fake_resp
+        with (
+            patch.object(self.monitor, "_inspect_tls_cert_der", return_value=b""),
+            patch("urllib.request.urlopen", return_value=fake_resp),
         ):
             iot_fp = self.monitor.identify_network_device("192.168.2.81", open_ports=[80])
         self.assertEqual(iot_fp["role"], "client")
@@ -386,27 +422,32 @@ class InventoryTests(MonitorTestCase):
             db.execute(
                 "INSERT OR REPLACE INTO monitor_metadata (key, value) VALUES ('device_fingerprints', ?)",
                 (
-                    json.dumps({
-                        "192.168.2.134": {**deco_fp, "mac": "98:03:8e:c3:be:0c"},
-                        "192.168.2.81": {**iot_fp, "mac": "50:3d:d1:11:22:33"},
-                        "192.168.0.203": {**omada_fp, "mac": "c0:3a:55:44:55:66"},
-                    }),
+                    json.dumps(
+                        {
+                            "192.168.2.134": {**deco_fp, "mac": "98:03:8e:c3:be:0c"},
+                            "192.168.2.81": {**iot_fp, "mac": "50:3d:d1:11:22:33"},
+                            "192.168.0.203": {**omada_fp, "mac": "c0:3a:55:44:55:66"},
+                        }
+                    ),
                 ),
             )
             db.commit()
 
-        manual_ap = self.monitor.add_device({
-            "name": "Deployed Access Point · .1.195",
-            "ip": "192.168.1.195",
-            "type": "ap",
-            "manual": True,
-        })
+        manual_ap = self.monitor.add_device(
+            {
+                "name": "Deployed Access Point · .1.195",
+                "ip": "192.168.1.195",
+                "type": "ap",
+                "manual": True,
+            }
+        )
         self.assertEqual(manual_ap["mac"], "40:c7:3c:12:3f:8b")
 
-        with patch.object(
-            self.monitor, "_known_local_networks", return_value=[ipaddress.ip_network("192.168.0.0/22")]
-        ), patch.object(
-            self.monitor, "_known_local_gateways", return_value={"192.168.0.1"}
+        with (
+            patch.object(
+                self.monitor, "_known_local_networks", return_value=[ipaddress.ip_network("192.168.0.0/22")]
+            ),
+            patch.object(self.monitor, "_known_local_gateways", return_value={"192.168.0.1"}),
         ):
             self.monitor.sync_infrastructure_devices()
 

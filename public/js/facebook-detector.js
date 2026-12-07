@@ -1,9 +1,45 @@
-// Pulse Network Monitor — Dedicated Facebook App & Website Detector (Messenger Excluded)
+/**
+ * Vertex Sentry — Facebook Activity Detector
+ * Tracks Facebook App and Facebook Website sessions while isolating Messenger traffic.
+ */
 
 let facebookActivityFilter = 'active';
 let facebookActivitySearch = '';
 let facebookTerminalUserScrolledUp = false;
 let lastFacebookTerminalSignature = '';
+let lastFacebookLivePanelSignature = '';
+let lastFacebookBlocksSignature = '';
+
+function renderFacebookEventTiming(detection, browserReceivedAt, dashboardUpdatedAt) {
+  const label = document.getElementById('fbTimingEvent');
+  const stages = document.getElementById('fbTimingStages');
+  if (!label || !stages) return;
+  const detMac =
+    typeof resolveGameDeviceMac === 'function'
+      ? resolveGameDeviceMac(detection.ip, detection.mac)
+      : detection.mac || '';
+  label.textContent = [detection.gameName, detection.ip, detMac && `MAC ${detMac}`, detection.detectionMethod]
+    .filter(Boolean)
+    .join(' · ');
+  const timing = detection.timing || {};
+  const steps = [
+    ['Sensor observed', timing.observedAtMs],
+    ['Server received', timing.receivedAtMs],
+    ['Server published', timing.publishedAtMs],
+    ['Browser received', browserReceivedAt],
+    ['Dashboard updated', dashboardUpdatedAt],
+  ];
+  let previous = null;
+  stages.textContent = steps.map(([name, value]) => {
+    if (!Number.isSafeInteger(value) || value <= 0 || value > 253402300799999) {
+      previous = null;
+      return name + '   unavailable';
+    }
+    const delta = previous === null ? '' : value < previous ? '   (clocks out of order)' : `   (+${value - previous} ms)`;
+    previous = value;
+    return name + '   ' + new Date(value).toISOString() + delta;
+  }).join('\n');
+}
 
 function setFacebookActivityFilter(filter) {
   facebookActivityFilter = filter || 'all';
@@ -38,25 +74,6 @@ function scrollFacebookTerminalToBottom(force = false) {
   }
 }
 
-function updateFacebookNotifyButton() {
-  const btn = document.getElementById('btnFacebookNotify');
-  const status = document.getElementById('facebookNotifyStatus');
-  if (!btn || !status) return;
-  const permission = gameDesktopAlertPermission();
-  const help = {
-    insecure: 'Open Vertex Sentry on localhost or through HTTPS for desktop alerts.',
-    unsupported: 'This browser does not support desktop alerts here. In-app alerts are available.',
-    denied: 'Allow Notifications in this site’s browser settings to receive Facebook alerts.',
-  };
-  btn.disabled = gameNotificationBusy || permission === 'granted' || Boolean(help[permission]);
-  btn.textContent = gameNotificationBusy ? 'Requesting permission…'
-    : permission === 'granted' ? 'Desktop alerts enabled'
-    : permission === 'denied' ? 'Desktop alerts blocked'
-    : help[permission] ? 'Desktop alerts unavailable' : 'Enable desktop alerts';
-  const message = help[permission] || gameNotificationMessage;
-  if (status.textContent !== message) status.textContent = message;
-}
-
 function renderFacebookSensorBanner(data, onlineCount) {
   const bar = document.getElementById('fbSensorStatusBar');
   const badge = document.getElementById('fbSensorPulseBadge');
@@ -68,15 +85,11 @@ function renderFacebookSensorBanner(data, onlineCount) {
 
   const s = data.sensorStatus || {};
   const ws = data.wiresharkStatus || {};
-  const hostIp = s.dnsHost || (data.summary && data.summary.hostDnsServerIp) || '192.168.0.224';
-  const dnsPort = s.dnsPort || 53;
-  const qTotal = Number(s.dnsQueriesTotal || 0);
-  const cCount = Number(s.dnsClientsCount || 0);
+  const coverage = data.coverage || {};
+  const recentDnsCount = (coverage.recentDnsIps || []).length;
+  const endpointCount = (coverage.endpointIps || []).length;
   const localActive = ws.activeInterfaceCount == null ? Boolean(ws.active && !ws.tzspActive) : ws.activeInterfaceCount > 0;
-  const talkers = Array.isArray(ws.topTalkers) ? ws.topTalkers : [];
-  const wsHits = Array.isArray(ws.recentHits) ? ws.recentHits : [];
-  const otherMirrorClients = wsHits.filter(h => h && h.ip && h.ip !== hostIp).length
-    || talkers.filter(t => t && t.ip && t.ip !== hostIp && !t.ip.endsWith('.1') && !t.ip.endsWith('.254') && Number(t.kbps || 0) >= 15).length;
+  const captureActive = ws.enabled !== false && (localActive || ws.tzspActive);
 
   if (capBadge) {
     if (ws.enabled === false) {
@@ -91,37 +104,22 @@ function renderFacebookSensorBanner(data, onlineCount) {
     }
   }
 
-  if (!s.sensorOnline) {
-    if (bar) bar.classList.add('warn');
-    badge.className = 'status-pill warning';
-    badge.textContent = `Sensor Standby · ${onlineCount} Devices`;
-    line.textContent = 'Host DNS/DPI sensor offline. Start server.py or host_game_sensor.py for live Facebook detection.';
-    if (setupBtn) setupBtn.style.display = 'none';
-    return;
+  const hostIps = new Set([s.dnsHost, s.hotspotIp, '127.0.0.1', '::1']);
+  const remoteActivity = Boolean(s.dnsHost && (data.logs || []).some(item =>
+    item?.ip && !hostIps.has(item.ip) && item.isActive && !item.hintType && !item.portHint && isFacebookDetection(item.gameId)
+  ));
+  const hasReports = remoteActivity || recentDnsCount > 0 || endpointCount > 0;
+  bar?.classList.toggle('warn', !hasReports);
+  badge.className = `status-pill ${hasReports ? 'online' : 'warning'}`;
+  badge.textContent = hasReports ? 'Client telemetry received'
+    : s.sensorOnline || captureActive ? 'Waiting for client telemetry' : 'Sensor offline';
+  line.textContent = `${onlineCount} devices in online inventory, ${recentDnsCount} remote DNS clients, ${endpointCount} reporting endpoints in the last 90 seconds.`;
+  if (hintLine) {
+    hintLine.textContent = hasReports
+      ? 'A device appears in the activity list when a sensor reports a matching Facebook signal.'
+      : 'Open Device visibility to check which devices have reported a signal. Inventory alone cannot establish Facebook use.';
   }
-
-  if (cCount > 0 || s.dnsInterceptReady) {
-    if (bar) bar.classList.remove('warn');
-    badge.className = 'status-pill online';
-    badge.textContent = `All-LAN Live · ${cCount} Wi-Fi/LAN Clients`;
-    line.innerHTML = `DNS <code>${esc(hostIp)}:${dnsPort}</code> (${qTotal.toLocaleString()} queries) + QUIC HTTP/3 &amp; TLS 1.3 SNI active across ${onlineCount} LAN devices.`;
-    if (setupBtn) setupBtn.style.display = 'none';
-  } else if (otherMirrorClients >= 3) {
-    if (bar) bar.classList.remove('warn');
-    badge.className = 'status-pill online';
-    badge.textContent = `Switch Mirror Live · ${otherMirrorClients} LAN Flows`;
-    line.innerHTML = `Passive Port-Mirror QUIC HTTP/3 + TLS 1.3 SNI + DNS Wire active across ${onlineCount} LAN devices (zero DNS changes needed).`;
-    if (setupBtn) setupBtn.style.display = 'none';
-  } else {
-    if (bar) bar.classList.add('warn');
-    badge.className = 'status-pill warning';
-    badge.textContent = 'Host PC Live · Waiting for LAN Phones';
-    line.innerHTML = `<strong style="color:var(--accent-amber);">This PC (<code>${esc(hostIp)}</code>) is live, but router DHCP DNS is currently bypassing <code>${esc(hostIp)}</code> and no Switch Port-Mirror cable is active.</strong>`;
-    if (hintLine) {
-      hintLine.innerHTML = `To detect <strong>all Wi-Fi phones &amp; laptops</strong> today: either set Router DHCP <strong>Primary DNS = <code>${esc(hostIp)}</code></strong> &amp; <strong>Secondary DNS = <code>8.8.8.8</code></strong> (TCP :53 Messenger-photo fix is active!), <em>or</em> plug your TP-Link Smart Switch Mirrored Port into this PC’s Ethernet port.`;
-    }
-    if (setupBtn) setupBtn.style.display = s.dnsForwardingEnabled ? 'inline-flex' : 'none';
-  }
+  if (setupBtn) setupBtn.style.display = s.sensorOnline && s.dnsForwardingEnabled && !recentDnsCount ? 'inline-flex' : 'none';
 }
 
 function renderActiveFacebookLivePanel(activeLogs) {
@@ -129,10 +127,45 @@ function renderActiveFacebookLivePanel(activeLogs) {
   if (!panel) return;
   if (deferDashboardControlRender(panel, () => renderActiveFacebookLivePanel(activeLogs))) return;
   if (!Array.isArray(activeLogs) || !activeLogs.length) {
-    panel.style.display = 'none';
-    panel.innerHTML = '';
+    if (lastFacebookLivePanelSignature !== 'empty') {
+      lastFacebookLivePanelSignature = 'empty';
+      panel.style.display = 'none';
+      panel.innerHTML = '';
+    }
     return;
   }
+  const structSig = activeLogs
+    .map(item => {
+      const mac = typeof resolveGameDeviceMac === 'function' ? resolveGameDeviceMac(item.ip, item.mac) : (item.mac || '');
+      return [
+        item.id,
+        item.gameId,
+        item.ip,
+        mac,
+        item.deviceName,
+        item.deviceType,
+        item.connectedTo,
+        item.player,
+        item.matchedIndicator,
+        item.detectionMethod,
+        gameSessionStatus(item),
+        isMonitorOnlyDetection(item.gameId, item)
+      ].join(':');
+    })
+    .join('|');
+
+  if (structSig === lastFacebookLivePanelSignature && panel.style.display === 'block') {
+    for (const item of activeLogs) {
+      if (!item.id) continue;
+      const tsEl = panel.querySelector(`[data-fb-live-ts="${CSS.escape(String(item.id))}"]`);
+      if (tsEl) {
+        const nextTs = formatTerminalTime(item.timestamp, 8);
+        if (tsEl.textContent !== nextTs) tsEl.textContent = nextTs;
+      }
+    }
+    return;
+  }
+  lastFacebookLivePanelSignature = structSig;
   panel.style.display = 'block';
   panel.innerHTML = `
     <div class="game-section-panel amber">
@@ -141,20 +174,21 @@ function renderActiveFacebookLivePanel(activeLogs) {
       </div>
       <div class="game-panel-rows">
         ${activeLogs
-          .map(
-            item => `
+          .map(item => {
+            const mac = typeof resolveGameDeviceMac === 'function' ? resolveGameDeviceMac(item.ip, item.mac) : (item.mac || '');
+            return `
           <div class="game-panel-row">
             <div class="game-row-info">
               <div class="game-row-title">
-                <span>${esc(item.gameIcon || '📘')} ${esc(item.gameName)}</span>
+                <span>${esc(item.gameName)}</span>
                 <span class="status-pill warning">${esc(gameSessionStatus(item))}</span>
               </div>
               <div class="game-row-sub">
-                <strong>${esc(item.deviceName)}</strong> (<span class="mono">${esc(item.ip)}</span>${item.deviceType ? ` · ${esc(item.deviceType)}` : ''}) · Via <strong>${esc(item.connectedTo || 'Connection unknown')}</strong>
+                <strong>${esc(item.deviceName)}</strong> · IP: <span class="mono">${esc(item.ip)}</span>${mac ? ` · MAC: <span class="mono">${esc(mac)}</span>` : ''}${item.deviceType ? ` · ${esc(item.deviceType)}` : ''} · Via <strong>${esc(item.connectedTo || 'Connection unknown')}</strong>
               </div>
               ${item.player ? `<div class="game-row-sub">Windows account <strong>${esc(item.player)}</strong></div>` : ''}
               <div class="game-row-indicator">
-                Signal: <span class="mono">${esc(item.matchedIndicator || '—')}</span> · ${esc(item.detectionMethod || 'Network Detection')} · Last active: <strong>${esc(formatGameTerminalTime(item.timestamp))}</strong>
+                Signal: <span class="mono">${esc(item.matchedIndicator || '—')}</span> · ${esc(item.detectionMethod || 'Network Detection')} · Last active: <strong data-fb-live-ts="${esc(item.id || '')}">${esc(formatTerminalTime(item.timestamp, 8))}</strong>
               </div>
             </div>
             <div class="game-row-actions">
@@ -165,8 +199,8 @@ function renderActiveFacebookLivePanel(activeLogs) {
               <button type="button" class="btn btn-secondary btn-sm" onclick="dismissGameSession(${inlineString(item.id)})">Dismiss</button>
             </div>
           </div>
-        `
-          )
+        `;
+          })
           .join('')}
       </div>
     </div>
@@ -178,10 +212,18 @@ function renderFacebookBlocksPanel(blocks) {
   if (!panel) return;
   if (deferDashboardControlRender(panel, () => renderFacebookBlocksPanel(blocks))) return;
   if (!Array.isArray(blocks) || !blocks.length) {
-    panel.style.display = 'none';
-    panel.innerHTML = '';
+    if (lastFacebookBlocksSignature !== 'empty') {
+      lastFacebookBlocksSignature = 'empty';
+      panel.style.display = 'none';
+      panel.innerHTML = '';
+    }
     return;
   }
+  const blockSig = blocks
+    .map(b => `${b.id}:${b.ip}:${b.mac}:${b.gameId}:${b.scope}:${b.controlStatus}:${b.expiresAt}`)
+    .join('|');
+  if (blockSig === lastFacebookBlocksSignature && panel.style.display === 'block') return;
+  lastFacebookBlocksSignature = blockSig;
   panel.style.display = 'block';
   panel.innerHTML = `
     <div class="game-section-panel danger">
@@ -232,10 +274,16 @@ function renderFacebookSection() {
   const isBlockedLog = item => Boolean(item.isBlocked || findRule(item));
 
   const seenIds = new Set();
+  const seenActiveDeviceGame = new Set();
   const deduped = [];
   for (const item of rawLogs) {
     const key = item.id || `${item.ip}:${item.gameId}:${item.timestamp}`;
     if (seenIds.has(key)) continue;
+    if (item.isActive && !isBlockedLog(item)) {
+      const activeKey = `${item.ip}:${item.gameId}:${item.player || ''}`;
+      if (seenActiveDeviceGame.has(activeKey)) continue;
+      seenActiveDeviceGame.add(activeKey);
+    }
     seenIds.add(key);
     deduped.push(item);
   }
@@ -328,8 +376,9 @@ function renderFacebookSection() {
       : 'Waiting for Facebook App or Facebook Website traffic (Messenger chat & calls excluded).'
   );
 
-  updateFacebookNotifyButton();
+  renderNotificationControl('btnFacebookNotify', 'facebookNotifyStatus', 'Facebook');
   renderFacebookSensorBanner(data, onlineCount);
+  renderDeviceVisibility('fb');
   renderFacebookBlocksPanel(fbBlocks);
 
   const matchesSearch = item => !facebookActivitySearch || [
@@ -375,9 +424,24 @@ function renderFacebookSection() {
 
   const ruleSig = fbBlocks.map(b => `${b.id}:${b.ip}:${b.gameId}:${b.controlStatus}:${b.expiresAt}`).join(',');
   const signature =
-    `${facebookActivityFilter}|${facebookActivitySearch}|${onlineCount}|${ruleSig}|` +
-    ordered.map(x => `${x.id}:${x.timestamp}:${x.isActive}:${x.isBlocked}:${x.isDismissed}`).join(',');
-  if (signature === lastFacebookTerminalSignature) return;
+    `${facebookActivityFilter}|${facebookActivitySearch}|${ruleSig}|` +
+    ordered
+      .map(x => {
+        const mac = typeof resolveGameDeviceMac === 'function' ? resolveGameDeviceMac(x.ip, x.mac) : (x.mac || '');
+        return `${x.id}:${x.isActive}:${x.isBlocked}:${x.isDismissed}:${x.matchedIndicator}:${x.detectionMethod}:${x.connectedTo}:${mac}`;
+      })
+      .join(',');
+  if (signature === lastFacebookTerminalSignature) {
+    for (const item of ordered) {
+      if (!item.id) continue;
+      const tsEl = container.querySelector(`[data-fb-row-ts="${CSS.escape(String(item.id))}"]`);
+      if (tsEl) {
+        const nextTs = formatTerminalTime(item.timestamp, 8);
+        if (tsEl.textContent !== nextTs) tsEl.textContent = nextTs;
+      }
+    }
+    return;
+  }
 
   const prevScrollTop = container.scrollTop;
   lastFacebookTerminalSignature = signature;
@@ -411,8 +475,9 @@ function renderFacebookSection() {
       const rowCls = isBlocked ? 'is-blocked' : item.isActive ? 'is-live' : '';
       const pillCls = isBlocked ? 'critical' : item.isActive || pendingRestore ? 'warning' : 'online';
       const sevLabel = pendingRestore ? 'Restore Pending' : isBlocked ? 'Restricted' : item.isActive ? gameSessionStatus(item) : item.isDismissed ? 'Dismissed' : 'Ended';
-      const ts = formatGameTerminalTime(item.timestamp);
-      const devType = item.deviceType ? ` · ${item.deviceType}` : '';
+      const ts = formatTerminalTime(item.timestamp, 8);
+      const mac = typeof resolveGameDeviceMac === 'function' ? resolveGameDeviceMac(item.ip, item.mac || activeRuleMatch?.mac) : (item.mac || '');
+      const cleanDevType = item.deviceType && !item.deviceType.startsWith('MAC ') ? ` · ${item.deviceType}` : '';
       const actionsHtml = activeRuleMatch
         ? `<button type="button" class="btn btn-secondary btn-xs game-btn-restore" onclick="unblockGameRule(${inlineString(activeRuleMatch.id)})">Restore Access</button>`
         : item.isActive ? `${isMonitorOnlyDetection(item.gameId, item) ? (isVipProtectedItem(item) ? '<span class="status-pill online">VIP · Protected</span>' : '') : `<button type="button" class="btn btn-secondary btn-xs game-btn-danger" onclick="shutOffGameSession(${inlineString(
@@ -430,14 +495,14 @@ function renderFacebookSection() {
         <div class="game-activity-row ${rowCls}">
           <div class="game-col-status">
             <span class="status-pill ${pillCls}">${esc(sevLabel)}</span>
-            <span class="game-col-time">${esc(ts)}</span>
+            <span class="game-col-time" data-fb-row-ts="${esc(item.id || '')}">${esc(ts)}</span>
           </div>
           <div class="game-col-title">
-            <div class="game-title-main" title="${esc(item.gameName)}">${esc(item.gameIcon || '📘')} ${esc(item.gameName)}</div>
+            <div class="game-title-main" title="${esc(item.gameName)}">${esc(item.gameName)}</div>
             <div class="game-title-method">${esc(item.detectionMethod || 'Network Detection')}</div>
           </div>
           <div class="game-col-device">
-            <div class="game-device-main">${esc(item.deviceName)} <span class="mono" style="font-weight:500;">(${esc(item.ip)}${esc(devType)})</span></div>
+            <div class="game-device-main">${esc(item.deviceName)} <span class="mono" style="font-weight:500;">(IP: ${esc(item.ip)}${mac ? ` · MAC: ${esc(mac)}` : ''}${esc(cleanDevType)})</span></div>
             ${item.player ? `<div class="game-device-sub">Windows account ${esc(item.player)}</div>` : ''}
             <div class="game-device-sub">${esc(item.connectedTo || 'Connection unknown')} · Signal: <code>${esc(item.matchedIndicator || '—')}</code></div>
           </div>
@@ -450,50 +515,22 @@ function renderFacebookSection() {
   container.scrollTop = prevScrollTop;
 }
 
-async function runFacebookScan() {
-  const btn = document.getElementById('btnScanFacebook');
-  const banner = document.getElementById('facebookScanResultBanner');
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = 'Refreshing Devices...';
-  }
-  if (banner) {
-    banner.style.display = 'block';
-    banner.innerHTML = `<div class="game-scan-banner"><div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;"><span class="status-pill warning">Scanning LAN</span><span class="game-deck-meta">Refreshing LAN DHCP clients, router logs, and local process signals for Facebook activity…</span></div></div>`;
-  }
+async function refreshFacebookActivity() {
+  const button = document.getElementById('btnRefreshFacebook');
+  const status = document.getElementById('facebookRefreshStatus');
+  button.disabled = true;
+  status.hidden = false;
+  status.textContent = 'Fetching the latest activity...';
+  const revision = gameActivityRevision;
   try {
-    const res = await apiJson('/api/gaming/scan', {
-      method: 'POST',
-      body: JSON.stringify({})
-    });
-    applyGameActivitySnapshot(res.gameActivity);
-    const fbActive = Number(res.gameActivity?.facebookSummary?.activeCount || 0);
-    const devCnt = Number(res.scannedDevices || 0);
-    if (banner) {
-      banner.style.display = 'block';
-      banner.innerHTML = `
-        <div class="game-scan-banner">
-          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; flex:1;">
-            <span class="status-pill ${fbActive > 0 ? 'warning' : 'online'}">${fbActive > 0 ? `${fbActive} Active Facebook Session(s)` : 'Refresh Complete'}</span>
-            <span style="font-size:0.78rem; color:var(--text-muted);">Synced ${devCnt} LAN client(s) and router logs. Live DNS &amp; TLS SNI sensors continue watching in real time.</span>
-          </div>
-          <button type="button" class="btn btn-secondary btn-xs" onclick="document.getElementById('facebookScanResultBanner').style.display='none'">Dismiss</button>
-        </div>
-      `;
-    }
-    renderGamingSection();
+    const activity = await apiJson('/api/gaming/activity');
+    if (revision === gameActivityRevision) applyGameActivitySnapshot(activity);
     renderFacebookSection();
-    await loadInitialState();
-  } catch (err) {
-    if (banner) {
-      banner.style.display = 'block';
-      banner.innerHTML = `<div class="game-scan-banner"><div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; flex:1;"><span class="status-pill critical">Server Reconnecting</span><span style="font-size:0.78rem; color:var(--text-muted);">Vertex Sentry server was restarting (${esc(err.message || 'connection retry')}). Try again in a moment.</span></div></div>`;
-    }
+    status.textContent = 'Activity refreshed.';
+  } catch (error) {
+    status.textContent = `Refresh failed: ${error.message}`;
   } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = 'Refresh Connected Devices';
-    }
+    button.disabled = false;
   }
 }
 
@@ -513,6 +550,3 @@ async function clearFacebookActivity() {
     alert(err.message);
   }
 }
-
-window.addEventListener('focus', updateFacebookNotifyButton);
-

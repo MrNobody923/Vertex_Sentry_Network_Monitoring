@@ -1465,4 +1465,3 @@ html:not(.game-restrictions-enabled) :is(.game-btn-danger, .game-btn-warn) {
   gap: 6px;
   flex-wrap: wrap;
 }
-

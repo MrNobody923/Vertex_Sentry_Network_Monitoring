@@ -8,10 +8,9 @@ import re
 import sqlite3
 import tempfile
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-
 from typing import TYPE_CHECKING, cast
 
 from .config import (
@@ -64,17 +63,10 @@ class StorageMixin:
 
     @contextmanager
     def _connect(self):
-        db = sqlite3.connect(self._database_file(), timeout=5)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA busy_timeout=5000")
-        try:
-            yield db
-            db.commit()
-        except Exception:
-            db.rollback()
-            raise
-        finally:
-            db.close()
+        with closing(sqlite3.connect(self._database_file(), timeout=5)) as db:
+            db.row_factory = sqlite3.Row
+            with db:
+                yield db
 
     def _event_store(self) -> None:
         with self._connect() as db:
@@ -138,23 +130,24 @@ class StorageMixin:
                     ON ping_samples(ts_epoch);
                 """
             )
-            columns = {
-                row["name"]
-                for row in db.execute("PRAGMA table_info(discovered_devices)").fetchall()
-            }
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(discovered_devices)").fetchall()}
             if "is_online" not in columns:
-                db.execute(
-                    "ALTER TABLE discovered_devices ADD COLUMN is_online INTEGER NOT NULL DEFAULT 1"
-                )
+                db.execute("ALTER TABLE discovered_devices ADD COLUMN is_online INTEGER NOT NULL DEFAULT 1")
             if "last_scan_id" not in columns:
                 db.execute("ALTER TABLE discovered_devices ADD COLUMN last_scan_id TEXT")
             if "review_ignored" not in columns:
-                db.execute("ALTER TABLE discovered_devices ADD COLUMN review_ignored INTEGER NOT NULL DEFAULT 0")
+                db.execute(
+                    "ALTER TABLE discovered_devices ADD COLUMN review_ignored INTEGER NOT NULL DEFAULT 0"
+                )
             event_columns = {row["name"] for row in db.execute("PRAGMA table_info(network_events)")}
             if "device_id" not in event_columns:
                 db.execute("ALTER TABLE network_events ADD COLUMN device_id TEXT")
-            db.execute("CREATE INDEX IF NOT EXISTS idx_network_events_device ON network_events(device_id, id DESC)")
-            db.execute("CREATE INDEX IF NOT EXISTS idx_network_events_mac ON network_events(mac COLLATE NOCASE, id DESC)")
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_network_events_device ON network_events(device_id, id DESC)"
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_network_events_mac ON network_events(mac COLLATE NOCASE, id DESC)"
+            )
 
     def save_config(self) -> None:
         self = cast("Monitor", self)
@@ -164,8 +157,12 @@ class StorageMixin:
             temp_path = None
             try:
                 with tempfile.NamedTemporaryFile(
-                    mode="w", encoding="utf-8", dir=config_file.parent,
-                    prefix=f".{config_file.name}.", suffix=".tmp", delete=False,
+                    mode="w",
+                    encoding="utf-8",
+                    dir=config_file.parent,
+                    prefix=f".{config_file.name}.",
+                    suffix=".tmp",
+                    delete=False,
                 ) as temp_file:
                     temp_path = Path(temp_file.name)
                     json.dump(self.config, temp_file, indent=2)
@@ -185,11 +182,14 @@ class StorageMixin:
             if isinstance(saved, list):
                 saved = {
                     str(router["ip"]): router
-                    for router in saved if isinstance(router, dict) and router.get("ip")
+                    for router in saved
+                    if isinstance(router, dict) and router.get("ip")
                 }
-            routers = {
-                key: dict(router) for key, router in (saved or {}).items() if isinstance(router, dict)
-            } if isinstance(saved, dict) else {}
+            routers = (
+                {key: dict(router) for key, router in (saved or {}).items() if isinstance(router, dict)}
+                if isinstance(saved, dict)
+                else {}
+            )
             current = {**primary, **routers.get(primary_ip, {}), "ip": primary_ip}
             entry = dict(current if target_ip == primary_ip else routers.get(target_ip, {}))
             entry["ip"] = target_ip
@@ -205,7 +205,12 @@ class StorageMixin:
             if "wanInterfaceIndex" in body:
                 raw_index = body["wanInterfaceIndex"]
                 index = "" if raw_index is None else str(raw_index).strip()
-                if index and (not index.isascii() or not index.isdecimal() or len(index) > 10 or not 0 < int(index) <= 2_147_483_647):
+                if index and (
+                    not index.isascii()
+                    or not index.isdecimal()
+                    or len(index) > 10
+                    or not 0 < int(index) <= 2_147_483_647
+                ):
                     raise ValueError("Enter a valid SNMP WAN interface index")
                 entry["wanInterfaceIndex"] = int(index) if index else None
             for key, limit in (("name", 120), ("role", 60)):
@@ -237,14 +242,12 @@ class StorageMixin:
         archived = self._archived_keys()
         for device in devices:
             ip_key = f"ip:{device['ip']}"
-            favorite_key = (
-                f"mac:{device['mac'].lower()}" if device.get("mac") else ip_key
+            favorite_key = f"mac:{device['mac'].lower()}" if device.get("mac") else ip_key
+            device["favoriteKey"] = (
+                favorite_key if favorite_key in favorites or ip_key not in favorites else ip_key
             )
-            device["favoriteKey"] = favorite_key if favorite_key in favorites or ip_key not in favorites else ip_key
             device["favorite"] = device["favoriteKey"] in favorites
-            device["archived"] = (
-                favorite_key in archived or ip_key in archived
-            )
+            device["archived"] = favorite_key in archived or ip_key in archived
         return devices
 
     def add_device(self, device: dict) -> dict:
@@ -328,9 +331,13 @@ class StorageMixin:
             self.authorize_device(result["mac"])
         if old_ip != result["ip"]:
             self._record_event(
-                "MONITORED_IP_CHANGED", "INFO", "Monitored address changed",
+                "MONITORED_IP_CHANGED",
+                "INFO",
+                "Monitored address changed",
                 f"Monitoring moved from {old_ip} to {result['ip']}.",
-                ip=result["ip"], device_name=result["name"], device_id=device_id,
+                ip=result["ip"],
+                device_name=result["name"],
+                device_id=device_id,
             )
         return result
 
@@ -400,9 +407,7 @@ class StorageMixin:
         self = cast("Monitor", self)
         self.deduplicate_inventory_ips()
         with self._connect() as db:
-            rows = db.execute(
-                "SELECT * FROM discovered_devices ORDER BY ip ASC"
-            ).fetchall()
+            rows = db.execute("SELECT * FROM discovered_devices ORDER BY ip ASC").fetchall()
 
         if not rows:
             return {"synced": 0, "added": 0, "updated": 0, "removedPlaceholders": 0}
@@ -411,11 +416,7 @@ class StorageMixin:
         known_gateways = self._known_local_gateways()
         router_ip = self.config.get("router", {}).get("ip", "192.168.0.1")
         net_plus_one = {str(n.network_address + 1) for n in local_nets}
-        cached_fps = (
-            self._get_cached_fingerprints()
-            if hasattr(self, "_get_cached_fingerprints")
-            else {}
-        )
+        cached_fps = self._get_cached_fingerprints() if hasattr(self, "_get_cached_fingerprints") else {}
 
         discovered_ips = {row["ip"] for row in rows}
         db_by_mac = {str(row["mac"] or "").lower(): row for row in rows}
@@ -476,13 +477,14 @@ class StorageMixin:
                 or ("switch" in suggested.lower() and fp_role not in {"ap", "router"})
             )
             if local_nets:
-                is_gateway = (
-                    ip == router_ip
-                    or ip in known_gateways
-                    or ip in net_plus_one
-                )
+                is_gateway = ip == router_ip or ip in known_gateways or ip in net_plus_one
             else:
-                has_router_vendor = vendor_lower not in {"", "unknown vendor"} or oui_type in {"ap", "switch", "gateway", "router"}
+                has_router_vendor = vendor_lower not in {"", "unknown vendor"} or oui_type in {
+                    "ap",
+                    "switch",
+                    "gateway",
+                    "router",
+                }
                 is_gateway = (
                     ip == router_ip
                     or ip in known_gateways
@@ -504,7 +506,16 @@ class StorageMixin:
                     or oui_type == "ap"
                     or any(
                         token in vendor_lower
-                        for token in ("tp-link", "ubiquiti", "mikrotik", "aruba", "ruijie", "omada", "meraki", "netgear")
+                        for token in (
+                            "tp-link",
+                            "ubiquiti",
+                            "mikrotik",
+                            "aruba",
+                            "ruijie",
+                            "omada",
+                            "meraki",
+                            "netgear",
+                        )
                     )
                 )
             )
@@ -568,18 +579,20 @@ class StorageMixin:
                 dev_name = f"{model_tag} · .{subnet_zone}.{last_octet}"
                 location = f"Wi-Fi Zone {subnet_zone} · {subnet_cidr}"
 
-            infra_candidates.append({
-                "ip": ip,
-                "mac": mac,
-                "vendor": clean_vendor,
-                "type": dev_type,
-                "name": dev_name,
-                "location": location,
-                "subnet": subnet_cidr,
-                "hardwareModel": fp_model,
-                "critical": True,
-                "port": preferred_port,
-            })
+            infra_candidates.append(
+                {
+                    "ip": ip,
+                    "mac": mac,
+                    "vendor": clean_vendor,
+                    "type": dev_type,
+                    "name": dev_name,
+                    "location": location,
+                    "subnet": subnet_cidr,
+                    "hardwareModel": fp_model,
+                    "critical": True,
+                    "port": preferred_port,
+                }
+            )
 
         cand_by_mac = {c["mac"]: c for c in infra_candidates if c.get("mac")}
         cand_by_ip = {c["ip"]: c for c in infra_candidates if c.get("ip")}
@@ -609,17 +622,14 @@ class StorageMixin:
                 dev_id = str(dev.get("id") or "")
                 dev_ip = dev.get("ip", "")
                 dev_mac = str(dev.get("mac") or "").lower()
-                if (
-                    dev_ip not in discovered_ips and dev in LEGACY_SAMPLE_DEVICES
-                ):
+                if dev_ip not in discovered_ips and dev in LEGACY_SAMPLE_DEVICES:
                     removed_placeholders += 1
                     removed_ips.add(dev_ip)
                     continue
                 # Prune previously auto-enrolled entries whose MAC/IP is no longer verified infrastructure
-                is_auto_enrolled = (
-                    dev_id.startswith(("dev-gateway-", "dev-router-", "dev-ap-", "dev-switch-"))
-                    and not dev.get("manual")
-                )
+                is_auto_enrolled = dev_id.startswith(
+                    ("dev-gateway-", "dev-router-", "dev-ap-", "dev-switch-")
+                ) and not dev.get("manual")
                 if is_auto_enrolled and dev_ip != router_ip:
                     is_valid_cand = dev_mac in cand_by_mac or dev_ip in cand_by_ip
                     db_row = db_by_mac.get(dev_mac)
@@ -635,7 +645,9 @@ class StorageMixin:
                         live_ip
                         and live_ip != dev_ip
                         and bool(live_row["is_online"])
-                        and not any(d.get("ip") == live_ip for d in self.config.get("devices", []) if d is not dev)
+                        and not any(
+                            d.get("ip") == live_ip for d in self.config.get("devices", []) if d is not dev
+                        )
                     ):
                         removed_ips.add(dev_ip)
                         if dev_ip and dev_ip in str(dev.get("name") or ""):
@@ -648,11 +660,7 @@ class StorageMixin:
             for rem_ip in removed_ips:
                 self._clear_ip_state_and_alerts(rem_ip)
 
-            by_mac = {
-                str(d.get("mac") or "").lower(): d
-                for d in kept_devices
-                if d.get("mac")
-            }
+            by_mac = {str(d.get("mac") or "").lower(): d for d in kept_devices if d.get("mac")}
             by_ip = {d.get("ip"): d for d in kept_devices if d.get("ip")}
 
             for cand in infra_candidates:
@@ -698,7 +706,11 @@ class StorageMixin:
                     if cand.get("hardwareModel") and existing.get("hardwareModel") != cand["hardwareModel"]:
                         existing["hardwareModel"] = cand["hardwareModel"]
                         changed = True
-                    if cand.get("port") and existing.get("port") != cand["port"] and str(existing.get("id") or "").startswith("dev-"):
+                    if (
+                        cand.get("port")
+                        and existing.get("port") != cand["port"]
+                        and str(existing.get("id") or "").startswith("dev-")
+                    ):
                         existing["port"] = cand["port"]
                         changed = True
                     if changed:
@@ -779,17 +791,12 @@ class StorageMixin:
             self.latest_devices.pop(ip, None)
             self.device_status.pop(ip, None)
             self.history.pop(ip, None)
-            self.config["alerts"] = [
-                a for a in self.config.get("alerts", [])
-                if a.get("ip") != ip
-            ]
+            self.config["alerts"] = [a for a in self.config.get("alerts", []) if a.get("ip") != ip]
 
     def _prune_orphaned_device_alerts(self, save: bool = True) -> int:
         self = cast("Monitor", self)
         with self.lock:
-            devices_by_ip = {
-                d["ip"]: d for d in self.config.get("devices", []) if d.get("ip")
-            }
+            devices_by_ip = {d["ip"]: d for d in self.config.get("devices", []) if d.get("ip")}
             active_ips = set(devices_by_ip.keys())
             removed = 0
             updated = False
@@ -818,11 +825,15 @@ class StorageMixin:
                             updated = True
             before = len(self.config.get("alerts", []))
             self.config["alerts"] = [
-                a for a in self.config.get("alerts", [])
+                a
+                for a in self.config.get("alerts", [])
                 if not (
                     a.get("status") in {"ACTIVE", "ACKNOWLEDGED", "INVESTIGATING"}
                     and not a.get("isDrill")
-                    and (str(a.get("key") or "").startswith("dev-") or str(a.get("key") or "").startswith("perf-"))
+                    and (
+                        str(a.get("key") or "").startswith("dev-")
+                        or str(a.get("key") or "").startswith("perf-")
+                    )
                     and a.get("ip") not in active_ips
                 )
             ]
@@ -831,8 +842,12 @@ class StorageMixin:
             return removed
 
     def _record_ping_sample(
-        self, target_id: str, alive: bool, latency_ms: float | None,
-        *, timestamp: float | None = None,
+        self,
+        target_id: str,
+        alive: bool,
+        latency_ms: float | None,
+        *,
+        timestamp: float | None = None,
     ) -> None:
         now_ts = datetime.now().timestamp() if timestamp is None else timestamp
         last_prune = getattr(self, "_last_ping_prune", None)
@@ -880,18 +895,20 @@ class StorageMixin:
         for r in reversed(rows):
             dt = datetime.fromtimestamp(float(r["ts_epoch"])).astimezone()
             alive = bool(r["alive"])
-            out.append({
-                "time": dt.strftime("%H:%M:%S"),
-                "dateTime": dt.strftime("%Y-%m-%d %H:%M:%S"),
-                "sampleEpoch": r["ts_epoch"],
-                "ms": r["latency_ms"],
-                "status": "online" if alive else "offline",
-                "message": (
-                    f"200 - OK • Response in {r['latency_ms']} ms"
-                    if alive
-                    else "Connection LOST • Timeout"
-                ),
-            })
+            out.append(
+                {
+                    "time": dt.strftime("%H:%M:%S"),
+                    "dateTime": dt.strftime("%Y-%m-%d %H:%M:%S"),
+                    "sampleEpoch": r["ts_epoch"],
+                    "ms": r["latency_ms"],
+                    "status": "online" if alive else "offline",
+                    "message": (
+                        f"200 - OK • Response in {r['latency_ms']} ms"
+                        if alive
+                        else "Connection LOST • Timeout"
+                    ),
+                }
+            )
         return out
 
     @staticmethod
@@ -924,7 +941,17 @@ class StorageMixin:
                 """INSERT INTO network_events
                    (timestamp, event_type, severity, title, message, mac, ip, device_name, device_id)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (timestamp, event_type, severity, title, message, (mac or "").lower(), ip, device_name, device_id or None),
+                (
+                    timestamp,
+                    event_type,
+                    severity,
+                    title,
+                    message,
+                    (mac or "").lower(),
+                    ip,
+                    device_name,
+                    device_id or None,
+                ),
             )
             event_id = cursor.lastrowid
         event = {
@@ -944,9 +971,7 @@ class StorageMixin:
     def get_events(self, limit: int = 50) -> list[dict]:
         limit = max(1, min(int(limit), 200))
         with self._connect() as db:
-            rows = db.execute(
-                "SELECT * FROM network_events ORDER BY id DESC LIMIT ?", (limit,)
-            ).fetchall()
+            rows = db.execute("SELECT * FROM network_events ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return self._serialize_network_events(rows)
 
     @staticmethod
@@ -981,9 +1006,11 @@ class StorageMixin:
             raise LookupError("Monitored device not found")
         mac = str(device.get("mac") or "") if device else self._normalize_mac(mac)
         with self._connect() as db:
-            inventory = db.execute(
-                "SELECT * FROM discovered_devices WHERE mac=?", (mac.lower(),)
-            ).fetchone() if mac else None
+            inventory = (
+                db.execute("SELECT * FROM discovered_devices WHERE mac=?", (mac.lower(),)).fetchone()
+                if mac
+                else None
+            )
             if device is not None:
                 ip, name = device["ip"], device["name"]
             elif inventory is not None:
@@ -1001,7 +1028,9 @@ class StorageMixin:
             "deviceType": device.get("type") if device else None,
             "name": name,
             "ip": ip,
-            "observedMac": observed_inventory_mac(mac, ip) if inventory and inventory["arp_type"] != "icmp" and inventory["ip"] == ip else "",
+            "observedMac": observed_inventory_mac(mac, ip)
+            if inventory and inventory["arp_type"] != "icmp" and inventory["ip"] == ip
+            else "",
             "firstSeen": inventory["first_seen"] if inventory else None,
             "lastSeen": inventory["last_seen"] if inventory else None,
             "observationSource": inventory["arp_type"] if inventory else None,
@@ -1010,19 +1039,17 @@ class StorageMixin:
             "upstreamChoices": [
                 {"id": item["id"], "name": item["name"], "ip": item["ip"]}
                 for item in devices
-                if item["id"] != device_id and not item["archived"] and item.get("type") in UPSTREAM_DEVICE_TYPES
+                if item["id"] != device_id
+                and not item["archived"]
+                and item.get("type") in UPSTREAM_DEVICE_TYPES
             ],
             "events": self._serialize_network_events(rows),
         }
 
     def get_inventory(self) -> list[dict]:
         with self._connect() as db:
-            rows = db.execute(
-                "SELECT * FROM discovered_devices ORDER BY last_seen DESC"
-            ).fetchall()
-        known_macs = {
-            d.get("mac", "").lower() for d in self.get_devices() if d.get("mac")
-        }
+            rows = db.execute("SELECT * FROM discovered_devices ORDER BY last_seen DESC").fetchall()
+        known_macs = {d.get("mac", "").lower() for d in self.get_devices() if d.get("mac")}
         favorites = self._favorite_keys()
         archived = self._archived_keys()
         profiles = self.get_device_profiles()
@@ -1035,45 +1062,56 @@ class StorageMixin:
             prof = profiles.get(mac_l) or {}
             assoc = ap_assoc.get(mac_l) or None
             display_name = prof.get("customName") or row["suggested_name"]
-            out.append({
-                "mac": row["mac"],
-                "observedMac": observed_inventory_mac(row["mac"], row["ip"]) if row["arp_type"] != "icmp" else "",
-                "ip": row["ip"],
-                "vendor": row["vendor"],
-                "name": display_name,
-                "suggestedName": row["suggested_name"],
-                "customName": prof.get("customName", ""),
-                "role": prof.get("role", ""),
-                "notes": prof.get("notes", ""),
-                "apAssociation": assoc,
-                "arpType": row["arp_type"],
-                "firstSeen": row["first_seen"],
-                "lastSeen": row["last_seen"],
-                "authorized": bool(row["authorized"]) or row["mac"] in known_macs,
-                "reviewIgnored": bool(row["review_ignored"]),
-                "observed": bool(row["is_online"]),
-                "isOnline": bool(row["is_online"]),
-                "favorite": (
-                    f"mac:{row['mac']}" in favorites
-                    or f"ip:{row['ip']}" in favorites
-                ),
-                "favoriteKey": (
-                    f"ip:{row['ip']}"
-                    if f"ip:{row['ip']}" in favorites and f"mac:{row['mac']}" not in favorites
-                    else f"mac:{row['mac']}"
-                ),
-                "archived": (
-                    f"mac:{row['mac']}" in archived
-                    or f"ip:{row['ip']}" in archived
-                ),
-                "isNew": row["first_seen"][:10] == today,
-            })
+            out.append(
+                {
+                    "mac": row["mac"],
+                    "observedMac": observed_inventory_mac(row["mac"], row["ip"])
+                    if row["arp_type"] != "icmp"
+                    else "",
+                    "ip": row["ip"],
+                    "vendor": row["vendor"],
+                    "name": display_name,
+                    "suggestedName": row["suggested_name"],
+                    "customName": prof.get("customName", ""),
+                    "role": prof.get("role", ""),
+                    "notes": prof.get("notes", ""),
+                    "apAssociation": assoc,
+                    "arpType": row["arp_type"],
+                    "firstSeen": row["first_seen"],
+                    "lastSeen": row["last_seen"],
+                    "authorized": bool(row["authorized"]) or row["mac"] in known_macs,
+                    "reviewIgnored": bool(row["review_ignored"]),
+                    "observed": bool(row["is_online"]),
+                    "isOnline": bool(row["is_online"]),
+                    "favorite": (f"mac:{row['mac']}" in favorites or f"ip:{row['ip']}" in favorites),
+                    "favoriteKey": (
+                        f"ip:{row['ip']}"
+                        if f"ip:{row['ip']}" in favorites and f"mac:{row['mac']}" not in favorites
+                        else f"mac:{row['mac']}"
+                    ),
+                    "archived": (f"mac:{row['mac']}" in archived or f"ip:{row['ip']}" in archived),
+                    "isNew": row["first_seen"][:10] == today,
+                }
+            )
         return out
 
-    _ALLOWED_PROFILE_ROLES = frozenset({
-        "", "infrastructure", "router", "ap", "switch", "server",
-        "staff_pc", "mobile", "iot", "guest", "printer", "gateway", "vip",
-    })
+    _ALLOWED_PROFILE_ROLES = frozenset(
+        {
+            "",
+            "infrastructure",
+            "router",
+            "ap",
+            "switch",
+            "server",
+            "staff_pc",
+            "mobile",
+            "iot",
+            "guest",
+            "printer",
+            "gateway",
+            "vip",
+        }
+    )
     _NON_INFRA_PROFILE_ROLES = frozenset({"staff_pc", "mobile", "iot", "guest", "printer", "vip"})
 
     def get_device_profiles(self) -> dict[str, dict]:
@@ -1126,9 +1164,7 @@ class StorageMixin:
     def get_ap_client_associations(self) -> dict[str, dict]:
         try:
             with self._connect() as db:
-                row = db.execute(
-                    "SELECT value FROM monitor_metadata WHERE key='ap_client_map'"
-                ).fetchone()
+                row = db.execute("SELECT value FROM monitor_metadata WHERE key='ap_client_map'").fetchone()
             if row and row["value"]:
                 parsed = json.loads(row["value"])
                 return parsed if isinstance(parsed, dict) else {}
@@ -1145,7 +1181,9 @@ class StorageMixin:
                 if mac_k and isinstance(info, dict):
                     current[str(mac_k).lower()] = info
             if len(current) > 1024:
-                items = sorted(current.items(), key=lambda kv: str(kv[1].get("updatedAt") or ""), reverse=True)[:1024]
+                items = sorted(
+                    current.items(), key=lambda kv: str(kv[1].get("updatedAt") or ""), reverse=True
+                )[:1024]
                 current = dict(items)
             with self._connect() as db:
                 db.execute(
@@ -1201,9 +1239,26 @@ class StorageMixin:
         t = str(event_type or "").upper()
         if t.startswith("GAME_") or "GAMING" in t:
             return "gaming"
-        if any(tok in t for tok in ("OFFLINE", "DOWN", "OUTAGE", "ALERT", "DUPLEX", "LOSS", "LATENCY", "DEGRADED", "ONLINE", "RECOVER")):
+        if any(
+            tok in t
+            for tok in (
+                "OFFLINE",
+                "DOWN",
+                "OUTAGE",
+                "ALERT",
+                "DUPLEX",
+                "LOSS",
+                "LATENCY",
+                "DEGRADED",
+                "ONLINE",
+                "RECOVER",
+            )
+        ):
             return "alerts"
-        if any(tok in t for tok in ("DEVICE_", "NEW_DEVICE", "IP_CHANGED", "ROUTER_", "PORT_SCAN", "AP_", "PROFILE")):
+        if any(
+            tok in t
+            for tok in ("DEVICE_", "NEW_DEVICE", "IP_CHANGED", "ROUTER_", "PORT_SCAN", "AP_", "PROFILE")
+        ):
             return "devices"
         return "system"
 
@@ -1227,7 +1282,9 @@ class StorageMixin:
         try:
             days_i = int(days or 0)
             if days_i > 0:
-                cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=days_i)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                cutoff_iso = (datetime.now(timezone.utc) - timedelta(days=days_i)).strftime(
+                    "%Y-%m-%dT%H:%M:%SZ"
+                )
         except (TypeError, ValueError):
             cutoff_iso = ""
 
@@ -1242,19 +1299,21 @@ class StorageMixin:
                     continue
                 ev_type = str(r["event_type"] or "EVENT")
                 sev = str(r["severity"] or "INFO").upper()
-                entries.append({
-                    "id": f"ev-{r['id']}",
-                    "timestamp": ts,
-                    "source": "event",
-                    "category": self._classify_history_category(ev_type, "event"),
-                    "eventType": ev_type,
-                    "severity": sev,
-                    "title": str(r["title"] or ""),
-                    "message": str(r["message"] or ""),
-                    "ip": str(r["ip"] or ""),
-                    "mac": str(r["mac"] or ""),
-                    "deviceName": str(r["device_name"] or ""),
-                })
+                entries.append(
+                    {
+                        "id": f"ev-{r['id']}",
+                        "timestamp": ts,
+                        "source": "event",
+                        "category": self._classify_history_category(ev_type, "event"),
+                        "eventType": ev_type,
+                        "severity": sev,
+                        "title": str(r["title"] or ""),
+                        "message": str(r["message"] or ""),
+                        "ip": str(r["ip"] or ""),
+                        "mac": str(r["mac"] or ""),
+                        "deviceName": str(r["device_name"] or ""),
+                    }
+                )
             try:
                 al_rows = db.execute(
                     "SELECT id, alert_key, type, severity, status, title, message, ip, device_name, first_seen, resolved_at, last_seen FROM alerts ORDER BY last_seen DESC LIMIT 500"
@@ -1265,19 +1324,21 @@ class StorageMixin:
                         continue
                     status_s = str(r["status"] or "ACTIVE").upper()
                     sev = "INFO" if status_s == "RESOLVED" else str(r["severity"] or "WARNING").upper()
-                    entries.append({
-                        "id": f"al-{r['id']}",
-                        "timestamp": ts,
-                        "source": "alert",
-                        "category": "alerts",
-                        "eventType": str(r["type"] or f"ALERT_{status_s}"),
-                        "severity": sev,
-                        "title": f"[{status_s}] {r['title'] or ''}".strip(),
-                        "message": str(r["message"] or ""),
-                        "ip": str(r["ip"] or ""),
-                        "mac": "",
-                        "deviceName": str(r["device_name"] or ""),
-                    })
+                    entries.append(
+                        {
+                            "id": f"al-{r['id']}",
+                            "timestamp": ts,
+                            "source": "alert",
+                            "category": "alerts",
+                            "eventType": str(r["type"] or f"ALERT_{status_s}"),
+                            "severity": sev,
+                            "title": f"[{status_s}] {r['title'] or ''}".strip(),
+                            "message": str(r["message"] or ""),
+                            "ip": str(r["ip"] or ""),
+                            "mac": "",
+                            "deviceName": str(r["device_name"] or ""),
+                        }
+                    )
             except sqlite3.OperationalError:
                 pass
             try:
@@ -1290,19 +1351,21 @@ class StorageMixin:
                         continue
                     delivery = str(r["delivery"] or "in_app")
                     sev = "WARNING" if delivery == "failed" else "INFO"
-                    entries.append({
-                        "id": f"nt-{r['id']}",
-                        "timestamp": ts,
-                        "source": "notification",
-                        "category": "alerts",
-                        "eventType": f"NOTIFY_{str(r['kind'] or 'OUTAGE').upper()}",
-                        "severity": sev,
-                        "title": str(r["title"] or ""),
-                        "message": f"{r['message'] or ''} (Delivery: {delivery})".strip(),
-                        "ip": str(r["ip"] or ""),
-                        "mac": "",
-                        "deviceName": "",
-                    })
+                    entries.append(
+                        {
+                            "id": f"nt-{r['id']}",
+                            "timestamp": ts,
+                            "source": "notification",
+                            "category": "alerts",
+                            "eventType": f"NOTIFY_{str(r['kind'] or 'OUTAGE').upper()}",
+                            "severity": sev,
+                            "title": str(r["title"] or ""),
+                            "message": f"{r['message'] or ''} (Delivery: {delivery})".strip(),
+                            "ip": str(r["ip"] or ""),
+                            "mac": "",
+                            "deviceName": "",
+                        }
+                    )
             except sqlite3.OperationalError:
                 pass
 
@@ -1324,7 +1387,8 @@ class StorageMixin:
                     is_active = bool(r["is_active"])
                     is_dismissed = bool(r["is_dismissed"])
                     status_tag = (
-                        "BLOCKED" if is_blocked
+                        "BLOCKED"
+                        if is_blocked
                         else ("ACTIVE" if is_active else ("DISMISSED" if is_dismissed else "ENDED"))
                     )
                     sev = "CRITICAL" if is_blocked else ("WARNING" if is_active else "INFO")
@@ -1357,34 +1421,36 @@ class StorageMixin:
                         detail_parts.append(f"Zone: {zone}")
 
                     title_cat = f" ({game_cat})" if game_cat else ""
-                    entries.append({
-                        "id": f"gm-{r['id']}",
-                        "timestamp": ts,
-                        "source": "game",
-                        "category": "gaming",
-                        "eventType": "GAME_BLOCKED" if is_blocked else "GAME_DETECTED",
-                        "severity": sev,
-                        "title": f"{icon} {game_name}{title_cat} — [{status_tag}]",
-                        "message": " · ".join(detail_parts),
-                        "ip": str(r["ip"] or ""),
-                        "mac": str(r["mac"] or ""),
-                        "deviceName": str(r["device_name"] or ""),
-                        "gameDetails": {
-                            "gameId": str(r["game_id"] or ""),
-                            "gameName": game_name,
-                            "gameCategory": game_cat,
-                            "gameIcon": icon,
-                            "status": status_tag,
-                            "detectionMethod": method,
-                            "matchedIndicator": indicator,
-                            "player": player,
-                            "vendor": vendor,
-                            "deviceType": dev_type,
-                            "connectedTo": connected_to,
-                            "routerIp": router_ip,
-                            "zoneLabel": zone,
-                        },
-                    })
+                    entries.append(
+                        {
+                            "id": f"gm-{r['id']}",
+                            "timestamp": ts,
+                            "source": "game",
+                            "category": "gaming",
+                            "eventType": "GAME_BLOCKED" if is_blocked else "GAME_DETECTED",
+                            "severity": sev,
+                            "title": f"{icon} {game_name}{title_cat} — [{status_tag}]",
+                            "message": " · ".join(detail_parts),
+                            "ip": str(r["ip"] or ""),
+                            "mac": str(r["mac"] or ""),
+                            "deviceName": str(r["device_name"] or ""),
+                            "gameDetails": {
+                                "gameId": str(r["game_id"] or ""),
+                                "gameName": game_name,
+                                "gameCategory": game_cat,
+                                "gameIcon": icon,
+                                "status": status_tag,
+                                "detectionMethod": method,
+                                "matchedIndicator": indicator,
+                                "player": player,
+                                "vendor": vendor,
+                                "deviceType": dev_type,
+                                "connectedTo": connected_to,
+                                "routerIp": router_ip,
+                                "zoneLabel": zone,
+                            },
+                        }
+                    )
             except sqlite3.OperationalError:
                 pass
 
@@ -1404,19 +1470,21 @@ class StorageMixin:
                     action_s = "Wi-Fi Cut / Blocked" if r["cut_wifi"] else "Bandwidth Throttled"
                     gname = str(r["game_name"] or r["game_id"] or "All Games")
                     scope_s = str(r["scope"] or "device_game")
-                    entries.append({
-                        "id": f"gb-{r['id']}",
-                        "timestamp": ts,
-                        "source": "game_rule",
-                        "category": "gaming",
-                        "eventType": "GAME_RULE",
-                        "severity": "WARNING" if r["active"] else "INFO",
-                        "title": f"🛡️ Game Restriction ({action_s}) — {gname} [{active_s}]",
-                        "message": f"Scope: {scope_s} · Target: {r['device_name'] or r['ip'] or '*'}",
-                        "ip": str(r["ip"] or ""),
-                        "mac": str(r["mac"] or ""),
-                        "deviceName": str(r["device_name"] or ""),
-                    })
+                    entries.append(
+                        {
+                            "id": f"gb-{r['id']}",
+                            "timestamp": ts,
+                            "source": "game_rule",
+                            "category": "gaming",
+                            "eventType": "GAME_RULE",
+                            "severity": "WARNING" if r["active"] else "INFO",
+                            "title": f"🛡️ Game Restriction ({action_s}) — {gname} [{active_s}]",
+                            "message": f"Scope: {scope_s} · Target: {r['device_name'] or r['ip'] or '*'}",
+                            "ip": str(r["ip"] or ""),
+                            "mac": str(r["mac"] or ""),
+                            "deviceName": str(r["device_name"] or ""),
+                        }
+                    )
             except sqlite3.OperationalError:
                 pass
 
@@ -1455,24 +1523,19 @@ class StorageMixin:
     def _favorite_keys(self) -> set[str]:
         with self._connect() as db:
             return {
-                row["asset_key"]
-                for row in db.execute("SELECT asset_key FROM device_favorites").fetchall()
+                row["asset_key"] for row in db.execute("SELECT asset_key FROM device_favorites").fetchall()
             }
 
     def _archived_keys(self) -> set[str]:
         with self._connect() as db:
             return {
-                row["asset_key"]
-                for row in db.execute("SELECT asset_key FROM device_archives").fetchall()
+                row["asset_key"] for row in db.execute("SELECT asset_key FROM device_archives").fetchall()
             }
 
     def _normalize_asset_key(self, asset_key: str, error_label: str) -> str:
         if asset_key.startswith("mac:"):
             normalized = f"mac:{self._normalize_mac(asset_key[4:])}"
-            exists = any(
-                device.get("mac", "").lower() == normalized[4:]
-                for device in self.get_devices()
-            )
+            exists = any(device.get("mac", "").lower() == normalized[4:] for device in self.get_devices())
             if not exists:
                 with self._connect() as db:
                     exists = (
@@ -1504,9 +1567,7 @@ class StorageMixin:
         normalized = self._normalize_asset_key(asset_key, "favourite")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            current = db.execute(
-                "SELECT 1 FROM device_favorites WHERE asset_key=?", (normalized,)
-            ).fetchone()
+            current = db.execute("SELECT 1 FROM device_favorites WHERE asset_key=?", (normalized,)).fetchone()
             if current:
                 db.execute("DELETE FROM device_favorites WHERE asset_key=?", (normalized,))
                 return False
@@ -1519,9 +1580,7 @@ class StorageMixin:
     def toggle_archive(self, asset_key: str) -> bool:
         normalized = self._normalize_asset_key(asset_key, "archive")
         with self._connect() as db:
-            current = db.execute(
-                "SELECT 1 FROM device_archives WHERE asset_key=?", (normalized,)
-            ).fetchone()
+            current = db.execute("SELECT 1 FROM device_archives WHERE asset_key=?", (normalized,)).fetchone()
             if current:
                 db.execute("DELETE FROM device_archives WHERE asset_key=?", (normalized,))
                 return False
@@ -1542,10 +1601,13 @@ class StorageMixin:
     def set_device_review_ignored(self, mac: str, ignored: bool) -> bool:
         mac = self._normalize_mac(mac)
         with self._connect() as db:
-            return db.execute(
-                "UPDATE discovered_devices SET review_ignored=? WHERE mac=? AND authorized=0",
-                (int(ignored), mac),
-            ).rowcount > 0
+            return (
+                db.execute(
+                    "UPDATE discovered_devices SET review_ignored=? WHERE mac=? AND authorized=0",
+                    (int(ignored), mac),
+                ).rowcount
+                > 0
+            )
 
     @staticmethod
     def _is_generic_device_name(name: str, ip: str = "") -> bool:
@@ -1596,7 +1658,11 @@ class StorageMixin:
             mac = str(row["mac"] or "").lower()
             ip = str(row["ip"] or "")
             oui = mac.replace(":", "")[:6]
-            oui_vendor, oui_type = self._vendor_for_oui(oui) if hasattr(self, "_vendor_for_oui") else ("LAN Network Device", "device")
+            oui_vendor, oui_type = (
+                self._vendor_for_oui(oui)
+                if hasattr(self, "_vendor_for_oui")
+                else ("LAN Network Device", "device")
+            )
             if ip in known_gateways or ip in gw_plus_one:
                 oui_type = "gateway"
             if not row["is_online"]:
@@ -1623,9 +1689,7 @@ class StorageMixin:
             )
             has_better_identity = bool(hostname or (isinstance(fp, dict) and fp.get("model")))
             final_name = (
-                label
-                if (self._is_generic_device_name(old_name, ip) or has_better_identity)
-                else old_name
+                label if (self._is_generic_device_name(old_name, ip) or has_better_identity) else old_name
             )
             if final_vendor != old_vendor or final_name != old_name:
                 updates.append((final_vendor, final_name, row["mac"]))
@@ -1670,9 +1734,7 @@ class StorageMixin:
                         "UPDATE discovered_devices SET is_online=0 WHERE ip=? AND mac<>? AND is_online=1",
                         (item["ip"], item["mac"]),
                     )
-            previous = db.execute(
-                "SELECT * FROM discovered_devices WHERE mac=?", (item["mac"],)
-            ).fetchone()
+            previous = db.execute("SELECT * FROM discovered_devices WHERE mac=?", (item["mac"],)).fetchone()
             if previous is None:
                 known = any(d.get("mac", "").lower() == item["mac"] for d in self.get_devices())
                 db.execute(
@@ -1749,10 +1811,13 @@ class StorageMixin:
                 )
         for row in displaced:
             self._record_event(
-                "ADDRESS_REASSIGNED", "INFO", "Address observed on a different device",
+                "ADDRESS_REASSIGNED",
+                "INFO",
+                "Address observed on a different device",
                 f"Discovery saw a different MAC address at {item['ip']}.",
-                row["mac"], item["ip"], row["suggested_name"],
+                row["mac"],
+                item["ip"],
+                row["suggested_name"],
             )
         if event_args:
             self._record_event(*event_args)
-

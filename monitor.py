@@ -6,6 +6,7 @@ import os
 import subprocess
 from datetime import datetime, timezone
 
+from pulse_monitor import monitor
 from pulse_monitor.config import (
     API_VERSION,
     CONFIG_FILE,
@@ -15,11 +16,12 @@ from pulse_monitor.config import (
     ISP_TARGETS,
     ROOT,
     ROUTER_PORTS,
-    merge_config as _merge_config,
     utc_now,
 )
+from pulse_monitor.config import (
+    merge_config as _merge_config,
+)
 from pulse_monitor.engine import Monitor
-from pulse_monitor import monitor
 
 __all__ = [
     "API_VERSION",

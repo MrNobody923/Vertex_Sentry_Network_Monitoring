@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import Mock, patch
 from xml.etree import ElementTree
+
 from pulse_monitor.isp_speed import _counter_delta, _counter_rates, _parse_wifi_signal
 from pulse_monitor.probes import _router_link_mbps
 from pulse_monitor.router_game_control import RouterGameControl
@@ -9,10 +10,14 @@ from pulse_monitor.router_wan import RouterWanSampler
 
 class InterfaceReadingTests(unittest.TestCase):
     def test_wifi_signal_uses_the_connected_routed_adapter(self):
-        output = ("Name : Guest\nState : connected\nSignal : 20%\nRssi : -85\n"
-                  "Name : Wi-Fi\nState : connected\nSignal : 83%\nRssi : -58\n")
+        output = (
+            "Name : Guest\nState : connected\nSignal : 20%\nRssi : -85\n"
+            "Name : Wi-Fi\nState : connected\nSignal : 83%\nRssi : -58\n"
+        )
         self.assertEqual(_parse_wifi_signal(output, "wi-fi"), {"signalPercent": 83, "rssiDbm": -58})
-        self.assertEqual(_parse_wifi_signal(output.replace("State : connected", "State : disconnected"), "Wi-Fi"), {})
+        self.assertEqual(
+            _parse_wifi_signal(output.replace("State : connected", "State : disconnected"), "Wi-Fi"), {}
+        )
         self.assertEqual(_parse_wifi_signal(output, "Ethernet"), {})
 
     def test_counter_reset_does_not_create_a_speed_spike(self):
@@ -33,8 +38,12 @@ class InterfaceReadingTests(unittest.TestCase):
 
     def test_router_wan_upnp_reuses_the_discovered_control_endpoint(self):
         with (
-            patch("pulse_monitor.router_wan._discover_upnp", return_value="http://192.168.0.1:1901/ctl") as discover,
-            patch.object(RouterWanSampler, "_read_upnp_counter", side_effect=[10, 20, TimeoutError(), 20, 40]) as read,
+            patch(
+                "pulse_monitor.router_wan._discover_upnp", return_value="http://192.168.0.1:1901/ctl"
+            ) as discover,
+            patch.object(
+                RouterWanSampler, "_read_upnp_counter", side_effect=[10, 20, TimeoutError(), 20, 40]
+            ) as read,
         ):
             sampler = RouterWanSampler(Mock())
             config = {"ip": "192.168.0.1"}
@@ -63,14 +72,23 @@ class InterfaceReadingTests(unittest.TestCase):
             assert link is not None
             self.assertEqual(link["status"], "up")
             sampler.physical_link(config)
-            request.assert_called_once_with("192.168.0.1", "http://192.168.0.1:1901/ctl", "GetCommonLinkProperties")
+            request.assert_called_once_with(
+                "192.168.0.1", "http://192.168.0.1:1901/ctl", "GetCommonLinkProperties"
+            )
             self.assertIsNone(sampler.physical_link({**config, "wanInterfaceIndex": 7}))
 
     def test_router_bandwidth_requires_readback_and_restores_exact_previous_limits(self):
         from urllib.parse import parse_qs
 
         mac = "02-AA-BB-CC-DD-EE"
-        original = {"enable": "off", "key": "42", "up_band": "25", "down_band": "50", "up_unit": "KB/s", "down_unit": "KB/s"}
+        original = {
+            "enable": "off",
+            "key": "42",
+            "up_band": "25",
+            "down_band": "50",
+            "up_unit": "KB/s",
+            "down_unit": "KB/s",
+        }
         desired = {**original, "enable": "on", "up_band": "32", "down_band": "64"}
         current = dict(original)
         change_effective = False

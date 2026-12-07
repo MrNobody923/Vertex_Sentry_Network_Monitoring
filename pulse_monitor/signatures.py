@@ -6,6 +6,14 @@ DNS, Wireshark/Npcap DPI, syslog, and host-endpoint detection engines.
 
 from __future__ import annotations
 
+from .facebook_detector import (
+    FACEBOOK_ANDROID_PACKAGES,
+    FACEBOOK_IDS,
+    FACEBOOK_SIGNATURES,
+    MESSENGER_SIGNAL_DOMAINS as _MESSENGER_SIGNAL_DOMAINS,
+    SHARED_META_SSO_DOMAINS as _SHARED_META_SSO_DOMAINS,
+)
+
 STEAM_CLIENT_ID = "steam_client"
 RIOT_CLIENT_ID = "riot_client"
 LAUNCHER_IDS = frozenset({STEAM_CLIENT_ID, RIOT_CLIENT_ID})
@@ -26,7 +34,12 @@ _WEBSITE_SIGNATURES = [
     }
     for website_id, name, is_mobile, domains in (
         (RIOT_WEBSITE_ID, "Riot Games", False, ("riotgames.com", "www.riotgames.com")),
-        (MLBB_WEBSITE_ID, "Mobile Legends", True, ("mobilelegends.com", "www.mobilelegends.com", "m.mobilelegends.com", "play.mobilelegends.com")),
+        (
+            MLBB_WEBSITE_ID,
+            "Mobile Legends",
+            True,
+            ("mobilelegends.com", "www.mobilelegends.com", "m.mobilelegends.com", "play.mobilelegends.com"),
+        ),
         ("wildrift_website", "Wild Rift", True, ("wildrift.leagueoflegends.com",)),
         ("tft_website", "Teamfight Tactics", True, ("teamfighttactics.leagueoflegends.com",)),
         ("supercell_website", "Supercell", False, ("supercell.com", "www.supercell.com")),
@@ -34,31 +47,24 @@ _WEBSITE_SIGNATURES = [
         ("clashroyale_website", "Clash Royale", True, ("clashroyale.com", "www.clashroyale.com")),
         ("brawlstars_website", "Brawl Stars", True, ("brawlstars.com", "www.brawlstars.com")),
         ("hayday_website", "Hay Day", True, ("hayday.com", "www.hayday.com")),
-        ("boombeach_website", "Boom Beach", True, ("boombeach.com", "www.boombeach.com", "boombeach.supercell.com")),
+        (
+            "boombeach_website",
+            "Boom Beach",
+            True,
+            ("boombeach.com", "www.boombeach.com", "boombeach.supercell.com"),
+        ),
         ("moco_website", "mo.co", True, ("mo.co", "www.mo.co")),
-        ("squadbusters_website", "Squad Busters", True, ("squadbusters.com", "www.squadbusters.com", "squadbusters.supercell.com")),
+        (
+            "squadbusters_website",
+            "Squad Busters",
+            True,
+            ("squadbusters.com", "www.squadbusters.com", "squadbusters.supercell.com"),
+        ),
     )
 ]
 WEBSITE_IDS = frozenset(signature["id"] for signature in _WEBSITE_SIGNATURES)
-FACEBOOK_IDS = frozenset({"facebook_app", "facebook_web"})
 MONITOR_ONLY_IDS = LAUNCHER_IDS | WEBSITE_IDS
 NO_DNS_SINKHOLE_IDS = MONITOR_ONLY_IDS | FACEBOOK_IDS
-
-_MESSENGER_SIGNAL_DOMAINS = (
-    "messenger.com",
-    "messenger.facebook.com",
-    "orcart.facebook.com",
-    "orca.facebook.com",
-    "msgr.facebook.com",
-    "web-chat-e2ee.facebook.com",
-)
-_SHARED_META_SSO_DOMAINS = frozenset({
-    "facebook.com",
-    "www.facebook.com",
-    "graph.facebook.com",
-    "b-graph.facebook.com",
-    "api.facebook.com",
-})
 GAME_SIGNATURES: list[dict] = [
     {
         "id": "mlbb",
@@ -145,7 +151,14 @@ GAME_SIGNATURES: list[dict] = [
             "gameloop.com",
             "gcloud.qq.com",
         ),
-        "domainKeywords": ("pubgmobile", "igamecj", "gcloudsdk", "gcloudcs", "lightspeed-studios", "gameloop"),
+        "domainKeywords": (
+            "pubgmobile",
+            "igamecj",
+            "gcloudsdk",
+            "gcloudcs",
+            "lightspeed-studios",
+            "gameloop",
+        ),
         "ports": (17500, 20001),
         "processes": (),
     },
@@ -254,7 +267,15 @@ GAME_SIGNATURES: list[dict] = [
             "zenlesszonezero.com",
             "honkaiimpact3.com",
         ),
-        "domainKeywords": ("hoyoverse", "hoyolab", "mihoyo", "yuanshen", "starrails", "zenlesszonezero", "honkaiimpact3"),
+        "domainKeywords": (
+            "hoyoverse",
+            "hoyolab",
+            "mihoyo",
+            "yuanshen",
+            "starrails",
+            "zenlesszonezero",
+            "honkaiimpact3",
+        ),
         "ports": (22101, 22102),
         "processes": ("GenshinImpact.exe", "YuanShen.exe", "StarRail.exe", "ZenlessZoneZero.exe"),
     },
@@ -283,7 +304,13 @@ GAME_SIGNATURES: list[dict] = [
         "category": "Mobile Strategy",
         "icon": "🛡️",
         "isMobile": True,
-        "domains": ("game.clashofclans.com", "gamea.clashofclans.com", "clashofclans.inbox.supercell.com", "clashofclans-api.inbox.supercell.com", "clashofclans.com"),
+        "domains": (
+            "game.clashofclans.com",
+            "gamea.clashofclans.com",
+            "clashofclans.inbox.supercell.com",
+            "clashofclans-api.inbox.supercell.com",
+            "clashofclans.com",
+        ),
         "domainKeywords": (),
         "ports": (),
         "processes": (),
@@ -294,7 +321,13 @@ GAME_SIGNATURES: list[dict] = [
         "category": "Mobile Strategy",
         "icon": "🏰",
         "isMobile": True,
-        "domains": ("game.clashroyaleapp.com", "clashroyaleapp.com", "clashroyale.inbox.supercell.com", "clashroyale-api.inbox.supercell.com", "clashroyale.com"),
+        "domains": (
+            "game.clashroyaleapp.com",
+            "clashroyaleapp.com",
+            "clashroyale.inbox.supercell.com",
+            "clashroyale-api.inbox.supercell.com",
+            "clashroyale.com",
+        ),
         "domainKeywords": (),
         "ports": (),
         "processes": (),
@@ -305,7 +338,13 @@ GAME_SIGNATURES: list[dict] = [
         "category": "Mobile Arena Brawler",
         "icon": "⭐",
         "isMobile": True,
-        "domains": ("game.brawlstarsgame.com", "brawlstarsgame.com", "brawlstars.inbox.supercell.com", "brawlstars-api.inbox.supercell.com", "brawlstars.com"),
+        "domains": (
+            "game.brawlstarsgame.com",
+            "brawlstarsgame.com",
+            "brawlstars.inbox.supercell.com",
+            "brawlstars-api.inbox.supercell.com",
+            "brawlstars.com",
+        ),
         "domainKeywords": (),
         "ports": (),
         "processes": (),
@@ -316,7 +355,12 @@ GAME_SIGNATURES: list[dict] = [
         "category": "Mobile Farming",
         "icon": "🌾",
         "isMobile": True,
-        "domains": ("hayday.com", "haydaygame.com", "hayday.inbox.supercell.com", "hayday-api.inbox.supercell.com"),
+        "domains": (
+            "hayday.com",
+            "haydaygame.com",
+            "hayday.inbox.supercell.com",
+            "hayday-api.inbox.supercell.com",
+        ),
         "domainKeywords": (),
         "ports": (),
         "processes": (),
@@ -327,7 +371,12 @@ GAME_SIGNATURES: list[dict] = [
         "category": "Mobile / PC Strategy",
         "icon": "🏝️",
         "isMobile": True,
-        "domains": ("boombeachgame.com", "boombeach.inbox.supercell.com", "boombeach-api.inbox.supercell.com", "boombeach.com"),
+        "domains": (
+            "boombeachgame.com",
+            "boombeach.inbox.supercell.com",
+            "boombeach-api.inbox.supercell.com",
+            "boombeach.com",
+        ),
         "domainKeywords": (),
         "ports": (),
         "processes": (),
@@ -349,7 +398,12 @@ GAME_SIGNATURES: list[dict] = [
         "category": "Mobile Party Action",
         "icon": "💎",
         "isMobile": True,
-        "domains": ("squadbustersgame.com", "squadbusters.inbox.supercell.com", "squadbusters-api.inbox.supercell.com", "squadbusters.com"),
+        "domains": (
+            "squadbustersgame.com",
+            "squadbusters.inbox.supercell.com",
+            "squadbusters-api.inbox.supercell.com",
+            "squadbusters.com",
+        ),
         "domainKeywords": (),
         "ports": (),
         "processes": (),
@@ -371,7 +425,14 @@ GAME_SIGNATURES: list[dict] = [
         "category": "Mobile Casual / Social",
         "icon": "🎱",
         "isMobile": True,
-        "domains": ("miniclip.com", "miniclippt.com", "innersloth.com", "among.us", "monopolygo.com", "scopely.com"),
+        "domains": (
+            "miniclip.com",
+            "miniclippt.com",
+            "innersloth.com",
+            "among.us",
+            "monopolygo.com",
+            "scopely.com",
+        ),
         "domainKeywords": ("miniclip", "innersloth", "monopolygo", "scopely"),
         "ports": (8433, 22023),
         "processes": ("Among Us.exe",),
@@ -413,7 +474,13 @@ GAME_SIGNATURES: list[dict] = [
         "category": "PC Tactical FPS",
         "icon": "🎯",
         "isMobile": False,
-        "domains": ("playvalorant.com", "valorant.com", "valorant.secure.dyn.riotcdn.net", "valorant.dyn.riotcdn.net", "a.pvp.net"),
+        "domains": (
+            "playvalorant.com",
+            "valorant.com",
+            "valorant.secure.dyn.riotcdn.net",
+            "valorant.dyn.riotcdn.net",
+            "a.pvp.net",
+        ),
         "domainKeywords": (),
         "ports": (8393, 8394),
         "processes": ("VALORANT.exe", "VALORANT-Win64-Shipping.exe"),
@@ -449,7 +516,13 @@ GAME_SIGNATURES: list[dict] = [
         "category": "Mobile / PC Action RPG",
         "icon": "🌊",
         "isMobile": True,
-        "domains": ("kurogames.com", "kurogame.com", "aki-game.com", "kurogame-service.com", "wutheringwaves.kurogames.com"),
+        "domains": (
+            "kurogames.com",
+            "kurogame.com",
+            "aki-game.com",
+            "kurogame-service.com",
+            "wutheringwaves.kurogames.com",
+        ),
         "domainKeywords": (),
         "ports": (),
         "processes": ("Wuthering Waves.exe",),
@@ -493,7 +566,12 @@ GAME_SIGNATURES: list[dict] = [
         "category": "Mobile / PC Sandbox",
         "icon": "⛏️",
         "isMobile": False,
-        "domains": ("sessionserver.mojang.com", "authserver.mojang.com", "minecraft.net", "minecraftservices.com"),
+        "domains": (
+            "sessionserver.mojang.com",
+            "authserver.mojang.com",
+            "minecraft.net",
+            "minecraftservices.com",
+        ),
         "domainKeywords": ("minecraft", "mojang.com"),
         "ports": (19132, 25565),
         "processes": (
@@ -555,77 +633,7 @@ GAME_SIGNATURES: list[dict] = [
         "ports": (),
         "processes": ("RiotClientServices.exe",),
     },
-    {
-        "id": "facebook_app",
-        "name": "Facebook App",
-        "category": "Social Media · App",
-        "icon": "📘",
-        "isMobile": True,
-        "domains": (
-            "lookaside.facebook.com",
-            "b-api.facebook.com",
-            "b-graph.facebook.com",
-            "graph.facebook.com",
-            "graph-video.facebook.com",
-            "fblite.c10r.facebook.com",
-            "api-read.facebook.com",
-            "api.facebook.com",
-            "z-m-graph.facebook.com",
-            "z-p3-graph.facebook.com",
-            "z-p4-graph.facebook.com",
-            "edge-z-m-graph.facebook.com",
-            "edge-z-p3-graph.facebook.com",
-        ),
-        "exactDomainsOnly": True,
-        "domainKeywords": (),
-        "ports": (),
-        "processes": ("Facebook.exe",),
-    },
-    {
-        "id": "facebook_web",
-        "name": "Facebook Website",
-        "category": "Social Media · Website",
-        "icon": "🌐",
-        "isMobile": True,
-        "domains": (
-            "facebook.com",
-            "www.facebook.com",
-            "web.facebook.com",
-            "m.facebook.com",
-            "touch.facebook.com",
-            "mtouch.facebook.com",
-            "mbasic.facebook.com",
-            "free.facebook.com",
-            "0.facebook.com",
-            "d.facebook.com",
-            "x.facebook.com",
-            "z-m-www.facebook.com",
-            "z-p3-www.facebook.com",
-            "z-p4-www.facebook.com",
-            "b-m.facebook.com",
-            "gateway.facebook.com",
-            "watch.facebook.com",
-            "gaming.facebook.com",
-            "reels.facebook.com",
-            "video.facebook.com",
-            "live.facebook.com",
-            "stories.facebook.com",
-            "business.facebook.com",
-            "adsmanager.facebook.com",
-            "creators.facebook.com",
-            "upload.facebook.com",
-            "fb.com",
-            "www.fb.com",
-            "fb.watch",
-            "www.fb.watch",
-            "fb.gg",
-            "www.fb.gg",
-        ),
-        "exactDomainsOnly": True,
-        "domainKeywords": (),
-        "ports": (),
-        "processes": (),
-    },
+    *FACEBOOK_SIGNATURES,
     *_WEBSITE_SIGNATURES,
 ]
 
@@ -653,8 +661,7 @@ ANDROID_GAME_PACKAGES = {
     "com.supercell.boombeach": "boombeach",
     "com.supercell.moco": "moco",
     "com.supercell.squad": "squadbusters",
-    "com.facebook.katana": "facebook_app",
-    "com.facebook.lite": "facebook_app",
+    **FACEBOOK_ANDROID_PACKAGES,
 }
 
 _DOH_CANARY_DOMAINS = (
@@ -683,25 +690,101 @@ _GAME_ID_ALIASES = {
 }
 
 SCAN_GAME_PORTS = (19132, 25565, 27015, 27036, 7500, 17500, 22101, 30090)
-PORT_HINT_METHODS = frozenset({"Whole-Topology Port Scan", "Active Game Port Scan", "Auto LAN Game Port Sensor"})
+PORT_HINT_METHODS = frozenset(
+    {"Whole-Topology Port Scan", "Active Game Port Scan", "Auto LAN Game Port Sensor"}
+)
 DNS_CACHE_HINT_METHODS = frozenset({"Auto DNS Cache Sensor", "Topology Host DNS Cache Scan"})
-_NETSTAT_GAME_PORTS = frozenset({
-    5508, 5551, 30090, 30091, 7500, 7501, 10012,
-    17500, 20001, 10010, 10011, 22101, 22102, 39698, 39800,
-    3659, 17502, 8433, 22023, 8393, 8394, 5795, 5800,
-    19132, 25565, 27015, 27036,
-})
+_NETSTAT_GAME_PORTS = frozenset(
+    {
+        5508,
+        5551,
+        30090,
+        30091,
+        7500,
+        7501,
+        10012,
+        17500,
+        20001,
+        10010,
+        10011,
+        22101,
+        22102,
+        39698,
+        39800,
+        3659,
+        17502,
+        8433,
+        22023,
+        8393,
+        8394,
+        5795,
+        5800,
+        19132,
+        25565,
+        27015,
+        27036,
+    }
+)
 
 _MOBILE_HINT_TOKENS = (
-    "apple", "iphone", "ipad", "samsung", "huawei", "honor",
-    "vivo", "oppo", "android", "private mac", "private wi-fi",
-    "redmi", "xiaomi", "poco", "realme",
+    "apple",
+    "iphone",
+    "ipad",
+    "samsung",
+    "huawei",
+    "honor",
+    "vivo",
+    "oppo",
+    "android",
+    "private mac",
+    "private wi-fi",
+    "redmi",
+    "xiaomi",
+    "poco",
+    "realme",
 )
 _PC_HINT_TOKENS = (
-    "windows", "desktop-", "msi", "asus", "gigabyte", "intel",
-    "asrock", "cloud network", "wistron", "quanta", "biostar", "ecs",
+    "windows",
+    "desktop-",
+    "msi",
+    "asus",
+    "gigabyte",
+    "intel",
+    "asrock",
+    "cloud network",
+    "wistron",
+    "quanta",
+    "biostar",
+    "ecs",
 )
 _NON_GAMING_TOKENS = (
-    "epson", "canon", "brother", "printer", "hikvision", "dahua",
-    "tuya", "espressif", "mxchip", "ai-link", "high-flying", "hyper-v",
+    "epson",
+    "canon",
+    "brother",
+    "printer",
+    "hikvision",
+    "dahua",
+    "tuya",
+    "espressif",
+    "mxchip",
+    "ai-link",
+    "high-flying",
+    "hyper-v",
 )
+
+__all__ = [
+    "ANDROID_GAME_PACKAGES",
+    "DNS_CACHE_HINT_METHODS",
+    "FACEBOOK_IDS",
+    "GAME_SIGNATURES",
+    "LAUNCHER_IDS",
+    "MLBB_WEBSITE_ID",
+    "MONITOR_ONLY_IDS",
+    "NO_DNS_SINKHOLE_IDS",
+    "PORT_HINT_METHODS",
+    "RIOT_CLIENT_ID",
+    "RIOT_WEBSITE_ID",
+    "SCAN_GAME_PORTS",
+    "STEAM_CLIENT_ID",
+    "WEBSITE_IDS",
+]

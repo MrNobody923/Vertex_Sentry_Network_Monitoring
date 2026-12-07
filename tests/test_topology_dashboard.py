@@ -1,45 +1,55 @@
 from unittest.mock import patch
+
 from tests.support import MonitorTestCase
 
 
 class TopologyDashboardTests(MonitorTestCase):
     def test_topology_crud_cables_problem_correlation_and_pdu_ping(self) -> None:
         self.monitor._upsert_inventory(self.discovered_device("192.168.10.20"))
-        with patch.object(
-            self.monitor,
-            "_probe_tcp_socket",
-            side_effect=lambda ip, port, timeout=0.65: (
-                (ip == "192.168.10.1"),
-                (ip == "192.168.10.1"),
-                2.5 if ip == "192.168.10.1" else None,
+        with (
+            patch.object(
+                self.monitor,
+                "_probe_tcp_socket",
+                side_effect=lambda ip, port, timeout=0.65: (
+                    (ip == "192.168.10.1"),
+                    (ip == "192.168.10.1"),
+                    2.5 if ip == "192.168.10.1" else None,
+                ),
             ),
-        ), patch.object(
-            self.monitor,
-            "_probe_icmp",
-            side_effect=lambda ip, timeout_ms=800: (
-                (ip == "192.168.10.1"),
-                2.1 if ip == "192.168.10.1" else None,
+            patch.object(
+                self.monitor,
+                "_probe_icmp",
+                side_effect=lambda ip, timeout_ms=800: (
+                    (ip == "192.168.10.1"),
+                    2.1 if ip == "192.168.10.1" else None,
+                ),
             ),
         ):
-            gw = self.monitor.add_topology_node({
-                "name": "HQ Core Router",
-                "ip": "192.168.10.1",
-                "nodeType": "gateway",
-            })
-            sw = self.monitor.add_topology_node({
-                "name": "Distribution Switch 1",
-                "ip": "192.168.10.2",
-                "nodeType": "switch",
-                "connectToId": gw["node"]["id"],
-                "cableType": "fiber",
-            })
-            ap = self.monitor.add_topology_node({
-                "name": "Floor 2 AP",
-                "ip": "192.168.10.30",
-                "nodeType": "ap",
-                "connectToId": sw["node"]["id"],
-                "cableType": "copper",
-            })
+            gw = self.monitor.add_topology_node(
+                {
+                    "name": "HQ Core Router",
+                    "ip": "192.168.10.1",
+                    "nodeType": "gateway",
+                }
+            )
+            sw = self.monitor.add_topology_node(
+                {
+                    "name": "Distribution Switch 1",
+                    "ip": "192.168.10.2",
+                    "nodeType": "switch",
+                    "connectToId": gw["node"]["id"],
+                    "cableType": "fiber",
+                }
+            )
+            ap = self.monitor.add_topology_node(
+                {
+                    "name": "Floor 2 AP",
+                    "ip": "192.168.10.30",
+                    "nodeType": "ap",
+                    "connectToId": sw["node"]["id"],
+                    "cableType": "copper",
+                }
+            )
 
             topo = self.monitor.get_topology()
             self.assertEqual(topo["summary"]["totalNodes"], 3)

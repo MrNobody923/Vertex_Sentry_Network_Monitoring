@@ -46,6 +46,19 @@
   box-shadow: 0 0 0 2px rgba(0, 188, 235, 0.22);
 }
 
+.topo-tool-btn[data-topo-tool="pdu"].active {
+  animation: topoPduToolbarPulse 2s ease-in-out infinite;
+}
+
+@keyframes topoPduToolbarPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 2px rgba(0, 188, 235, 0.28), 0 2px 8px rgba(4, 159, 217, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(0, 188, 235, 0.16), 0 4px 14px rgba(4, 159, 217, 0.42);
+  }
+}
+
 .topo-cable-select {
   padding: 6px 10px;
   border-radius: var(--radius-sm);
@@ -221,6 +234,63 @@
   opacity: 0.25;
 }
 
+/* Subtle Idle Data-Flow Pulse Along Healthy Cables */
+.topo-link-flow {
+  fill: none;
+  stroke: rgba(56, 189, 248, 0.72);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-dasharray: 5 26;
+  pointer-events: none;
+  animation: topoCableIdleFlow 2.6s linear infinite;
+}
+
+.topo-link-flow.copper {
+  stroke: rgba(45, 212, 191, 0.78);
+}
+
+.topo-link-flow.fiber {
+  stroke: rgba(56, 189, 248, 0.9);
+  stroke-width: 2.6;
+  animation-duration: 1.9s;
+}
+
+.topo-link-flow.wan {
+  stroke: rgba(168, 85, 247, 0.78);
+  animation-duration: 2.2s;
+}
+
+.topo-link-flow.dimmed {
+  opacity: 0.15;
+}
+
+@keyframes topoCableIdleFlow {
+  from {
+    stroke-dashoffset: 62;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.topo-link-line.ping-active-hop {
+  stroke: #00bceb !important;
+  stroke-width: 4.2 !important;
+  filter: drop-shadow(0 0 6px rgba(0, 188, 235, 0.65));
+}
+
+.topo-link-line.ping-ok-hop {
+  stroke: #10b981 !important;
+  stroke-width: 4 !important;
+  filter: drop-shadow(0 0 6px rgba(16, 185, 129, 0.6));
+}
+
+.topo-link-line.ping-fail-hop {
+  stroke: #f43f5e !important;
+  stroke-width: 4 !important;
+  filter: drop-shadow(0 0 6px rgba(244, 63, 94, 0.6));
+}
+
 .topo-rubberband-line {
   fill: none;
   stroke: var(--accent-cyan);
@@ -229,6 +299,17 @@
   stroke-linecap: round;
   pointer-events: none;
   opacity: 0.92;
+  animation: topoRubberDash 0.85s linear infinite;
+}
+
+.topo-rubberband-line.pdu-aim {
+  stroke: #0ea5e9;
+  stroke-dasharray: 4 6;
+}
+
+@keyframes topoRubberDash {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
 }
 
 .topo-port-label {
@@ -239,10 +320,36 @@
   pointer-events: none;
 }
 
-.topo-led-up { fill: #14b8a6; stroke: var(--bg-card); stroke-width: 1.2; }
-.topo-led-warn { fill: #f59e0b; stroke: var(--bg-card); stroke-width: 1.2; }
+.topo-led-up {
+  fill: #14b8a6;
+  stroke: var(--bg-card);
+  stroke-width: 1.2;
+  animation: topoIdleLedPulse 2.8s ease-in-out infinite;
+}
+.topo-led-warn {
+  fill: #f59e0b;
+  stroke: var(--bg-card);
+  stroke-width: 1.2;
+  animation: topoIdleLedPulse 2s ease-in-out infinite;
+}
 .topo-led-down { fill: #f43f5e; stroke: var(--bg-card); stroke-width: 1.2; }
 .topo-led-muted { fill: #64748b; stroke: var(--bg-card); stroke-width: 1.2; }
+
+.topo-broken-badge {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: topoBrokenBadgePulse 2.2s ease-in-out infinite;
+}
+
+@keyframes topoIdleLedPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.52; }
+}
+
+@keyframes topoBrokenBadgePulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.12); }
+}
 
 /* Draggable Network Device Node */
 .topo-node {
@@ -300,6 +407,96 @@
 
 .topo-node.state-online {
   border-color: var(--status-up-border);
+  animation: topoOnlineIdleBreathe 3.8s ease-in-out infinite;
+}
+
+.topo-node.state-online .topo-node-icon svg {
+  animation: topoOnlineIconFloat 3.4s ease-in-out infinite;
+}
+
+.topo-node.state-no_internet .topo-node-icon svg,
+.topo-node.state-degraded .topo-node-icon svg {
+  animation: topoOnlineIconFloat 4.2s ease-in-out infinite;
+}
+
+.topo-canvas-viewport.pdu-mode-active .topo-node {
+  cursor: crosshair;
+}
+
+.topo-canvas-viewport.pdu-mode-active .topo-node:hover {
+  border-color: #049fd9;
+  box-shadow: 0 0 0 4px rgba(4, 159, 217, 0.24), var(--shadow-card);
+}
+
+.topo-node.pdu-ready-wave {
+  animation: topoPduReadyWave 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.topo-node.pdu-source {
+  border-color: #049fd9 !important;
+  animation: topoPduSourceBeacon 1.25s ease-in-out infinite !important;
+  z-index: 11;
+}
+
+.topo-node.is-pinging {
+  border-color: #049fd9 !important;
+  animation: topoNodePingingPulse 0.75s ease-in-out infinite !important;
+  z-index: 12;
+}
+
+.topo-node.ping-hit-ok {
+  border-color: #10b981 !important;
+  animation: topoNodePingHitOk 0.85s ease-out !important;
+  z-index: 12;
+}
+
+.topo-node.ping-hit-fail {
+  border-color: #f43f5e !important;
+  animation: topoNodePingHitFail 0.65s ease-in-out !important;
+  z-index: 12;
+}
+
+@keyframes topoOnlineIdleBreathe {
+  0%, 100% {
+    box-shadow: var(--shadow-card), 0 0 0 0 rgba(20, 184, 166, 0);
+  }
+  50% {
+    box-shadow: var(--shadow-card), 0 0 0 3.5px rgba(20, 184, 166, 0.16);
+  }
+}
+
+@keyframes topoOnlineIconFloat {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+
+@keyframes topoPduReadyWave {
+  0% { transform: translate(-50%, -50%) scale(1); box-shadow: 0 0 0 0 rgba(4, 159, 217, 0.45); }
+  45% { transform: translate(-50%, -50%) scale(1.035); box-shadow: 0 0 0 7px rgba(4, 159, 217, 0.16); }
+  100% { transform: translate(-50%, -50%) scale(1); box-shadow: 0 0 0 0 rgba(4, 159, 217, 0); }
+}
+
+@keyframes topoPduSourceBeacon {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(4, 159, 217, 0.45), 0 0 14px rgba(4, 159, 217, 0.22); }
+  50% { box-shadow: 0 0 0 7px rgba(4, 159, 217, 0.16), 0 0 22px rgba(4, 159, 217, 0.36); }
+}
+
+@keyframes topoNodePingingPulse {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(4, 159, 217, 0.5); }
+  50% { box-shadow: 0 0 0 9px rgba(4, 159, 217, 0.14); }
+}
+
+@keyframes topoNodePingHitOk {
+  0% { transform: translate(-50%, -50%) scale(1.04); box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.65); }
+  100% { transform: translate(-50%, -50%) scale(1); box-shadow: 0 0 0 12px rgba(16, 185, 129, 0); }
+}
+
+@keyframes topoNodePingHitFail {
+  0%, 100% { transform: translate(-50%, -50%) translateX(0); }
+  20% { transform: translate(-50%, -50%) translateX(-5px); }
+  40% { transform: translate(-50%, -50%) translateX(5px); }
+  60% { transform: translate(-50%, -50%) translateX(-3px); }
+  80% { transform: translate(-50%, -50%) translateX(3px); }
 }
 
 @keyframes topoAlertPulseRed {
@@ -416,33 +613,109 @@
   margin-top: 1px;
 }
 
-/* Animated Ping Envelope */
+/* Animated Ping Envelope & Radar Sonar Rings */
 .topo-pdu-packet {
   position: absolute;
   transform: translate(-50%, -50%);
-  width: 26px;
-  height: 18px;
-  border-radius: 4px;
-  background: #049fd9;
+  min-width: 54px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #0284c7, #00bceb);
   border: 1.5px solid #ffffff;
   color: #ffffff;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.7rem;
+  gap: 4px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.65rem;
   font-weight: 800;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(2, 132, 199, 0.48), 0 0 0 3px rgba(0, 188, 235, 0.22);
   pointer-events: none;
-  z-index: 25;
-  transition: left 0.42s linear, top 0.42s linear, background-color 0.2s ease;
+  z-index: 26;
+  transition: left 0.38s cubic-bezier(0.22, 1, 0.36, 1), top 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.22s ease, opacity 0.22s ease, background 0.2s ease;
+}
+
+.topo-pdu-packet.reply {
+  background: linear-gradient(135deg, #059669, #14b8a6);
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.45), 0 0 0 3px rgba(20, 184, 166, 0.22);
 }
 
 .topo-pdu-packet.fail {
-  background: var(--accent-red);
+  background: linear-gradient(135deg, #e11d48, #f43f5e);
+  box-shadow: 0 4px 14px rgba(244, 63, 94, 0.5), 0 0 0 3px rgba(244, 63, 94, 0.24);
 }
 
 .topo-pdu-packet.ok {
-  background: var(--accent-green);
+  background: linear-gradient(135deg, #059669, #10b981);
+  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.48), 0 0 0 3px rgba(16, 185, 129, 0.24);
+}
+
+.topo-ping-ripple {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  border: 2.2px solid #049fd9;
+  transform: translate(-50%, -50%) scale(0.45);
+  opacity: 0.9;
+  pointer-events: none;
+  z-index: 20;
+  animation: topoPingSonarRipple 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.topo-ping-ripple.ok {
+  border-color: #10b981;
+}
+
+.topo-ping-ripple.fail {
+  border-color: #f43f5e;
+}
+
+@keyframes topoPingSonarRipple {
+  0% {
+    transform: translate(-50%, -50%) scale(0.5);
+    opacity: 0.92;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(3.4);
+    opacity: 0;
+  }
+}
+
+.topo-banner-ping-btn {
+  margin-left: 8px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(4, 159, 217, 0.45);
+  background: #049fd9;
+  color: #ffffff;
+  font-size: 0.71rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.14s ease, opacity 0.14s ease;
+}
+
+.topo-banner-ping-btn:hover {
+  transform: translateY(-1px);
+  opacity: 0.94;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .topo-link-flow,
+  .topo-node.state-online,
+  .topo-node.state-online .topo-node-icon svg,
+  .topo-led-up,
+  .topo-led-warn,
+  .topo-broken-badge {
+    animation: none !important;
+  }
 }
 
 .topo-empty-overlay {
@@ -773,4 +1046,3 @@
   border-radius: var(--radius-md);
   padding: 16px 18px;
 }
-

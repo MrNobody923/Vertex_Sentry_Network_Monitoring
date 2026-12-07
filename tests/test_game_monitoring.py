@@ -1,5 +1,7 @@
-from django.http.request import HttpHeaders
 from unittest.mock import Mock, patch
+
+from django.http.request import HttpHeaders
+
 from tests.support import MonitorTestCase
 
 
@@ -18,7 +20,10 @@ class GameMonitoringTests(MonitorTestCase):
         self.assertIsNone(result["detection"])
         self.monitor.record_game_detection({**payload, "detectionMethod": "Live DNS"}, include_activity=False)
         with self.monitor._connect() as db:
-            db.execute("UPDATE game_activity_logs SET detection_method=? WHERE ip=?", (payload["detectionMethod"], ip))
+            db.execute(
+                "UPDATE game_activity_logs SET detection_method=? WHERE ip=?",
+                (payload["detectionMethod"], ip),
+            )
         row = self.monitor.get_game_activity()["logs"][0]
         self.assertEqual(row["deviceName"], "Unverified device")
         self.assertEqual((row["mac"], row["connectedTo"], row["isActive"]), ("", "", False))
@@ -35,39 +40,49 @@ class GameMonitoringTests(MonitorTestCase):
         self.assertEqual(val_sig["id"], "valorant")
 
         # Online mobile + PC clients vs printer should populate onlineDevices automatically
-        self.monitor._upsert_inventory({
-            "ip": "192.168.0.1",
-            "mac": "68:7f:f0:1d:06:e0",
-            "vendor": "TP-Link",
-            "suggestedName": "Main Gateway (192.168.0.1)",
-            "arpType": "dynamic",
-        })
-        self.monitor._upsert_inventory({
-            "ip": "192.168.1.77",
-            "mac": "02:aa:bb:cc:dd:ee",
-            "vendor": "Apple",
-            "suggestedName": "iPhone-Staff (Apple)",
-            "arpType": "dynamic",
-        })
-        self.monitor._upsert_inventory({
-            "ip": "192.168.0.99",
-            "mac": "00:11:22:33:44:55",
-            "vendor": "Epson",
-            "suggestedName": "Office Printer (Epson)",
-            "arpType": "dynamic",
-        })
+        self.monitor._upsert_inventory(
+            {
+                "ip": "192.168.0.1",
+                "mac": "68:7f:f0:1d:06:e0",
+                "vendor": "TP-Link",
+                "suggestedName": "Main Gateway (192.168.0.1)",
+                "arpType": "dynamic",
+            }
+        )
+        self.monitor._upsert_inventory(
+            {
+                "ip": "192.168.1.77",
+                "mac": "02:aa:bb:cc:dd:ee",
+                "vendor": "Apple",
+                "suggestedName": "iPhone-Staff (Apple)",
+                "arpType": "dynamic",
+            }
+        )
+        self.monitor._upsert_inventory(
+            {
+                "ip": "192.168.0.99",
+                "mac": "00:11:22:33:44:55",
+                "vendor": "Epson",
+                "suggestedName": "Office Printer (Epson)",
+                "arpType": "dynamic",
+            }
+        )
 
-        det = self.monitor.record_game_detection({
-            "ip": "192.168.1.77",
-            "domain": "api.mobilelegends.com",
-            "detectionMethod": "Live DNS (192.168.0.224:53)",
-        })
+        det = self.monitor.record_game_detection(
+            {
+                "ip": "192.168.1.77",
+                "domain": "api.mobilelegends.com",
+                "detectionMethod": "Live DNS (192.168.0.224:53)",
+            }
+        )
         self.assertTrue(det["success"])
-        proc_det = self.monitor.record_game_detection({
-            "ip": self.monitor.HOST_DNS_IP,
-            "process": "RobloxPlayerBeta.exe",
-            "detectionMethod": "Auto Process Sensor (Live Open Game)",
-        })
+        proc_det = self.monitor.record_game_detection(
+            {
+                "ip": self.monitor.HOST_DNS_IP,
+                "process": "RobloxPlayerBeta.exe",
+                "detectionMethod": "Auto Process Sensor (Live Open Game)",
+            }
+        )
         self.assertEqual(proc_det["detection"]["gameId"], "roblox")
 
         with patch.dict("os.environ", {"PULSE_ENABLE_BACKGROUND_SCANS": "0"}):
@@ -104,37 +119,49 @@ class GameMonitoringTests(MonitorTestCase):
     @patch.dict("os.environ", {"PULSE_ALLOW_NETWORK_CHANGES": "1"})
     def test_per_user_game_and_wifi_cutoff_enforcement(self) -> None:
         self.monitor._skip_live_probe_in_test = True
-        self.monitor._upsert_inventory({
-            "ip": "192.168.1.77",
-            "mac": "02:aa:bb:cc:dd:ee",
-            "vendor": "Apple",
-            "suggestedName": "iPhone-Staff (Apple)",
-            "arpType": "dynamic",
-        })
-        det = self.monitor.record_game_detection({
-            "ip": "192.168.1.77",
-            "domain": "api.mobilelegends.com",
-            "detectionMethod": "Live DNS (192.168.0.224:53)",
-        })
+        self.monitor._upsert_inventory(
+            {
+                "ip": "192.168.1.77",
+                "mac": "02:aa:bb:cc:dd:ee",
+                "vendor": "Apple",
+                "suggestedName": "iPhone-Staff (Apple)",
+                "arpType": "dynamic",
+            }
+        )
+        det = self.monitor.record_game_detection(
+            {
+                "ip": "192.168.1.77",
+                "domain": "api.mobilelegends.com",
+                "detectionMethod": "Live DNS (192.168.0.224:53)",
+            }
+        )
         session_id = det["detection"]["id"]
 
         # 1. Per-user Game + Wi-Fi shutoff blocks all traffic for targeted user ONLY
-        res_cut = self.monitor.block_game_session({
-            "sessionId": session_id,
-            "ip": "192.168.1.77",
-            "gameId": "mlbb",
-            "scope": "device_wifi_cut",
-            "cutWifi": True,
-        })
+        res_cut = self.monitor.block_game_session(
+            {
+                "sessionId": session_id,
+                "ip": "192.168.1.77",
+                "gameId": "mlbb",
+                "scope": "device_wifi_cut",
+                "cutWifi": True,
+            }
+        )
         rule_id = res_cut["ruleId"]
         blocks = self.monitor.get_game_blocks()
         self.assertEqual(len(blocks), 1)
         ml_sig = self.monitor._match_game_signature(domain="api.mobilelegends.com")
-        self.assertIsNotNone(self.monitor._should_sinkhole_query("192.168.1.77", "api.mobilelegends.com", ml_sig, blocks))
-        self.assertIsNotNone(self.monitor._should_sinkhole_query("192.168.1.77", "connectivitycheck.gstatic.com", None, blocks))
+        self.assertIsNotNone(
+            self.monitor._should_sinkhole_query("192.168.1.77", "api.mobilelegends.com", ml_sig, blocks)
+        )
+        self.assertIsNotNone(
+            self.monitor._should_sinkhole_query("192.168.1.77", "connectivitycheck.gstatic.com", None, blocks)
+        )
         self.assertIsNotNone(self.monitor._should_sinkhole_query("192.168.1.77", "google.com", None, blocks))
         # Other company users remain completely unaffected
-        self.assertIsNone(self.monitor._should_sinkhole_query("192.168.1.88", "api.mobilelegends.com", ml_sig, blocks))
+        self.assertIsNone(
+            self.monitor._should_sinkhole_query("192.168.1.88", "api.mobilelegends.com", ml_sig, blocks)
+        )
         self.assertIsNone(self.monitor._should_sinkhole_query("192.168.1.88", "google.com", None, blocks))
 
         # 2. Verify DNS sinkhole reply carries 0.0.0.0 with TTL=1s
@@ -148,15 +175,19 @@ class GameMonitoringTests(MonitorTestCase):
         self.assertEqual(self.monitor.get_game_blocks(), [])
 
         # 3. Single-game block (cutWifi=False) only sinkholes that game + relay domains
-        res_game = self.monitor.block_game_session({
-            "ip": "192.168.1.77",
-            "gameId": "mlbb",
-            "scope": "device_game",
-            "cutWifi": False,
-        })
+        res_game = self.monitor.block_game_session(
+            {
+                "ip": "192.168.1.77",
+                "gameId": "mlbb",
+                "scope": "device_game",
+                "cutWifi": False,
+            }
+        )
         blocks2 = self.monitor.get_game_blocks()
         relay_sig = self.monitor._match_game_signature(domain="cdn.moonton.net")
-        self.assertIsNotNone(self.monitor._should_sinkhole_query("192.168.1.77", "cdn.moonton.net", relay_sig, blocks2))
+        self.assertIsNotNone(
+            self.monitor._should_sinkhole_query("192.168.1.77", "cdn.moonton.net", relay_sig, blocks2)
+        )
         self.assertIsNone(self.monitor._should_sinkhole_query("192.168.1.77", "google.com", None, blocks2))
         self.monitor.unblock_game_rule(res_game["ruleId"])
 
@@ -172,34 +203,40 @@ class GameMonitoringTests(MonitorTestCase):
         # 2. DoH canary NXDOMAIN detection (prevents mobile browsers/Private Relay DNS bypass)
         self.assertTrue(self.monitor._is_doh_canary_domain("use-application-dns.net"))
         self.assertTrue(self.monitor._is_doh_canary_domain("mask.icloud.com"))
-        nxd_q = b"\xab\xcd\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x04mask\x06icloud\x03com\x00\x00\x01\x00\x01"
+        nxd_q = (
+            b"\xab\xcd\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x04mask\x06icloud\x03com\x00\x00\x01\x00\x01"
+        )
         nxd_reply = self.monitor._build_dns_nxdomain_reply(nxd_q)
         self.assertEqual(nxd_reply[0:4], b"\xab\xcd\x81\x83")  # RCODE=3 NXDOMAIN
 
         # 3. Sensor heartbeat populates live readiness & synchronizes policy
-        hb = self.monitor.record_gaming_sensor_heartbeat({
-            "dnsHost": "192.168.0.224",
-            "dnsQueriesTotal": 42,
-            "dnsForwardedTotal": 39,
-            "dnsForwardFailures": 3,
-            "dnsClients": {
-                "192.168.1.77": "2026-11-16T12:00:00Z",
-                "127.0.0.1": "2026-11-16T12:00:00Z",
-                "192.168.0.224": "2026-11-16T12:00:00Z",
-            },
-            "lastDnsClientIp": "192.168.1.77",
-            "lastDnsDomain": "api.mobilelegends.com",
-        })
+        hb = self.monitor.record_gaming_sensor_heartbeat(
+            {
+                "dnsHost": "192.168.0.224",
+                "dnsQueriesTotal": 42,
+                "dnsForwardedTotal": 39,
+                "dnsForwardFailures": 3,
+                "dnsClients": {
+                    "192.168.1.77": "2026-11-16T12:00:00Z",
+                    "127.0.0.1": "2026-11-16T12:00:00Z",
+                    "192.168.0.224": "2026-11-16T12:00:00Z",
+                },
+                "lastDnsClientIp": "192.168.1.77",
+                "lastDnsDomain": "api.mobilelegends.com",
+            }
+        )
         self.assertTrue(hb["success"])
 
         # 4. Auto-prevention mode immediately blocks opened games at detection time
         pol_res = self.monitor.set_gaming_policy({"preventionMode": "auto_block_game"})
         self.assertTrue(pol_res["policy"]["autoPreventEnabled"])
-        auto_det = self.monitor.record_game_detection({
-            "ip": "192.168.1.77",
-            "domain": "sea-api-02.youngjoygame.com",
-            "detectionMethod": "Live DNS Auto-Prevent (192.168.0.224:53)",
-        })
+        auto_det = self.monitor.record_game_detection(
+            {
+                "ip": "192.168.1.77",
+                "domain": "sea-api-02.youngjoygame.com",
+                "detectionMethod": "Live DNS Auto-Prevent (192.168.0.224:53)",
+            }
+        )
         self.assertTrue(auto_det["autoPrevented"])
         self.assertTrue(auto_det["blocked"])
         blocks = self.monitor.get_game_blocks()
@@ -219,28 +256,36 @@ class GameMonitoringTests(MonitorTestCase):
 
         # 5. Whole-topology scan sweeps >120 online devices + topology endpoints and fetches game hits
         for idx in range(132):
-            self.monitor._upsert_inventory({
-                "ip": f"192.168.2.{10 + idx}",
-                "mac": f"02:11:22:33:{idx // 256:02x}:{idx % 256:02x}",
-                "vendor": "Apple",
-                "suggestedName": f"Staff-Phone-{idx}",
-                "arpType": "dynamic",
-            })
-        topo_ap = self.monitor.add_topology_node({
-            "name": "Floor 2 AP",
-            "ip": "192.168.2.1",
-            "nodeType": "ap",
-        })["node"]
-        topo_phone = self.monitor.add_topology_node({
-            "name": "Gaming-Phone-22",
-            "ip": "192.168.2.99",
-            "nodeType": "device",
-        })["node"]
-        self.monitor.add_topology_link({
-            "sourceId": topo_ap["id"],
-            "targetId": topo_phone["id"],
-            "cableType": "wireless",
-        })
+            self.monitor._upsert_inventory(
+                {
+                    "ip": f"192.168.2.{10 + idx}",
+                    "mac": f"02:11:22:33:{idx // 256:02x}:{idx % 256:02x}",
+                    "vendor": "Apple",
+                    "suggestedName": f"Staff-Phone-{idx}",
+                    "arpType": "dynamic",
+                }
+            )
+        topo_ap = self.monitor.add_topology_node(
+            {
+                "name": "Floor 2 AP",
+                "ip": "192.168.2.1",
+                "nodeType": "ap",
+            }
+        )["node"]
+        topo_phone = self.monitor.add_topology_node(
+            {
+                "name": "Gaming-Phone-22",
+                "ip": "192.168.2.99",
+                "nodeType": "device",
+            }
+        )["node"]
+        self.monitor.add_topology_link(
+            {
+                "sourceId": topo_ap["id"],
+                "targetId": topo_phone["id"],
+                "cableType": "wireless",
+            }
+        )
 
         def fake_game_probe(ip: str, port: int, timeout: float = 0.06):
             if ip == "192.168.2.99" and port == 19132:
@@ -257,7 +302,9 @@ class GameMonitoringTests(MonitorTestCase):
         self.assertEqual(scan_res["openPortHits"], 1)
         self.assertEqual(scan_res["gameActivity"]["summary"]["activeCount"], 0)
         self.assertEqual(self.monitor.get_game_blocks(), [])
-        self.monitor.record_game_detection({"ip": "192.168.2.99", "domain": "minecraft.net", "skipAutoPrevent": True})
+        self.monitor.record_game_detection(
+            {"ip": "192.168.2.99", "domain": "minecraft.net", "skipAutoPrevent": True}
+        )
 
         throttle_request = {
             "ip": "192.168.2.99",
@@ -278,19 +325,27 @@ class GameMonitoringTests(MonitorTestCase):
         self.assertEqual(len(thr_blocks), 1)
         self.assertEqual(thr_blocks[0]["throttleRouters"], ["192.168.0.1"])
         mc_sig = self.monitor._match_game_signature(game_id="minecraft")
-        self.assertIsNone(self.monitor._should_sinkhole_query("192.168.2.99", "minecraft.net", mc_sig, thr_blocks))
+        self.assertIsNone(
+            self.monitor._should_sinkhole_query("192.168.2.99", "minecraft.net", mc_sig, thr_blocks)
+        )
         self.assertFalse(self.monitor.unblock_game_rule(thr_res["ruleId"])["success"])
         self.assertEqual(self.monitor.get_game_blocks(), thr_blocks)
-        with patch.object(self.monitor, "_enforce_router_client_block", return_value=["192.168.0.1"]) as restore:
+        with patch.object(
+            self.monitor, "_enforce_router_client_block", return_value=["192.168.0.1"]
+        ) as restore:
             self.assertTrue(self.monitor.unblock_game_rule(thr_res["ruleId"])["success"])
         self.assertEqual(restore.call_args.kwargs["router_targets"], ["192.168.0.1"])
         self.assertEqual(self.monitor.get_game_blocks(), [])
 
     def test_open_port_reports_and_legacy_hints_do_not_count_as_live_games(self):
         ip = "192.168.1.77"
-        result = self.monitor.record_game_detection({
-            "ip": ip, "port": 27015, "detectionMethod": "Auto LAN Game Port Sensor",
-        })
+        result = self.monitor.record_game_detection(
+            {
+                "ip": ip,
+                "port": 27015,
+                "detectionMethod": "Auto LAN Game Port Sensor",
+            }
+        )
         self.assertTrue(result["portHint"])
         self.assertIsNone(result["detection"])
         self.assertEqual(result["gameActivity"]["logs"], [])
@@ -306,9 +361,13 @@ class GameMonitoringTests(MonitorTestCase):
         self.assertEqual(reported["summary"]["totalCount"], 0)
         with self.assertRaisesRegex(ValueError, "open port"):
             self.monitor.block_game_session({"sessionId": existing["id"], "scope": "device_wifi_cut"})
-        cached = self.monitor.record_game_detection({
-            "ip": ip, "domain": "minecraft.net", "detectionMethod": "Auto DNS Cache Sensor",
-        })
+        cached = self.monitor.record_game_detection(
+            {
+                "ip": ip,
+                "domain": "minecraft.net",
+                "detectionMethod": "Auto DNS Cache Sensor",
+            }
+        )
         self.assertEqual(cached["hintType"], "dns_cache")
         self.assertIsNone(cached["detection"])
         new_game = self.monitor.record_game_detection({"ip": ip, "domain": "minecraft.net"})["detection"]
@@ -342,15 +401,19 @@ class GameMonitoringTests(MonitorTestCase):
         self.assertFalse(host_game_processes(ip, ["steamwebhelper.exe", "SteamService.exe"]))
         payload = host_game_processes(ip, ["Steam.exe", "steam.exe"])[(ip, STEAM_CLIENT_ID)]
         self.assert_signature_id(self.monitor._match_game_signature(port=27036), "steam")
-        traffic = self.monitor.record_game_detection({"ip": ip, "domain": "api.steampowered.com"})["detection"]
+        traffic = self.monitor.record_game_detection({"ip": ip, "domain": "api.steampowered.com"})[
+            "detection"
+        ]
         self.assertEqual(traffic["gameId"], "steam")
         with self.assertRaisesRegex(ValueError, "steam.exe process report"):
             self.monitor.record_game_detection({"ip": ip, "gameId": STEAM_CLIENT_ID})
 
         policy = {**self.monitor.get_gaming_policy(), "autoPreventEnabled": True, "autoCutWifi": True}
-        with patch.object(self.monitor, "get_gaming_policy", return_value=policy), patch.object(
-            self.monitor, "block_game_session"
-        ) as restrict, patch.object(self.monitor, "_match_active_block_rule") as find_rule:
+        with (
+            patch.object(self.monitor, "get_gaming_policy", return_value=policy),
+            patch.object(self.monitor, "block_game_session") as restrict,
+            patch.object(self.monitor, "_match_active_block_rule") as find_rule,
+        ):
             session = self.monitor.record_game_detection(payload)["detection"]
             repeated = self.monitor.record_game_detection(payload)["detection"]
             restrict.assert_not_called()
@@ -372,12 +435,20 @@ class GameMonitoringTests(MonitorTestCase):
 
         self.monitor._skip_live_probe_in_test = True
         ip = self.monitor.HOST_DNS_IP
-        games = host_game_processes(ip, [
-            "RiotClientServices.exe", "LeagueClientUx.exe", "League of Legends.exe",
-            "VALORANT-Win64-Shipping.exe", "RobloxPlayerBeta.exe", "LoR.exe",
-        ])
+        games = host_game_processes(
+            ip,
+            [
+                "RiotClientServices.exe",
+                "LeagueClientUx.exe",
+                "League of Legends.exe",
+                "VALORANT-Win64-Shipping.exe",
+                "RobloxPlayerBeta.exe",
+                "LoR.exe",
+            ],
+        )
         self.assertEqual(
-            {game_id for _, game_id in games}, {RIOT_CLIENT_ID, "lol", "valorant", "roblox", "runeterra"},
+            {game_id for _, game_id in games},
+            {RIOT_CLIENT_ID, "lol", "valorant", "roblox", "runeterra"},
         )
         for domain, game_id in (
             ("wildrift.leagueoflegends.com", "wildrift_website"),
@@ -403,7 +474,10 @@ class GameMonitoringTests(MonitorTestCase):
             with self.subTest(domain=domain):
                 self.assert_signature_id(self.monitor._match_game_signature(domain=domain), game_id)
         for domain in (
-            "support.riotgames.com", "accounts.supercell.com", "supercellid.com", "haydaygame.com.example.org",
+            "support.riotgames.com",
+            "accounts.supercell.com",
+            "supercellid.com",
+            "haydaygame.com.example.org",
         ):
             with self.subTest(domain=domain):
                 self.assertIsNone(self.monitor._match_game_signature(domain=domain))
@@ -447,16 +521,20 @@ class GameMonitoringTests(MonitorTestCase):
             result = self.monitor.record_game_detection(payload)["detection"]
             restrict.assert_not_called()
             broadcast.assert_any_call("game_detected", {"detection": result})
-            self.assertTrue(any(
-                event == "new_alert" and "Riot Games website observed" in alert["title"]
-                for (event, alert), _ in broadcast.call_args_list
-            ))
+            self.assertTrue(
+                any(
+                    event == "new_alert" and "Riot Games website observed" in alert["title"]
+                    for (event, alert), _ in broadcast.call_args_list
+                )
+            )
         self.assertEqual(result["gameId"], RIOT_WEBSITE_ID)
         self.assertEqual(result["gameCategory"], "Website")
         with self.assertRaisesRegex(ValueError, "monitoring only"):
             self.monitor.block_game_session({"sessionId": result["id"], "scope": "device_throttle"})
         with self.assertRaisesRegex(ValueError, "matching website hostname"):
-            self.monitor.record_game_detection({**payload, "domain": "auth.riotgames.com", "gameId": RIOT_WEBSITE_ID})
+            self.monitor.record_game_detection(
+                {**payload, "domain": "auth.riotgames.com", "gameId": RIOT_WEBSITE_ID}
+            )
 
     def test_mobile_legends_website_and_game_create_distinct_detections(self) -> None:
         from pulse_monitor.game_detector import MLBB_WEBSITE_ID
@@ -472,7 +550,9 @@ class GameMonitoringTests(MonitorTestCase):
 
         ip = self.monitor.HOST_DNS_IP
         payload = {"ip": ip, "detectionMethod": "Wireshark DNS Wire"}
-        website = self.monitor.record_game_detection({**payload, "domain": "www.mobilelegends.com"})["detection"]
+        website = self.monitor.record_game_detection({**payload, "domain": "www.mobilelegends.com"})[
+            "detection"
+        ]
         game = self.monitor.record_game_detection({**payload, "domain": "api.mobilelegends.com"})["detection"]
         self.assertEqual(website["gameCategory"], "Website")
         self.assertEqual(website["gameId"], MLBB_WEBSITE_ID)
@@ -513,14 +593,18 @@ class GameMonitoringTests(MonitorTestCase):
 
     def test_wild_rift_public_site_reports_website_activity(self) -> None:
         self.monitor._skip_live_probe_in_test = True
-        detection = self.monitor.record_game_detection({
-            "ip": self.monitor.HOST_DNS_IP,
-            "domain": "WILDRIFT.LEAGUEOFLEGENDS.COM.",
-            "detectionMethod": "Wireshark TLS SNI",
-        })["detection"]
+        detection = self.monitor.record_game_detection(
+            {
+                "ip": self.monitor.HOST_DNS_IP,
+                "domain": "WILDRIFT.LEAGUEOFLEGENDS.COM.",
+                "detectionMethod": "Wireshark TLS SNI",
+            }
+        )["detection"]
         self.assertEqual(detection["gameId"], "wildrift_website")
         self.assertEqual(detection["gameCategory"], "Website")
-        self.assertIsNone(self.monitor._match_game_signature(domain="wildrift.leagueoflegends.com.example.org"))
+        self.assertIsNone(
+            self.monitor._match_game_signature(domain="wildrift.leagueoflegends.com.example.org")
+        )
         with self.assertRaisesRegex(ValueError, "monitoring only"):
             self.monitor.block_game_session({"sessionId": detection["id"], "scope": "device_throttle"})
 
@@ -534,7 +618,11 @@ class GameMonitoringTests(MonitorTestCase):
         fixture = f"{heading}packageName={package} processName={package}\nstate=RESUMED\n"
         self.assertEqual(foreground_game_package(fixture), package)
         self.assertIsNone(foreground_game_package(fixture.replace("RESUMED\n", "PAUSED\n")))
-        self.assertIsNone(foreground_game_package(heading + "packageName=com.android.chrome processName=com.android.chrome\n"))
+        self.assertIsNone(
+            foreground_game_package(
+                heading + "packageName=com.android.chrome processName=com.android.chrome\n"
+            )
+        )
         with self.assertRaisesRegex(RuntimeError, "top-resumed Android activity"):
             foreground_game_package("unknown command")
 
@@ -551,9 +639,15 @@ class GameMonitoringTests(MonitorTestCase):
         handler._send_json.assert_not_called()
         handler.client_address = ("127.0.0.1",)
         with self.assertRaisesRegex(ValueError, "local Android sensor"):
-            handler._handle_gaming_post(self.monitor, "/api/gaming/detect", {
-                "ip": ip, "gameId": "mlbb", "detectionMethod": ANDROID_APP_DETECTION,
-            })
+            handler._handle_gaming_post(
+                self.monitor,
+                "/api/gaming/detect",
+                {
+                    "ip": ip,
+                    "gameId": "mlbb",
+                    "detectionMethod": ANDROID_APP_DETECTION,
+                },
+            )
 
         network = {"ip": ip, "domain": "api.mobilelegends.com", "detectionMethod": "Wireshark DNS Wire"}
         inferred = self.monitor.record_game_detection(network)["detection"]
@@ -562,7 +656,9 @@ class GameMonitoringTests(MonitorTestCase):
         self.assertEqual(confirmed["detectionMethod"], ANDROID_APP_DETECTION)
         self.assertEqual(confirmed["gameId"], "mlbb")
         self.assertNotEqual(confirmed["id"], inferred["id"])
-        self.assertEqual(self.monitor.report_android_game_activity(report)["detection"]["id"], confirmed["id"])
+        self.assertEqual(
+            self.monitor.report_android_game_activity(report)["detection"]["id"], confirmed["id"]
+        )
         self.assertIsNone(self.monitor.record_game_detection(network)["detection"])
         activity = self.monitor.get_game_activity()
         self.assertEqual({row["id"] for row in activity["logs"] if row["isActive"]}, {confirmed["id"]})
@@ -577,9 +673,10 @@ class GameMonitoringTests(MonitorTestCase):
         from host_game_sensor import HostGameSensor
 
         sensor = HostGameSensor(dns_host="192.168.0.20")
-        with patch.object(sensor, "_post_detection", side_effect=[False, True, True]) as detect, patch.object(
-            sensor, "_post_dismiss", side_effect=[False, True]
-        ) as dismiss:
+        with (
+            patch.object(sensor, "_post_detection", side_effect=[False, True, True]) as detect,
+            patch.object(sensor, "_post_dismiss", side_effect=[False, True]) as dismiss,
+        ):
             sensor._scan_host_processes(["RobloxPlayerBeta.exe"])
             sensor._scan_host_processes(["RobloxPlayerBeta.exe"])
             sensor._scan_host_processes(["RobloxPlayerBeta.exe"])
@@ -596,10 +693,12 @@ class GameMonitoringTests(MonitorTestCase):
         from host_game_sensor import HostGameSensor
 
         sensor = HostGameSensor(dns_host="192.168.0.20")
-        sensor._apply_policy_and_blocks({
-            "policy": {"preventionMode": "alert_only", "restrictionsEnabled": True},
-            "blocks": [{"id": "qos", "ip": sensor.dns_host, "gameId": "*", "scope": "device_throttle"}],
-        })
+        sensor._apply_policy_and_blocks(
+            {
+                "policy": {"preventionMode": "alert_only", "restrictionsEnabled": True},
+                "blocks": [{"id": "qos", "ip": sensor.dns_host, "gameId": "*", "scope": "device_throttle"}],
+            }
+        )
         with (
             patch("host_game_sensor.list_windows_processes") as processes,
             patch.object(sensor, "_scan_host_netstat_ports") as netstat,
@@ -631,6 +730,7 @@ class GameMonitoringTests(MonitorTestCase):
     def test_managed_endpoints_identify_accounts_across_subnets(self) -> None:
         import os
         from unittest.mock import Mock
+
         from pulse_monitor.http_handler import RequestHandler
 
         self.monitor._skip_live_probe_in_test = True
@@ -640,10 +740,13 @@ class GameMonitoringTests(MonitorTestCase):
         handler._send_json = Mock()
         handler._send_error_json = Mock()
         body = {"player": "COMPANY\\Alice", "process": "RobloxPlayerBeta.exe"}
-        with patch.dict(os.environ, {
-            "PULSE_GAME_ENDPOINT_TOKEN": "test-enrollment",
-            "PULSE_LAN_SUBNETS": "10.20.40.0/24,172.27.18.0/24",
-        }):
+        with patch.dict(
+            os.environ,
+            {
+                "PULSE_GAME_ENDPOINT_TOKEN": "test-enrollment",
+                "PULSE_LAN_SUBNETS": "10.20.40.0/24,172.27.18.0/24",
+            },
+        ):
             handler._handle_game_endpoint(self.monitor, body)
             handler._send_error_json.assert_called_once_with("Endpoint enrollment token is required", 403)
             handler.headers = HttpHeaders({"HTTP_AUTHORIZATION": "Bearer test-enrollment"})
@@ -661,33 +764,52 @@ class GameMonitoringTests(MonitorTestCase):
             handler._handle_game_endpoint(self.monitor, {**body, "player": "COMPANY\\Bob"})
             activity = self.monitor.get_game_activity(limit=1)
             self.assertEqual(activity["summary"]["activeCount"], 3)
-            self.assertEqual({row["player"] for row in activity["logs"]}, {"company\\alice", "company\\bob", "company\\eve"})
+            self.assertEqual(
+                {row["player"] for row in activity["logs"]},
+                {"company\\alice", "company\\bob", "company\\eve"},
+            )
             self.assertIn("172.27.18.40", {device["ip"] for device in activity["onlineDevices"]})
 
             handler.client_address = ("10.20.40.12",)
-            handler._handle_game_endpoint(self.monitor, {
-                "player": body["player"], "gameId": "roblox", "ended": True,
-            })
+            handler._handle_game_endpoint(
+                self.monitor,
+                {
+                    "player": body["player"],
+                    "gameId": "roblox",
+                    "ended": True,
+                },
+            )
             self.assertEqual(self.monitor.get_game_activity()["summary"]["activeCount"], 2)
             handler._handle_game_endpoint(self.monitor, {**body, "process": "steam.exe"})
             handler._send_json.assert_called_with({"success": True})
-            steam = next(row for row in self.monitor.get_game_activity()["logs"] if row["gameId"] == "steam_client")
+            steam = next(
+                row for row in self.monitor.get_game_activity()["logs"] if row["gameId"] == "steam_client"
+            )
             self.assertEqual(steam["ip"], "10.20.40.12")
             self.assertEqual(steam["player"], "company\\alice")
             self.assertEqual(steam["gameId"], "steam_client")
             self.assertEqual(steam["detectionMethod"], "Managed Windows client process")
-            handler._handle_game_endpoint(self.monitor, {
-                "player": body["player"], "gameId": "steam_client", "ended": True,
-            })
+            handler._handle_game_endpoint(
+                self.monitor,
+                {
+                    "player": body["player"],
+                    "gameId": "steam_client",
+                    "ended": True,
+                },
+            )
             self.assertEqual(self.monitor.get_game_activity()["summary"]["activeCount"], 2)
             handler.client_address = ("10.20.55.12",)
             with self.assertRaisesRegex(ValueError, "monitored LAN subnet"):
                 handler._handle_game_endpoint(self.monitor, body)
             self.assertEqual(
-                self.monitor._parse_syslog_game_text("gateway DST=10.20.40.1 SRC=172.27.18.40 DPT=25565", "10.20.40.1"),
+                self.monitor._parse_syslog_game_text(
+                    "gateway DST=10.20.40.1 SRC=172.27.18.40 DPT=25565", "10.20.40.1"
+                ),
                 ("172.27.18.40", "", 25565),
             )
-            self.assertIsNone(self.monitor._parse_syslog_game_text("router online minecraft.net", "10.20.40.1"))
+            self.assertIsNone(
+                self.monitor._parse_syslog_game_text("router online minecraft.net", "10.20.40.1")
+            )
 
     @patch.dict("os.environ", {"PULSE_ALLOW_NETWORK_CHANGES": "1"})
     def test_game_signature_accuracy_dedup_and_dns_wire(self) -> None:
@@ -705,10 +827,19 @@ class GameMonitoringTests(MonitorTestCase):
         self.assertIsNone(self.monitor._match_game_signature(process="Windows10Universal.exe"))
 
         # 2. Real mobile/PC signatures & DoH canaries match accurately
-        self.assertEqual((self.monitor._match_game_signature(domain="sea-api-02.youngjoygame.com") or {}).get("id"), "mlbb")
-        self.assertEqual((self.monitor._match_game_signature(domain="dl.codm.garena.com") or {}).get("id"), "codm")
-        self.assertEqual((self.monitor._match_game_signature(domain="fortnite.com") or {}).get("id"), "fortnite")
-        self.assertEqual((self.monitor._match_game_signature(process="FortniteClient-Win64-Shipping.exe") or {}).get("id"), "fortnite")
+        self.assertEqual(
+            (self.monitor._match_game_signature(domain="sea-api-02.youngjoygame.com") or {}).get("id"), "mlbb"
+        )
+        self.assertEqual(
+            (self.monitor._match_game_signature(domain="dl.codm.garena.com") or {}).get("id"), "codm"
+        )
+        self.assertEqual(
+            (self.monitor._match_game_signature(domain="fortnite.com") or {}).get("id"), "fortnite"
+        )
+        self.assertEqual(
+            (self.monitor._match_game_signature(process="FortniteClient-Win64-Shipping.exe") or {}).get("id"),
+            "fortnite",
+        )
         self.assertTrue(self.monitor._is_doh_canary_domain("chrome.cloudflare-dns.com"))
 
         # 3. Updating while blocked only updates the latest row, never corrupting older timestamps
@@ -725,20 +856,28 @@ class GameMonitoringTests(MonitorTestCase):
                    VALUES (?, ?, ?, '', 'Phone-Test', 'Apple', 'Mobile', 'mlbb', 'Mobile Legends: Bang Bang', 1, 0)""",
                 ("game-hist-2", "2026-01-02T00:00:00Z", "192.168.1.90"),
             )
-        blk = self.monitor.block_game_session({
-            "ip": "192.168.1.90",
-            "gameId": "mlbb",
-            "scope": "device_game",
-            "cutWifi": False,
-        })
-        self.monitor.record_game_detection({
-            "ip": "192.168.1.90",
-            "domain": "api.mobilelegends.com",
-            "detectionMethod": "Live DNS",
-        })
+        blk = self.monitor.block_game_session(
+            {
+                "ip": "192.168.1.90",
+                "gameId": "mlbb",
+                "scope": "device_game",
+                "cutWifi": False,
+            }
+        )
+        self.monitor.record_game_detection(
+            {
+                "ip": "192.168.1.90",
+                "domain": "api.mobilelegends.com",
+                "detectionMethod": "Live DNS",
+            }
+        )
         with self.monitor._connect() as db:
-            ts1 = db.execute("SELECT timestamp FROM game_activity_logs WHERE id='game-hist-1'").fetchone()["timestamp"]
-            ts2 = db.execute("SELECT timestamp FROM game_activity_logs WHERE id='game-hist-2'").fetchone()["timestamp"]
+            ts1 = db.execute("SELECT timestamp FROM game_activity_logs WHERE id='game-hist-1'").fetchone()[
+                "timestamp"
+            ]
+            ts2 = db.execute("SELECT timestamp FROM game_activity_logs WHERE id='game-hist-2'").fetchone()[
+                "timestamp"
+            ]
         self.assertEqual(ts1, "2026-01-01T00:00:00Z")
         self.assertNotEqual(ts2, "2026-01-02T00:00:00Z")
         self.monitor.unblock_game_rule(blk["ruleId"])
@@ -747,26 +886,41 @@ class GameMonitoringTests(MonitorTestCase):
         from host_game_sensor import HostGameSensor
 
         sensor = HostGameSensor(dns_host="127.0.0.1", dns_port=0, syslog_port=0)
-        doh_pkt = b"\xaa\xbb\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x04mask\x06icloud\x03com\x00\x00\x01\x00\x01"
+        doh_pkt = (
+            b"\xaa\xbb\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x04mask\x06icloud\x03com\x00\x00\x01\x00\x01"
+        )
         doh_resp = sensor._process_dns_query(doh_pkt, "192.168.1.90")
         assert doh_resp is not None
         self.assertEqual(doh_resp[0:4], b"\xaa\xbb\x81\x83")
 
-        sensor._apply_policy_and_blocks({
-            "policy": {"preventionMode": "alert_only", "restrictionsEnabled": True},
-            "blocks": [{"id": "r1", "ip": "192.168.1.90", "gameId": "mlbb", "scope": "device_game", "cutWifi": False}],
-        })
+        sensor._apply_policy_and_blocks(
+            {
+                "policy": {"preventionMode": "alert_only", "restrictionsEnabled": True},
+                "blocks": [
+                    {
+                        "id": "r1",
+                        "ip": "192.168.1.90",
+                        "gameId": "mlbb",
+                        "scope": "device_game",
+                        "cutWifi": False,
+                    }
+                ],
+            }
+        )
         mlbb_pkt = b"\x11\x22\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x03api\x0dmobilelegends\x03com\x00\x00\x01\x00\x01"
         mlbb_resp = sensor._process_dns_query(mlbb_pkt, "192.168.1.90")
         assert mlbb_resp is not None
         self.assertEqual(mlbb_resp[-4:], b"\x00\x00\x00\x00")
 
-    @patch.dict("os.environ", {
-        "PULSE_ALLOW_NETWORK_CHANGES": "0",
-        "PULSE_ALLOW_SPEED_TESTS": "0",
-        "PULSE_ENABLE_DNS_FORWARDING": "0",
-        "PULSE_ENABLE_BACKGROUND_SCANS": "0",
-    })
+    @patch.dict(
+        "os.environ",
+        {
+            "PULSE_ALLOW_NETWORK_CHANGES": "0",
+            "PULSE_ALLOW_SPEED_TESTS": "0",
+            "PULSE_ENABLE_DNS_FORWARDING": "0",
+            "PULSE_ENABLE_BACKGROUND_SCANS": "0",
+        },
+    )
     def test_monitoring_only_ignores_saved_schedules_and_network_restrictions(self):
         from host_game_sensor import HostGameSensor
 
@@ -782,10 +936,12 @@ class GameMonitoringTests(MonitorTestCase):
             self.monitor.configure_router_game_dns()
 
         sensor = HostGameSensor(dns_host="192.168.1.89")
-        sensor._apply_policy_and_blocks({
-            "blocks": [{"ip": "*", "gameId": "*"}],
-            "policy": {"preventionMode": "auto_wifi_cut", "restrictionsEnabled": True},
-        })
+        sensor._apply_policy_and_blocks(
+            {
+                "blocks": [{"ip": "*", "gameId": "*"}],
+                "policy": {"preventionMode": "auto_wifi_cut", "restrictionsEnabled": True},
+            }
+        )
         self.assertEqual(sensor._active_blocks, [])
         self.assertEqual(sensor._prevention_mode, "alert_only")
         with patch("host_game_sensor.threading.Thread") as thread:
@@ -805,9 +961,15 @@ class GameMonitoringTests(MonitorTestCase):
         self.monitor._skip_live_probe_in_test = True
         ip = "192.168.1.77"
         mac = "02:aa:bb:cc:dd:ee"
-        self.monitor._upsert_inventory({
-            "ip": ip, "mac": mac, "vendor": "Apple", "suggestedName": "Staff phone", "arpType": "dynamic",
-        })
+        self.monitor._upsert_inventory(
+            {
+                "ip": ip,
+                "mac": mac,
+                "vendor": "Apple",
+                "suggestedName": "Staff phone",
+                "arpType": "dynamic",
+            }
+        )
         signal = {"ip": ip, "domain": "api.mobilelegends.com", "detectionMethod": "Live DNS"}
         session = self.monitor.record_game_detection(signal)["detection"]
         request = {"sessionId": session["id"], "ip": ip, "gameId": "mlbb", "scope": "device_wifi_cut"}
@@ -837,18 +999,34 @@ class GameMonitoringTests(MonitorTestCase):
         self.assertTrue(router.change.call_args.kwargs["restore"])
 
         new_session = self.monitor.record_game_detection(signal)["detection"]
-        router.read.return_value = {"enable": "off", "key": "42", "up_band": "0", "down_band": "0", "up_unit": "KB/s", "down_unit": "KB/s"}
+        router.read.return_value = {
+            "enable": "off",
+            "key": "42",
+            "up_band": "0",
+            "down_band": "0",
+            "up_unit": "KB/s",
+            "down_unit": "KB/s",
+        }
         with patch.object(self.monitor, "_manual_game_router", return_value=router):
-            result = self.monitor.block_game_session({
-                **request, "sessionId": new_session["id"], "scope": "device_throttle",
-                "downloadKbps": 800, "uploadKbps": 400, "durationMinutes": 1,
-            })
+            result = self.monitor.block_game_session(
+                {
+                    **request,
+                    "sessionId": new_session["id"],
+                    "scope": "device_throttle",
+                    "downloadKbps": 800,
+                    "uploadKbps": 400,
+                    "durationMinutes": 1,
+                }
+            )
         self.assertTrue(result["success"])
         self.assertEqual(router.change.call_args.args[0]["after"]["down_band"], "100")
         self.assertEqual(self.monitor.get_game_blocks()[0]["limitsKbps"], {"download": 800, "upload": 400})
         self.assertFalse(self.monitor.get_gaming_policy()["autoPreventEnabled"])
         with self.monitor._connect() as db:
-            db.execute("UPDATE game_block_rules SET expires_at=? WHERE id=?", ("2000-01-01T00:00:00Z", result["ruleId"]))
+            db.execute(
+                "UPDATE game_block_rules SET expires_at=? WHERE id=?",
+                ("2000-01-01T00:00:00Z", result["ruleId"]),
+            )
         with (
             patch.object(self.monitor, "_manual_game_router", return_value=router),
             patch.object(self.monitor._stop, "is_set", side_effect=[False, True]),
@@ -863,9 +1041,12 @@ class GameMonitoringTests(MonitorTestCase):
         ip = "192.168.1.77"
         mac = "02:aa:bb:cc:dd:ee"
         payload = {"ip": ip, "mac": mac, "durationMinutes": 5}
-        self.monitor.router_state.update(routerClients=[
-            {"ip": ip, "mac": mac, "name": "Test client"},
-        ], routerClientSource="dhcp")
+        self.monitor.router_state.update(
+            routerClients=[
+                {"ip": ip, "mac": mac, "name": "Test client"},
+            ],
+            routerClientSource="dhcp",
+        )
         router = Mock()
         router.read.return_value = {"present": False}
         router.change.return_value = True
@@ -895,6 +1076,7 @@ class GameMonitoringTests(MonitorTestCase):
     def test_phone_dns_reports_mobile_legends_and_forwards_reply(self):
         from queue import Queue
         from threading import Event
+
         from host_game_sensor import HostGameSensor
 
         sensor = HostGameSensor(dns_host="192.168.1.89")
@@ -946,8 +1128,14 @@ class GameMonitoringTests(MonitorTestCase):
         self.assertEqual(event["data"]["detection"]["id"], opened["id"])
 
         with self.monitor._connect() as db:
-            db.execute("UPDATE game_activity_logs SET timestamp=? WHERE id=?", ("2000-01-01T00:00:00Z", opened["id"]))
+            db.execute(
+                "UPDATE game_activity_logs SET timestamp=? WHERE id=?", ("2000-01-01T00:00:00Z", opened["id"])
+            )
         self.assertFalse(self.monitor.get_game_activity()["logs"][0]["isActive"])
-        self.assertEqual(subscriber.get_nowait(), {
-            "event": "game_detected", "data": {"endedSessionIds": [opened["id"]]},
-        })
+        self.assertEqual(
+            subscriber.get_nowait(),
+            {
+                "event": "game_detected",
+                "data": {"endedSessionIds": [opened["id"]]},
+            },
+        )

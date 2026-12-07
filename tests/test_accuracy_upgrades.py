@@ -1,14 +1,16 @@
-from pathlib import Path
 import socket
 import struct
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from pulse_monitor.wireshark_capture import WiresharkCaptureEngine
 from tests.support import MonitorTestCase
 
 
-def _build_eth_ipv4_tcp_frame(src_ip: str, dst_ip: str, src_port: int, dst_port: int, payload: bytes = b"") -> bytes:
+def _build_eth_ipv4_tcp_frame(
+    src_ip: str, dst_ip: str, src_port: int, dst_port: int, payload: bytes = b""
+) -> bytes:
     eth = b"\xaa\xbb\xcc\xdd\xee\x01\xaa\xbb\xcc\xdd\xee\x02\x08\x00"
     tcp_header = struct.pack(
         "!HHIIBBHHH",
@@ -55,7 +57,9 @@ class AccuracyUpgradesTests(MonitorTestCase):
 
     def test_notification_retry_only_sends_to_outstanding_channels(self):
         with self.monitor._connect() as db:
-            db.execute("INSERT INTO incident_notices VALUES ('incident', 'outage', '', '', '', '', 'pending', 0)")
+            db.execute(
+                "INSERT INTO incident_notices VALUES ('incident', 'outage', '', '', '', '', 'pending', 0)"
+            )
         with (
             patch.object(self.monitor, "_alert_email_enabled", return_value=False),
             patch.object(self.monitor, "_alert_webhook_enabled", return_value=True),
@@ -204,16 +208,18 @@ class AccuracyUpgradesTests(MonitorTestCase):
     def test_arp_parser_resolves_same_subnet_conflicts_and_filters_multicast(self):
         from unittest.mock import Mock
 
-        arp_out = "\n".join([
-            "Interface: 172.27.3.1 --- 0x9",
-            "  Internet Address      Physical Address      Type",
-            "  192.168.0.50          aa-aa-aa-aa-aa-aa     static",
-            "Interface: 192.168.0.109 --- 0x4",
-            "  Internet Address      Physical Address      Type",
-            "  192.168.0.50          68-7f-f0-1d-06-e0     dynamic",
-            "  192.168.0.255         ff-ff-ff-ff-ff-ff     static",
-            "  224.0.0.22            01-00-5e-00-00-16     static",
-        ])
+        arp_out = "\n".join(
+            [
+                "Interface: 172.27.3.1 --- 0x9",
+                "  Internet Address      Physical Address      Type",
+                "  192.168.0.50          aa-aa-aa-aa-aa-aa     static",
+                "Interface: 192.168.0.109 --- 0x4",
+                "  Internet Address      Physical Address      Type",
+                "  192.168.0.50          68-7f-f0-1d-06-e0     dynamic",
+                "  192.168.0.255         ff-ff-ff-ff-ff-ff     static",
+                "  224.0.0.22            01-00-5e-00-00-16     static",
+            ]
+        )
         fake_run = Mock(return_value=Mock(returncode=0, stdout=arp_out, stderr=""))
         entries = self.monitor._read_arp_entries("nt", fake_run)
         self.assertEqual(entries, [("192.168.0.50", "68:7f:f0:1d:06:e0", "dynamic")])
@@ -223,20 +229,30 @@ class AccuracyUpgradesTests(MonitorTestCase):
 
         ip = "192.168.10.77"
         fake_mac = inferred_inventory_mac(ip)
-        self.monitor._upsert_inventory({
-            "ip": ip, "mac": fake_mac, "vendor": "LAN Host",
-            "suggestedName": f"LAN Host ({ip})", "arpType": "icmp",
-        })
+        self.monitor._upsert_inventory(
+            {
+                "ip": ip,
+                "mac": fake_mac,
+                "vendor": "LAN Host",
+                "suggestedName": f"LAN Host ({ip})",
+                "arpType": "icmp",
+            }
+        )
         self.monitor.toggle_favorite(f"mac:{fake_mac}")
         inv_before = {item["mac"]: item for item in self.monitor.get_inventory()}
         self.assertEqual(inv_before[fake_mac]["observedMac"], "")
 
         # Real MAC arrives for same IP -> fake 02:00: row deleted and favorite migrated
         real_mac_1 = "aa:bb:cc:11:22:33"
-        self.monitor._upsert_inventory({
-            "ip": ip, "mac": real_mac_1, "vendor": "TP-Link",
-            "suggestedName": "Office PC", "arpType": "dynamic",
-        })
+        self.monitor._upsert_inventory(
+            {
+                "ip": ip,
+                "mac": real_mac_1,
+                "vendor": "TP-Link",
+                "suggestedName": "Office PC",
+                "arpType": "dynamic",
+            }
+        )
         inv_after = {item["mac"]: item for item in self.monitor.get_inventory()}
         self.assertNotIn(fake_mac, inv_after)
         self.assertIn(real_mac_1, inv_after)
@@ -245,24 +261,44 @@ class AccuracyUpgradesTests(MonitorTestCase):
 
         # DHCP reassigns same IP to a second real MAC -> first MAC must become offline (no duplicate online IPs)
         real_mac_2 = "aa:bb:cc:44:55:66"
-        self.monitor._upsert_inventory({
-            "ip": ip, "mac": real_mac_2, "vendor": "Intel",
-            "suggestedName": "New Laptop", "arpType": "dynamic",
-        })
-        online_on_ip = [item["mac"] for item in self.monitor.get_inventory() if item["ip"] == ip and item["isOnline"]]
+        self.monitor._upsert_inventory(
+            {
+                "ip": ip,
+                "mac": real_mac_2,
+                "vendor": "Intel",
+                "suggestedName": "New Laptop",
+                "arpType": "dynamic",
+            }
+        )
+        online_on_ip = [
+            item["mac"] for item in self.monitor.get_inventory() if item["ip"] == ip and item["isOnline"]
+        ]
         self.assertEqual(online_on_ip, [real_mac_2])
 
     def test_unified_history_logs_filtering_and_pagination(self):
         self.monitor._record_event(
-            "DEVICE_OFFLINE", "CRITICAL", "AP Down", "Floor 2 AP unreachable",
-            mac="aa:bb:cc:11:22:33", ip="192.168.10.2", device_name="Floor 2 AP",
+            "DEVICE_OFFLINE",
+            "CRITICAL",
+            "AP Down",
+            "Floor 2 AP unreachable",
+            mac="aa:bb:cc:11:22:33",
+            ip="192.168.10.2",
+            device_name="Floor 2 AP",
         )
         self.monitor._record_event(
-            "NEW_DEVICE", "WARNING", "New device joined", "Staff phone joined LAN",
-            mac="aa:bb:cc:44:55:66", ip="192.168.10.99", device_name="Staff Phone",
+            "NEW_DEVICE",
+            "WARNING",
+            "New device joined",
+            "Staff phone joined LAN",
+            mac="aa:bb:cc:44:55:66",
+            ip="192.168.10.99",
+            device_name="Staff Phone",
         )
         self.monitor._record_event(
-            "NETWORK_SCAN", "INFO", "LAN Scan", "Completed daily scan",
+            "NETWORK_SCAN",
+            "INFO",
+            "LAN Scan",
+            "Completed daily scan",
         )
 
         all_logs = self.monitor.get_history_logs(limit=2, offset=0)
@@ -342,44 +378,53 @@ class AccuracyUpgradesTests(MonitorTestCase):
                 else:
                     self.assertIsNone(result["downloadMbps"])
                 self.assertIsNone(result["uploadMbps"])
-            self.assertTrue(all(call.args[0] == "GET" for call in connect.return_value.request.call_args_list))
-
+            self.assertTrue(
+                all(call.args[0] == "GET" for call in connect.return_value.request.call_args_list)
+            )
 
     def test_dynamic_dhcp_ip_migration_updates_devices_names_topology_and_boot_sync(self):
         mac = "aa:bb:cc:dd:ee:77"
         old_ip = "192.168.10.64"
         new_ip = "192.168.10.120"
 
-        self.monitor._upsert_inventory({
-            "ip": old_ip,
-            "mac": mac,
-            "vendor": "Gigabyte",
-            "suggestedName": f"Gigabyte PC ({old_ip})",
-            "arpType": "dynamic",
-        })
-        dev = self.monitor.add_device({
-            "name": f"Gigabyte PC ({old_ip})",
-            "ip": old_ip,
-            "mac": mac,
-            "type": "server",
-            "manual": True,
-        })
-        node = self.monitor.add_topology_node({
-            "name": "Gigabyte Server",
-            "ip": old_ip,
-            "deviceId": dev["id"],
-            "nodeType": "server",
-        })["node"]
+        self.monitor._upsert_inventory(
+            {
+                "ip": old_ip,
+                "mac": mac,
+                "vendor": "Gigabyte",
+                "suggestedName": f"Gigabyte PC ({old_ip})",
+                "arpType": "dynamic",
+            }
+        )
+        dev = self.monitor.add_device(
+            {
+                "name": f"Gigabyte PC ({old_ip})",
+                "ip": old_ip,
+                "mac": mac,
+                "type": "server",
+                "manual": True,
+            }
+        )
+        node = self.monitor.add_topology_node(
+            {
+                "name": "Gigabyte Server",
+                "ip": old_ip,
+                "deviceId": dev["id"],
+                "nodeType": "server",
+            }
+        )["node"]
         self.assertEqual(node["ip"], old_ip)
 
         # Simulate DHCP reassigning the same MAC to a brand-new IP on app startup
-        self.monitor._upsert_inventory({
-            "ip": new_ip,
-            "mac": mac,
-            "vendor": "Gigabyte",
-            "suggestedName": f"Gigabyte PC ({new_ip})",
-            "arpType": "dynamic",
-        })
+        self.monitor._upsert_inventory(
+            {
+                "ip": new_ip,
+                "mac": mac,
+                "vendor": "Gigabyte",
+                "suggestedName": f"Gigabyte PC ({new_ip})",
+                "arpType": "dynamic",
+            }
+        )
         sync_res = self.monitor.sync_infrastructure_devices()
         self.assertGreaterEqual(sync_res["migratedIps"], 1)
 
@@ -393,7 +438,9 @@ class AccuracyUpgradesTests(MonitorTestCase):
         # Verify startup dynamic bootstrap runs cleanly to ready=True & 100%
         self.monitor._skip_live_probe_in_test = True
         with (
-            patch.object(self.monitor, "discover_devices", return_value={"infrastructureSync": {"migratedIps": 1}}),
+            patch.object(
+                self.monitor, "discover_devices", return_value={"infrastructureSync": {"migratedIps": 1}}
+            ),
             patch.object(self.monitor, "probe_all_devices", return_value=[]),
             patch.object(self.monitor, "probe_routers_fleet", return_value=[]),
         ):
@@ -403,6 +450,16 @@ class AccuracyUpgradesTests(MonitorTestCase):
         self.assertEqual(boot["progressPct"], 100)
         self.assertIn("bootStatus", self.monitor.snapshot())
 
+    def test_facebook_feature_names_in_news_headlines_do_not_trigger_browser_detection(self):
+        from pulse_monitor.win32_inspector import match_facebook_browser_title
+
+        for feature in ("Watch", "Reels", "Marketplace", "Gaming"):
+            with self.subTest(feature=feature):
+                title = f"Facebook {feature}"
+                self.assertEqual(match_facebook_browser_title(f"{title} - Google Chrome"), title)
+                self.assertEqual(
+                    match_facebook_browser_title(f"{title} safety tips - Example News - Google Chrome"), ""
+                )
 
     def test_facebook_detector_catches_app_and_website_while_excluding_messenger(self):
         from pulse_monitor.game_detector import GameDetectorMixin, host_game_processes
@@ -434,13 +491,26 @@ class AccuracyUpgradesTests(MonitorTestCase):
         # 2. Direct Facebook Website & Facebook App signals match cleanly when user is NOT in Messenger
         fb_user_ip = "192.168.0.91"
         self.monitor._upsert_inventory(self.discovered_device(fb_user_ip))
-        for web_dom in ("facebook.com", "www.facebook.com", "web.facebook.com", "m.facebook.com", "fb.com", "fb.watch"):
+        for web_dom in (
+            "facebook.com",
+            "www.facebook.com",
+            "web.facebook.com",
+            "m.facebook.com",
+            "fb.com",
+            "fb.watch",
+        ):
             sig = match(domain=web_dom)
             self.assertIsNotNone(sig)
             self.assertEqual(sig["id"], "facebook_web")
             self.assertFalse(GameDetectorMixin.should_suppress_for_messenger(fb_user_ip, web_dom, sig))
 
-        for app_dom in ("graph.facebook.com", "b-graph.facebook.com", "b-api.facebook.com", "lookaside.facebook.com", "fblite.c10r.facebook.com"):
+        for app_dom in (
+            "graph.facebook.com",
+            "b-graph.facebook.com",
+            "b-api.facebook.com",
+            "lookaside.facebook.com",
+            "fblite.c10r.facebook.com",
+        ):
             sig = match(domain=app_dom)
             self.assertIsNotNone(sig)
             self.assertEqual(sig["id"], "facebook_app")
@@ -448,29 +518,52 @@ class AccuracyUpgradesTests(MonitorTestCase):
 
         # 3a. Shared push socket edge-mqtt.facebook.com must NOT self-suppress Facebook App (b-graph / b-api)!
         mobile_fb_ip = "192.168.0.93"
-        self.assertFalse(GameDetectorMixin.should_suppress_for_messenger(mobile_fb_ip, "edge-mqtt.facebook.com", None))
-        self.assertFalse(GameDetectorMixin.should_suppress_for_messenger(mobile_fb_ip, "b-graph.facebook.com", match(domain="b-graph.facebook.com")))
+        self.assertFalse(
+            GameDetectorMixin.should_suppress_for_messenger(mobile_fb_ip, "edge-mqtt.facebook.com", None)
+        )
+        self.assertFalse(
+            GameDetectorMixin.should_suppress_for_messenger(
+                mobile_fb_ip, "b-graph.facebook.com", match(domain="b-graph.facebook.com")
+            )
+        )
 
         # 3b. Active Messenger user (messenger.com or orcart.facebook.com) suppresses background SSO overlap!
         msg_user_ip = "192.168.0.92"
-        self.assertTrue(GameDetectorMixin.should_suppress_for_messenger(msg_user_ip, "www.messenger.com", None))
+        self.assertTrue(
+            GameDetectorMixin.should_suppress_for_messenger(msg_user_ip, "www.messenger.com", None)
+        )
         sso_sig = match(domain="www.facebook.com")
         bg_sig = match(domain="b-graph.facebook.com")
-        self.assertTrue(GameDetectorMixin.should_suppress_for_messenger(msg_user_ip, "www.facebook.com", sso_sig))
-        self.assertTrue(GameDetectorMixin.should_suppress_for_messenger(msg_user_ip, "b-graph.facebook.com", bg_sig))
+        self.assertTrue(
+            GameDetectorMixin.should_suppress_for_messenger(msg_user_ip, "www.facebook.com", sso_sig)
+        )
+        self.assertTrue(
+            GameDetectorMixin.should_suppress_for_messenger(msg_user_ip, "b-graph.facebook.com", bg_sig)
+        )
         # Explicit Facebook-only portals (web.facebook.com, gateway.facebook.com, fb.watch) STILL detect immediately!
         explicit_sig = match(domain="gateway.facebook.com")
         self.assertEqual(explicit_sig["id"], "facebook_web")
-        self.assertFalse(GameDetectorMixin.should_suppress_for_messenger(msg_user_ip, "gateway.facebook.com", explicit_sig))
+        self.assertFalse(
+            GameDetectorMixin.should_suppress_for_messenger(msg_user_ip, "gateway.facebook.com", explicit_sig)
+        )
 
         # 3c. Post-Quantum 2-segment split TCP TLS 1.3 ClientHello SNI reassembly catches gateway.facebook.com!
         from pulse_monitor.wireshark_capture import dissect_raw_packet
+
         host_b = b"gateway.facebook.com"
         dummy_pq_keyshare = struct.pack("!HH", 0x0033, 900) + (b"\x42" * 900)
         sni_ext_data = struct.pack("!HBH", len(host_b) + 3, 0, len(host_b)) + host_b
         sni_ext = struct.pack("!HH", 0x0000, len(sni_ext_data)) + sni_ext_data
         all_exts = dummy_pq_keyshare + sni_ext
-        ch_body = b"\x03\x03" + (b"\x22" * 32) + b"\x00" + struct.pack("!HH", 2, 0x1301) + b"\x01\x00" + struct.pack("!H", len(all_exts)) + all_exts
+        ch_body = (
+            b"\x03\x03"
+            + (b"\x22" * 32)
+            + b"\x00"
+            + struct.pack("!HH", 2, 0x1301)
+            + b"\x01\x00"
+            + struct.pack("!H", len(all_exts))
+            + all_exts
+        )
         hs = b"\x01" + struct.pack("!I", len(ch_body))[1:] + ch_body
         tls_rec = b"\x16\x03\x01" + struct.pack("!H", len(hs)) + hs
         seg1 = _build_eth_ipv4_tcp_frame("192.168.0.94", "157.240.20.35", 53111, 443, tls_rec[:700])
@@ -483,20 +576,31 @@ class AccuracyUpgradesTests(MonitorTestCase):
 
         # 4. Windows process, Browser Tab & Android package: Facebook.exe / Facebook tab / com.facebook.katana match, Messenger ignored
         from pulse_monitor.game_detector import match_facebook_browser_title
+
         self.assertEqual(match_facebook_browser_title("(3) Facebook - Google Chrome"), "Facebook")
-        self.assertEqual(match_facebook_browser_title("Watch | Facebook - Microsoft Edge"), "Watch | Facebook")
+        self.assertEqual(
+            match_facebook_browser_title("Watch | Facebook - Microsoft Edge"), "Watch | Facebook"
+        )
         self.assertEqual(match_facebook_browser_title("Messenger - Google Chrome"), "")
-        self.assertEqual(match_facebook_browser_title("Facebook Detector | Vertex Sentry - Google Chrome"), "")
+        self.assertEqual(
+            match_facebook_browser_title("Facebook Detector | Vertex Sentry - Google Chrome"), ""
+        )
         self.assertEqual(match_facebook_browser_title("facebook login - Google Search - Google Chrome"), "")
         procs = host_game_processes(fb_user_ip, ["Messenger.exe", "Facebook.exe"])
         self.assertEqual(list(procs.keys()), [(fb_user_ip, "facebook_app")])
         self.monitor._skip_live_probe_in_test = True
         with self.assertRaisesRegex(ValueError, "Unrecognized Android game package"):
             self.monitor.report_android_game_activity({"ip": fb_user_ip, "package": "com.facebook.orca"})
-        ok_fb = self.monitor.report_android_game_activity({"ip": fb_user_ip, "package": "com.facebook.katana"})
+        ok_fb = self.monitor.report_android_game_activity(
+            {"ip": fb_user_ip, "package": "com.facebook.katana"}
+        )
         self.assertEqual(ok_fb["detection"]["gameId"], "facebook_app")
-        self.monitor.record_game_detection({"ip": fb_user_ip, "domain": "web.facebook.com", "detectionMethod": "Live DNS"})
-        self.monitor.record_game_detection({"ip": fb_user_ip, "domain": "api.mobilelegends.com", "detectionMethod": "Live DNS"})
+        self.monitor.record_game_detection(
+            {"ip": fb_user_ip, "domain": "web.facebook.com", "detectionMethod": "Live DNS"}
+        )
+        self.monitor.record_game_detection(
+            {"ip": fb_user_ip, "domain": "api.mobilelegends.com", "detectionMethod": "Live DNS"}
+        )
 
         # 5. Game summary and Facebook summary are cleanly separated + scoped clear preserves the other page's history
         act = self.monitor.get_game_activity()

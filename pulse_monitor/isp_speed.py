@@ -52,9 +52,7 @@ USER_AGENT = "PulseNetworkMonitor/1.0 (+speedtest)"
 
 
 def _https_connection(timeout: float) -> http.client.HTTPSConnection:
-    return http.client.HTTPSConnection(
-        SPEED_HOST, 443, timeout=timeout, context=ssl.create_default_context()
-    )
+    return http.client.HTTPSConnection(SPEED_HOST, 443, timeout=timeout, context=ssl.create_default_context())
 
 
 def _speedtest_failure(phase: str, error: Exception) -> str:
@@ -152,6 +150,7 @@ def _rating(download_mbps: float) -> str:
 
 
 if os.name == "nt":
+
     class _MIB_IF_ROW2(ctypes.Structure):
         _fields_ = [
             ("InterfaceLuid", ctypes.c_uint64),
@@ -197,6 +196,7 @@ if os.name == "nt":
             ("OutQLen", ctypes.c_uint64),
         ]
 else:
+
     class _MIB_IF_ROW2:
         pass
 
@@ -222,8 +222,12 @@ class WanThroughputSampler:
             if alias:
                 try:
                     result = subprocess.run(
-                        ["netsh", "wlan", "show", "interfaces"], capture_output=True,
-                        text=True, errors="replace", timeout=3, creationflags=subprocess.CREATE_NO_WINDOW,
+                        ["netsh", "wlan", "show", "interfaces"],
+                        capture_output=True,
+                        text=True,
+                        errors="replace",
+                        timeout=3,
+                        creationflags=subprocess.CREATE_NO_WINDOW,
                     )
                     if result.returncode == 0:
                         self._signal = _parse_wifi_signal(result.stdout, alias)
@@ -246,7 +250,9 @@ class WanThroughputSampler:
             self.interface_id = bytes(row.InterfaceGuid)
             self.wifi_alias = alias if row.Type == 71 else ""
             self.source = f"{alias} (Live NIC)"
-            self.link_speed_mbps = round(row.ReceiveLinkSpeed / 1_000_000, 1) if row.ReceiveLinkSpeed else None
+            self.link_speed_mbps = (
+                round(row.ReceiveLinkSpeed / 1_000_000, 1) if row.ReceiveLinkSpeed else None
+            )
             return int(row.InOctets), int(row.OutOctets)
         except (AttributeError, OSError, ValueError):
             return None
@@ -275,8 +281,11 @@ class WanThroughputSampler:
                 return None
             with open("/proc/net/route", encoding="utf-8") as handle:
                 routes = [line.split() for line in handle.readlines()[1:]]
-            defaults = [row for row in routes if len(row) >= 8 and row[1] == "00000000"
-                        and row[7] == "00000000" and int(row[3], 16) & 1]
+            defaults = [
+                row
+                for row in routes
+                if len(row) >= 8 and row[1] == "00000000" and row[7] == "00000000" and int(row[3], 16) & 1
+            ]
             if not defaults:
                 return None
             interface = min(defaults, key=lambda row: int(row[6]))[0]
@@ -317,7 +326,9 @@ def _counter_delta(current: int, previous: int) -> int | None:
     return None
 
 
-def _counter_rates(current: tuple[int, int], previous: tuple[int, int], seconds: float) -> tuple[float, float] | None:
+def _counter_rates(
+    current: tuple[int, int], previous: tuple[int, int], seconds: float
+) -> tuple[float, float] | None:
     rx = _counter_delta(current[0], previous[0])
     tx = _counter_delta(current[1], previous[1])
     if rx is None or tx is None or seconds <= 0:
@@ -359,7 +370,8 @@ class IspSpeedMixin:
                 started = time.perf_counter()
                 try:
                     conn.request(
-                        "GET", "/__down?bytes=0",
+                        "GET",
+                        "/__down?bytes=0",
                         headers={"User-Agent": USER_AGENT, "Cache-Control": "no-cache"},
                     )
                     response = conn.getresponse()
@@ -388,8 +400,7 @@ class IspSpeedMixin:
         ordered = list(rtts)  # jitter from consecutive samples in measurement order
         ping = round(statistics.median(rtts), 1)
         jitter = round(
-            sum(abs(ordered[i] - ordered[i - 1]) for i in range(1, len(ordered)))
-            / max(1, len(ordered) - 1),
+            sum(abs(ordered[i] - ordered[i - 1]) for i in range(1, len(ordered))) / max(1, len(ordered) - 1),
             1,
         )
         return ping, jitter
@@ -417,8 +428,13 @@ class IspSpeedMixin:
                     try:
                         remaining = min(DOWNLOAD_CHUNK_BYTES, budget - counters[index])
                         conn.request(
-                            "GET", f"/__down?bytes={remaining}&_={time.monotonic_ns()}",
-                            headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity", "Cache-Control": "no-cache"},
+                            "GET",
+                            f"/__down?bytes={remaining}&_={time.monotonic_ns()}",
+                            headers={
+                                "User-Agent": USER_AGENT,
+                                "Accept-Encoding": "identity",
+                                "Cache-Control": "no-cache",
+                            },
                         )
                         with conn.getresponse() as response:
                             if response.status != 200:
@@ -426,7 +442,9 @@ class IspSpeedMixin:
                             while not stop.is_set() and remaining:
                                 chunk = response.read1(min(64 * 1024, remaining))
                                 if not chunk:
-                                    raise RuntimeError("Download response ended before the requested byte count")
+                                    raise RuntimeError(
+                                        "Download response ended before the requested byte count"
+                                    )
                                 remaining -= len(chunk)
                                 counters[index] += len(chunk)
                                 last_transfer[index] = time.perf_counter()
@@ -500,9 +518,7 @@ class IspSpeedMixin:
                 window = [s for s in samples if s[0] >= elapsed - 1.0]
                 t0, b0 = window[0]
                 live_mbps = (
-                    round((total - b0) * 8 / max(elapsed - t0, 0.001) / 1_000_000, 1)
-                    if elapsed > t0
-                    else 0.0
+                    round((total - b0) * 8 / max(elapsed - t0, 0.001) / 1_000_000, 1) if elapsed > t0 else 0.0
                 )
                 pct = progress_base + int(min(1.0, elapsed / duration) * progress_span)
                 self.broadcast(
@@ -518,7 +534,12 @@ class IspSpeedMixin:
                         "progressPct": pct,
                     },
                 )
-                if elapsed >= duration or stop.is_set() or not any(thread.is_alive() for thread in threads) or self._stop.is_set():
+                if (
+                    elapsed >= duration
+                    or stop.is_set()
+                    or not any(thread.is_alive() for thread in threads)
+                    or self._stop.is_set()
+                ):
                     break
         finally:
             stop.set()
@@ -547,9 +568,7 @@ class IspSpeedMixin:
             return round(end_bytes * 8 / end_time / 1_000_000, 1)
         return round((end_bytes - ramp_bytes) * 8 / steady_seconds / 1_000_000, 1)
 
-    def _run_lan_target_speedtest(
-        self, target_type: str, target_ip: str, target_name: str
-    ) -> dict:
+    def _run_lan_target_speedtest(self, target_type: str, target_ip: str, target_name: str) -> dict:
         self = cast("Monitor", self)
         clean_ip = validate_device_ip(target_ip)
         label = str(target_name or clean_ip).strip()[:80]
@@ -626,7 +645,9 @@ class IspSpeedMixin:
                         if scheme == "https"
                         else http.client.HTTPConnection(clean_ip, port, timeout=1.2)
                     )
-                    conn.request("GET", "/", headers={"Connection": "close", "User-Agent": "VertexSentry/2.1"})
+                    conn.request(
+                        "GET", "/", headers={"Connection": "close", "User-Agent": "VertexSentry/2.1"}
+                    )
                     resp = conn.getresponse()
                     body = resp.read(262144)
                     if not body or not 200 <= resp.status < 300:
@@ -664,7 +685,8 @@ class IspSpeedMixin:
 
         rating = (
             f"{kind_label} HTTP response rate · {dl_mbps} Mbps"
-            if dl_mbps is not None else f"{kind_label} Latency Only ({ping_ms} ms)"
+            if dl_mbps is not None
+            else f"{kind_label} Latency Only ({ping_ms} ms)"
         )
         summary = f"{label}: {ping_ms} ms latency · {loss_pct}% unanswered"
         if dl_mbps is not None:
@@ -714,7 +736,9 @@ class IspSpeedMixin:
     def run_speedtest(self, target: dict | None = None) -> dict:
         self = cast("Monitor", self)
         if not manual_speed_tests_enabled():
-            raise RuntimeError("Active speed tests are disabled. Live interface throughput is still available.")
+            raise RuntimeError(
+                "Active speed tests are disabled. Live interface throughput is still available."
+            )
         if not self._speedtest_lock.acquire(blocking=False):
             raise RuntimeError("A speed test is already running — results will stream in shortly.")
         self._last_speedtest = time.time()
@@ -753,12 +777,14 @@ class IspSpeedMixin:
                 },
             )
             phase = "Download"
-            download = self._run_transfer_phase(
-                "download", DOWNLOAD_STREAMS, DOWNLOAD_SECONDS, 10, 50, base
-            )
+            download = self._run_transfer_phase("download", DOWNLOAD_STREAMS, DOWNLOAD_SECONDS, 10, 50, base)
             phase = "Upload"
             upload = self._run_transfer_phase(
-                "upload", UPLOAD_STREAMS, UPLOAD_SECONDS, 60, 38,
+                "upload",
+                UPLOAD_STREAMS,
+                UPLOAD_SECONDS,
+                60,
+                38,
                 {**base, "downloadMbps": download},
             )
             result = {
@@ -869,7 +895,10 @@ class IspSpeedMixin:
             marker = (ip, source, state, link) if rates is None else None
             if marker is None or marker != last_unavailable:
                 live = {
-                    "timestamp": utc_now(), "routerIp": ip, "status": state, "source": source,
+                    "timestamp": utc_now(),
+                    "routerIp": ip,
+                    "status": state,
+                    "source": source,
                     "rxMbps": rates[0] if rates is not None else None,
                     "txMbps": rates[1] if rates is not None else None,
                     "physicalLink": link,
@@ -898,23 +927,15 @@ class IspSpeedMixin:
                 last_identity == 0.0 and now - loop_started >= 2
             ):
                 last_identity = now
-                threading.Thread(
-                    target=self.refresh_isp_identity, daemon=True, name="isp-identity"
-                ).start()
+                threading.Thread(target=self.refresh_isp_identity, daemon=True, name="isp-identity").start()
 
             interval = self._speedtest_interval_sec()
             if interval > 0:
-                next_at = (
-                    self._last_speedtest + interval
-                    if self._last_speedtest
-                    else first_auto_test_at
-                )
+                next_at = self._last_speedtest + interval if self._last_speedtest else first_auto_test_at
                 self._isp_set(nextAutoTestAt=next_at)
                 if time.time() >= next_at and not self._speedtest_lock.locked():
                     self._last_speedtest = time.time()
-                    threading.Thread(
-                        target=self._auto_speedtest, daemon=True, name="auto-speedtest"
-                    ).start()
+                    threading.Thread(target=self._auto_speedtest, daemon=True, name="auto-speedtest").start()
             else:
                 self._isp_set(nextAutoTestAt=None)
 
@@ -929,8 +950,14 @@ class IspSpeedMixin:
             if rates is None:
                 history.clear()
                 peak_rx = peak_tx = 0.0
-                unavailable = {"timestamp": utc_now(), "source": sampler.source,
-                               "rxMbps": None, "txMbps": None, "wifiSignal": {}, "history": []}
+                unavailable = {
+                    "timestamp": utc_now(),
+                    "source": sampler.source,
+                    "rxMbps": None,
+                    "txMbps": None,
+                    "wifiSignal": {},
+                    "history": [],
+                }
                 self._isp_set(liveThroughput=unavailable)
                 self.broadcast("wan_throughput", unavailable)
                 continue

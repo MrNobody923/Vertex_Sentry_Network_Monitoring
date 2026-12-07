@@ -17,6 +17,21 @@ import time
 from collections.abc import Iterable
 from pathlib import Path
 
+from .quic_crypto import (
+    _DPI_STREAM_LOCK,
+    _FB_RESOLVED_FLOW_IPS,
+    _TLS_TCP_FRAGMENTS,
+    _extract_dns_answer_ipv4s,
+    extract_dns_qname_payload,
+    extract_http_host,
+    extract_quic_sni,
+    extract_tls_sni,
+    unwrap_tzsp_packet,
+)
+from .quic_crypto import (
+    _QUIC_CRYPTO_STREAMS as _QUIC_CRYPTO_STREAMS,
+)
+
 
 def _is_private_ipv4(ip: str) -> bool:
     if ip.startswith("192.168.") or ip.startswith("10."):
@@ -37,10 +52,12 @@ def find_wireshark_binaries(custom_tshark_path: str = "") -> dict:
     if which_tshark:
         candidates.append(which_tshark)
     if os.name == "nt":
-        candidates.extend([
-            r"C:\Program Files\Wireshark\tshark.exe",
-            r"C:\Program Files (x86)\Wireshark\tshark.exe",
-        ])
+        candidates.extend(
+            [
+                r"C:\Program Files\Wireshark\tshark.exe",
+                r"C:\Program Files (x86)\Wireshark\tshark.exe",
+            ]
+        )
 
     tshark_path = next((p for p in candidates if p and os.path.isfile(p)), "")
     dumpcap_candidates = [shutil.which("dumpcap") or ""]
@@ -48,16 +65,22 @@ def find_wireshark_binaries(custom_tshark_path: str = "") -> dict:
     if tshark_path:
         base_dir = os.path.dirname(tshark_path)
         dumpcap_candidates.insert(0, os.path.join(base_dir, "dumpcap.exe" if os.name == "nt" else "dumpcap"))
-        wireshark_candidates.insert(0, os.path.join(base_dir, "Wireshark.exe" if os.name == "nt" else "wireshark"))
+        wireshark_candidates.insert(
+            0, os.path.join(base_dir, "Wireshark.exe" if os.name == "nt" else "wireshark")
+        )
     elif os.name == "nt":
-        dumpcap_candidates.extend([
-            r"C:\Program Files\Wireshark\dumpcap.exe",
-            r"C:\Program Files (x86)\Wireshark\dumpcap.exe",
-        ])
-        wireshark_candidates.extend([
-            r"C:\Program Files\Wireshark\Wireshark.exe",
-            r"C:\Program Files (x86)\Wireshark\Wireshark.exe",
-        ])
+        dumpcap_candidates.extend(
+            [
+                r"C:\Program Files\Wireshark\dumpcap.exe",
+                r"C:\Program Files (x86)\Wireshark\dumpcap.exe",
+            ]
+        )
+        wireshark_candidates.extend(
+            [
+                r"C:\Program Files\Wireshark\Wireshark.exe",
+                r"C:\Program Files (x86)\Wireshark\Wireshark.exe",
+            ]
+        )
 
     dumpcap_path = next((p for p in dumpcap_candidates if p and os.path.isfile(p)), "")
     wireshark_path = next((p for p in wireshark_candidates if p and os.path.isfile(p)), "")
@@ -90,14 +113,13 @@ def build_wireshark_display_filter(game_signatures: list[dict] | None = None) ->
     """Build a ready-to-paste Wireshark Display Filter matching Pulse's game catalog."""
     if game_signatures is None:
         from .game_detector import GAME_SIGNATURES
+
         game_signatures = GAME_SIGNATURES
 
     domains: list[str] = []
     exact_domains: list[str] = []
     ports: set[int] = set()
-    exact_set = {
-        d for g in game_signatures if g.get("exactDomainsOnly") for d in g.get("domains", ())
-    }
+    exact_set = {d for g in game_signatures if g.get("exactDomainsOnly") for d in g.get("domains", ())}
     for g in game_signatures:
         for d in g.get("domains", ()):
             if g.get("exactDomainsOnly"):
@@ -123,20 +145,6 @@ def build_wireshark_display_filter(game_signatures: list[dict] | None = None) ->
         port_list = " ".join(str(p) for p in sorted(ports))
         clauses.append(f"(udp.port in {{{port_list}}} or tcp.port in {{{port_list}}})")
     return " or ".join(clauses) if clauses else "dns or tls.handshake.type == 1"
-
-
-from .quic_crypto import (
-    _DPI_STREAM_LOCK,
-    _FB_RESOLVED_FLOW_IPS,
-    _QUIC_CRYPTO_STREAMS,
-    _TLS_TCP_FRAGMENTS,
-    _extract_dns_answer_ipv4s,
-    extract_dns_qname_payload,
-    extract_http_host,
-    extract_quic_sni,
-    extract_tls_sni,
-    unwrap_tzsp_packet,
-)
 
 
 _RFC1918_V4 = (
@@ -167,11 +175,13 @@ def _match_sig_helper(domain: str = "", port: int | None = None, matcher=None) -
     if matcher is not None:
         return matcher(domain=domain, port=port)
     from .game_detector import GameDetectorMixin
+
     return GameDetectorMixin._match_game_signature(domain=domain, port=port)
 
 
 def _get_game_ports_set() -> frozenset[int]:
     from .game_detector import _NETSTAT_GAME_PORTS
+
     return _NETSTAT_GAME_PORTS
 
 
@@ -333,34 +343,13 @@ def dissect_raw_packet(
         if len(app_payload) <= dns_offset + 2:
             return None
         if app_payload[dns_offset + 2] & 0x80:
-            if sport == 53 and dst_client and dst_ip not in infra:
-                ans_qname, ans_ips = _extract_dns_answer_ipv4s(app_payload, is_tcp=(proto == 6))
-                if ans_qname and ans_ips:
-                    from .game_detector import FACEBOOK_IDS, GameDetectorMixin
-                    ans_sig = _match_sig_helper(domain=ans_qname, matcher=matcher)
-                    if GameDetectorMixin.should_suppress_for_messenger(dst_ip, ans_qname, ans_sig):
-                        ans_sig = None
-                    if ans_sig and ans_sig.get("id") in FACEBOOK_IDS:
-                        now_m = time.monotonic()
-                        with _DPI_STREAM_LOCK:
-                            if len(_FB_RESOLVED_FLOW_IPS) > 512:
-                                stale = [k for k, v in _FB_RESOLVED_FLOW_IPS.items() if (now_m - v[0]) > 300.0]
-                                for k in stale:
-                                    _FB_RESOLVED_FLOW_IPS.pop(k, None)
-                            for r_ip in ans_ips:
-                                _FB_RESOLVED_FLOW_IPS[(dst_ip, r_ip)] = (
-                                    now_m,
-                                    ans_sig["id"],
-                                    ans_sig["name"],
-                                    ans_qname,
-                                    now_m,
-                                )
             return None
         if dport != 53:
             return None
         qname = extract_dns_qname_payload(app_payload, is_tcp=(proto == 6))
         if qname:
             from .game_detector import GameDetectorMixin
+
             sig = _match_sig_helper(domain=qname, matcher=matcher)
             if GameDetectorMixin.should_suppress_for_messenger(client_ip, qname, sig):
                 sig = None
@@ -387,7 +376,12 @@ def dissect_raw_packet(
         tls_buf = b""
         flow_k = (src_ip, sport, dst_ip, dport)
         now_m = time.monotonic()
-        if len(app_payload) >= 48 and app_payload[0] == 0x16 and app_payload[1] == 0x03 and app_payload[5] == 0x01:
+        if (
+            len(app_payload) >= 48
+            and app_payload[0] == 0x16
+            and app_payload[1] == 0x03
+            and app_payload[5] == 0x01
+        ):
             rec_len = struct.unpack("!H", app_payload[3:5])[0] + 5
             tls_buf = app_payload
             if rec_len > len(app_payload) and rec_len <= 4096:
@@ -412,14 +406,12 @@ def dissect_raw_packet(
             if sni:
                 with _DPI_STREAM_LOCK:
                     _TLS_TCP_FRAGMENTS.pop(flow_k, None)
-                from .game_detector import FACEBOOK_IDS, GameDetectorMixin
+                from .game_detector import GameDetectorMixin
+
                 sig = _match_sig_helper(domain=sni, matcher=matcher)
                 if GameDetectorMixin.should_suppress_for_messenger(client_ip, sni, sig):
                     sig = None
                 if sig:
-                    if sig.get("id") in FACEBOOK_IDS and remote_ip:
-                        with _DPI_STREAM_LOCK:
-                            _FB_RESOLVED_FLOW_IPS[(client_ip, remote_ip)] = (now_m, sig["id"], sig["name"], sni, now_m)
                     return {
                         "tsEpoch": ts_epoch,
                         "ip": client_ip,
@@ -439,15 +431,12 @@ def dissect_raw_packet(
     if proto == 17 and dport in (443, 8443) and len(app_payload) >= 48 and (app_payload[0] & 0xC0) == 0xC0:
         quic_sni = extract_quic_sni(app_payload)
         if quic_sni:
-            from .game_detector import FACEBOOK_IDS, GameDetectorMixin
+            from .game_detector import GameDetectorMixin
+
             sig = _match_sig_helper(domain=quic_sni, matcher=matcher)
             if GameDetectorMixin.should_suppress_for_messenger(client_ip, quic_sni, sig):
                 sig = None
             if sig:
-                if sig.get("id") in FACEBOOK_IDS and remote_ip:
-                    now_m = time.monotonic()
-                    with _DPI_STREAM_LOCK:
-                        _FB_RESOLVED_FLOW_IPS[(client_ip, remote_ip)] = (now_m, sig["id"], sig["name"], quic_sni, now_m)
                 return {
                     "tsEpoch": ts_epoch,
                     "ip": client_ip,
@@ -463,46 +452,12 @@ def dissect_raw_packet(
                     "dstIp": dst_ip,
                 }
 
-    # 2c. Active HTTPS/QUIC session keepalive for confirmed Facebook DNS/SNI endpoints
-    if dport in (443, 8443) and app_payload and remote_ip and _FB_RESOLVED_FLOW_IPS:
-        if proto == 17 or ((tcp_flags & 0x05) == 0 and (tcp_flags & 0x12) != 0x02):
-            now_m = time.monotonic()
-            refresh_hit = None
-            with _DPI_STREAM_LOCK:
-                fb_flow = _FB_RESOLVED_FLOW_IPS.get((client_ip, remote_ip))
-                if fb_flow is not None:
-                    resolved_at, fb_gid, fb_gname, fb_dom, last_emit = fb_flow
-                    if (now_m - resolved_at) <= 300.0 and (now_m - last_emit) >= 4.0:
-                        _FB_RESOLVED_FLOW_IPS[(client_ip, remote_ip)] = (
-                            now_m,
-                            fb_gid,
-                            fb_gname,
-                            fb_dom,
-                            now_m,
-                        )
-                        refresh_hit = (fb_gid, fb_gname, fb_dom)
-            if refresh_hit is not None:
-                fb_gid, fb_gname, fb_dom = refresh_hit
-                return {
-                    "tsEpoch": ts_epoch,
-                    "ip": client_ip,
-                    "remoteIp": remote_ip,
-                    "gameId": fb_gid,
-                    "gameName": fb_gname,
-                    "domain": fb_dom,
-                    "port": dport,
-                    "protocol": "QUIC SNI" if proto == 17 else "TLS SNI",
-                    "matchedIndicator": f"Active HTTPS/QUIC: {fb_dom}",
-                    "detectionMethod": "Wireshark QUIC HTTP/3" if proto == 17 else "Wireshark TLS SNI",
-                    "srcIp": src_ip,
-                    "dstIp": dst_ip,
-                }
-
     # 3. HTTP Host header inspection
     if proto == 6 and dport in (80, 8080) and app_payload:
         http_host = extract_http_host(app_payload)
         if http_host:
             from .game_detector import GameDetectorMixin
+
             sig = _match_sig_helper(domain=http_host, matcher=matcher)
             if GameDetectorMixin.should_suppress_for_messenger(client_ip, http_host, sig):
                 sig = None
@@ -523,8 +478,13 @@ def dissect_raw_packet(
                 }
 
     # 4. LAN Game Broadcast payloads (Minecraft Bedrock 19132 / Steam 27036)
-    if proto == 17 and dport == 19132 and (
-        b"MCPE;" in app_payload or (len(app_payload) > 20 and b"\x00\xff\xff\x00\xfe\xfe\xfe\xfe" in app_payload)
+    if (
+        proto == 17
+        and dport == 19132
+        and (
+            b"MCPE;" in app_payload
+            or (len(app_payload) > 20 and b"\x00\xff\xff\x00\xfe\xfe\xfe\xfe" in app_payload)
+        )
     ):
         sig = _match_sig_helper(port=19132, matcher=matcher)
         if sig:
@@ -542,7 +502,12 @@ def dissect_raw_packet(
                 "dstIp": dst_ip,
             }
 
-    if proto == 17 and dport == 27036 and len(app_payload) >= 8 and app_payload.startswith((b"\xff\xff\xff\xff", b"\x21\x4c\x5f\xa0")):
+    if (
+        proto == 17
+        and dport == 27036
+        and len(app_payload) >= 8
+        and app_payload.startswith((b"\xff\xff\xff\xff", b"\x21\x4c\x5f\xa0"))
+    ):
         sig = _match_sig_helper(port=27036, matcher=matcher)
         if sig:
             return {
@@ -560,9 +525,9 @@ def dissect_raw_packet(
                 "dstIp": dst_ip,
             }
 
-    # 5. Active Game Port Flows — match remote service/game port only (never client ephemeral source ports!),
+    # 5. Active Game Port Flows — match remote service/game ports only (never client ephemeral source ports),
     # ignore LAN traffic involving monitor host self_ips (prevents active port-scan echoes),
-    # and strictly exclude TCP RST (0x04), FIN (0x01), bare SYN (0x02), and known router/AP infra IPs!
+    # and exclude TCP RST (0x04), FIN (0x01), bare SYN (0x02), and known router/AP infrastructure IPs.
     is_external_flow = not (src_client and dst_client)
     if not is_external_flow and (src_ip in self_set or dst_ip in self_set):
         return None
@@ -584,11 +549,7 @@ def dissect_raw_packet(
             # Only inspect the remote server port on WAN flows (never client ephemeral ports)
             match_port = remote_port if remote_port in ports_set else None
         else:
-            match_port = (
-                sport
-                if sport in lan_game_ports
-                else (dport if dport in lan_game_ports else None)
-            )
+            match_port = sport if sport in lan_game_ports else (dport if dport in lan_game_ports else None)
         if match_port is not None:
             if app_payload:
                 sig = _match_sig_helper(port=match_port, matcher=matcher)
@@ -608,11 +569,7 @@ def dissect_raw_packet(
                     }
     elif proto == 17 and app_payload:
         if is_external_flow:
-            match_port = (
-                remote_port
-                if (remote_port in ports_set and remote_port != 27036)
-                else None
-            )
+            match_port = remote_port if (remote_port in ports_set and remote_port != 27036) else None
         else:
             match_port = 27015 if 27015 in (sport, dport) else None
         if match_port is not None:
@@ -825,19 +782,29 @@ def list_npcap_interfaces(wpcap_path: str = "", tshark_path: str = "") -> list[d
                     is_loop = "loopback" in low
                     is_virtual_noise = any(
                         tok in low
-                        for tok in ("wan miniport", "hyper-v", "tailscale", "vmware", "virtualbox", "npcap loopback")
+                        for tok in (
+                            "wan miniport",
+                            "hyper-v",
+                            "tailscale",
+                            "vmware",
+                            "virtualbox",
+                            "npcap loopback",
+                        )
                     )
                     is_preferred = (not is_loop and not is_virtual_noise) and any(
-                        tok in low for tok in ("wi-fi", "wireless", "802.11", "ethernet", "gb", "pcie", "wi-fi direct")
+                        tok in low
+                        for tok in ("wi-fi", "wireless", "802.11", "ethernet", "gb", "pcie", "wi-fi direct")
                     )
-                    results.append({
-                        "index": idx,
-                        "name": name,
-                        "description": desc,
-                        "flags": int(node.flags),
-                        "loopback": is_loop,
-                        "preferred": is_preferred,
-                    })
+                    results.append(
+                        {
+                            "index": idx,
+                            "name": name,
+                            "description": desc,
+                            "flags": int(node.flags),
+                            "loopback": is_loop,
+                            "preferred": is_preferred,
+                        }
+                    )
                     idx += 1
                     cur = node.next
                 dll.pcap_freealldevs(alldevs)
@@ -863,14 +830,16 @@ def list_npcap_interfaces(wpcap_path: str = "", tshark_path: str = "") -> list[d
                     is_preferred = not is_loop and not any(
                         tok in low for tok in ("wan miniport", "hyper-v", "tailscale")
                     )
-                    results.append({
-                        "index": int(m.group(1)),
-                        "name": name,
-                        "description": desc,
-                        "flags": 0,
-                        "loopback": is_loop,
-                        "preferred": is_preferred,
-                    })
+                    results.append(
+                        {
+                            "index": int(m.group(1)),
+                            "name": name,
+                            "description": desc,
+                            "flags": 0,
+                            "loopback": is_loop,
+                            "preferred": is_preferred,
+                        }
+                    )
         except Exception:
             pass
     return results
@@ -931,7 +900,12 @@ def _apply_wpcap_bpf_filter(dll, handle: int, game_ports: Iterable[int]) -> bool
     for expr in build_wireshark_bpf_filters(game_ports):
         prog = _BpfProgram()
         try:
-            if dll.pcap_compile(ctypes.c_void_p(handle), ctypes.byref(prog), expr.encode("ascii"), 1, 0xFFFFFFFF) == 0:
+            if (
+                dll.pcap_compile(
+                    ctypes.c_void_p(handle), ctypes.byref(prog), expr.encode("ascii"), 1, 0xFFFFFFFF
+                )
+                == 0
+            ):
                 try:
                     if dll.pcap_setfilter(ctypes.c_void_p(handle), ctypes.byref(prog)) == 0:
                         return True
@@ -992,13 +966,26 @@ class WiresharkCaptureEngine:
         self._traffic_stats: dict[str, dict] = {}
         self._encrypted_dns_clients: dict[str, dict] = {}
 
-    _DOH_RESOLVER_IPS = frozenset({
-        "1.1.1.1", "1.0.0.1", "8.8.8.8", "8.8.4.4", "9.9.9.9",
-        "149.112.112.112", "208.67.222.222", "208.67.220.220",
-    })
+    _DOH_RESOLVER_IPS = frozenset(
+        {
+            "1.1.1.1",
+            "1.0.0.1",
+            "8.8.8.8",
+            "8.8.4.4",
+            "9.9.9.9",
+            "149.112.112.112",
+            "208.67.222.222",
+            "208.67.220.220",
+        }
+    )
     _DOH_HOSTNAMES = (
-        "dns.google", "cloudflare-dns.com", "mozilla.cloudflare-dns.com",
-        "doh.dns.apple.com", "dns.nextdns.io", "dns.quad9.net", "doh.opendns.com",
+        "dns.google",
+        "cloudflare-dns.com",
+        "mozilla.cloudflare-dns.com",
+        "doh.dns.apple.com",
+        "dns.nextdns.io",
+        "dns.quad9.net",
+        "doh.opendns.com",
     )
 
     def _record_passive_frame_metrics(self, raw: bytes, dlt: int = 1, ts_epoch: float | None = None) -> None:
@@ -1073,6 +1060,7 @@ class WiresharkCaptureEngine:
                 }
             if doh_client and doh_client not in self.infra_ips:
                 from .config import utc_now
+
                 rec = self._encrypted_dns_clients.get(doh_client)
                 if rec is None:
                     self._encrypted_dns_clients[doh_client] = {
@@ -1108,7 +1096,12 @@ class WiresharkCaptureEngine:
         non_loop = [x["name"] for x in self.interfaces if not x.get("loopback")]
         return non_loop[:2]
 
-    def configure(self, enabled: bool | None = None, selected_interfaces: list[str] | None = None, custom_tshark_path: str | None = None) -> None:
+    def configure(
+        self,
+        enabled: bool | None = None,
+        selected_interfaces: list[str] | None = None,
+        custom_tshark_path: str | None = None,
+    ) -> None:
         restart_needed = False
         with self._lock:
             if custom_tshark_path is not None:
@@ -1141,7 +1134,11 @@ class WiresharkCaptureEngine:
         if not client_ip or not game_id:
             return
 
-        if hit.get("protocol") == "DNS" and self.is_forwarded_dns_fn and self.is_forwarded_dns_fn(client_ip, domain):
+        if (
+            hit.get("protocol") == "DNS"
+            and self.is_forwarded_dns_fn
+            and self.is_forwarded_dns_fn(client_ip, domain)
+        ):
             return
 
         if raw_frame and dlt == 1:
@@ -1161,6 +1158,7 @@ class WiresharkCaptureEngine:
             else:
                 self._port_matches += 1
             from .config import utc_now
+
             hit_ts = utc_now()
             self._last_hit_at = hit_ts
             entry = {
@@ -1184,15 +1182,17 @@ class WiresharkCaptureEngine:
             self._recent_hit_cooldown[dedup_key] = now_m
 
         if self.on_detection:
-            self.on_detection({
-                "ip": client_ip,
-                "reporterIp": hit.get("reporterIp", ""),
-                "gameId": game_id,
-                "domain": domain,
-                "port": hit.get("port"),
-                "matchedIndicator": hit.get("matchedIndicator", ""),
-                "detectionMethod": hit.get("detectionMethod", "Wireshark Packet Capture"),
-            })
+            self.on_detection(
+                {
+                    "ip": client_ip,
+                    "reporterIp": hit.get("reporterIp", ""),
+                    "gameId": game_id,
+                    "domain": domain,
+                    "port": hit.get("port"),
+                    "matchedIndicator": hit.get("matchedIndicator", ""),
+                    "detectionMethod": hit.get("detectionMethod", "Wireshark Packet Capture"),
+                }
+            )
 
     def _run_wpcap_interface(self, iface_name: str, worker_stop: threading.Event) -> None:
         wpcap_path = self.binaries.get("wpcapPath", "")
@@ -1205,17 +1205,22 @@ class WiresharkCaptureEngine:
         errbuf = ctypes.create_string_buffer(256)
         handle = dll.pcap_open_live(iface_name.encode("utf-8", "ignore"), 65535, 1, 250, errbuf)
         if not handle:
-            print(f"[wireshark-npcap] Cannot open {iface_name}: {errbuf.value.decode(errors='replace')}", flush=True)
+            print(
+                f"[wireshark-npcap] Cannot open {iface_name}: {errbuf.value.decode(errors='replace')}",
+                flush=True,
+            )
             return
         dlt = int(dll.pcap_datalink(handle))
         hdr_ptr = ctypes.POINTER(_WinPcapPktHdr)()
         pkt_ptr = ctypes.POINTER(ctypes.c_ubyte)()
-        from .game_detector import GameDetectorMixin, _NETSTAT_GAME_PORTS
+        from .game_detector import _NETSTAT_GAME_PORTS, GameDetectorMixin
 
         bpf_ok = _apply_wpcap_bpf_filter(dll, handle, _NETSTAT_GAME_PORTS)
         with self._lock:
             self._active_interfaces.add(iface_name)
-        print(f"[wireshark-npcap] Capturing live packets on {iface_name} (dlt={dlt}, bpf={bpf_ok})", flush=True)
+        print(
+            f"[wireshark-npcap] Capturing live packets on {iface_name} (dlt={dlt}, bpf={bpf_ok})", flush=True
+        )
         try:
             while not self._stop.is_set() and not worker_stop.is_set():
                 res = dll.pcap_next_ex(handle, ctypes.byref(hdr_ptr), ctypes.byref(pkt_ptr))
@@ -1320,7 +1325,7 @@ class WiresharkCaptureEngine:
             self._tshark_procs.append(proc)
             self._active_interfaces.add(iface_name)
         print(f"[wireshark-tshark] Live dissector running on {iface_name}", flush=True)
-        from .game_detector import GameDetectorMixin, _NETSTAT_GAME_PORTS
+        from .game_detector import _NETSTAT_GAME_PORTS, GameDetectorMixin
 
         try:
             while not self._stop.is_set() and not worker_stop.is_set():
@@ -1333,8 +1338,23 @@ class WiresharkCaptureEngine:
                 parts = line.rstrip("\r\n").split("|")
                 if len(parts) < 15:
                     continue
-                (ts_s, ip4_s, ip4_d, ip6_s, ip6_d, u_sp, u_dp, t_sp, t_dp,
-                 t_flags, tcp_len, dns_q, dns_response, tls_sni, http_h) = parts[:15]
+                (
+                    ts_s,
+                    ip4_s,
+                    ip4_d,
+                    ip6_s,
+                    ip6_d,
+                    u_sp,
+                    u_dp,
+                    t_sp,
+                    t_dp,
+                    t_flags,
+                    tcp_len,
+                    dns_q,
+                    dns_response,
+                    tls_sni,
+                    http_h,
+                ) = parts[:15]
                 src_ip = ip4_s or ip6_s
                 dst_ip = ip4_d or ip6_d
                 with self._lock:
@@ -1346,7 +1366,11 @@ class WiresharkCaptureEngine:
                 dst_ok = _is_usable_client_ip(dst_ip)
                 if not src_ok and not dst_ok:
                     continue
-                client_ip = src_ip if (src_ok and (not dst_ok or dport in (53, 443, 8443, 80, 8080))) else (dst_ip if dst_ok else "")
+                client_ip = (
+                    src_ip
+                    if (src_ok and (not dst_ok or dport in (53, 443, 8443, 80, 8080)))
+                    else (dst_ip if dst_ok else "")
+                )
                 if not client_ip:
                     continue
                 remote_ip = dst_ip if client_ip == src_ip else src_ip
@@ -1371,18 +1395,20 @@ class WiresharkCaptureEngine:
                             if dns_q
                             else ("TShark TLS SNI" if tls_sni else "TShark HTTP Host")
                         )
-                        self._emit_hit({
-                            "tsEpoch": ts_epoch,
-                            "ip": src_ip,
-                            "remoteIp": dst_ip,
-                            "gameId": sig["id"],
-                            "gameName": sig["name"],
-                            "domain": domain,
-                            "port": dport or sport,
-                            "protocol": proto,
-                            "matchedIndicator": f"{proto}: {domain}",
-                            "detectionMethod": method,
-                        })
+                        self._emit_hit(
+                            {
+                                "tsEpoch": ts_epoch,
+                                "ip": src_ip,
+                                "remoteIp": dst_ip,
+                                "gameId": sig["id"],
+                                "gameName": sig["name"],
+                                "domain": domain,
+                                "port": dport or sport,
+                                "protocol": proto,
+                                "matchedIndicator": f"{proto}: {domain}",
+                                "detectionMethod": method,
+                            }
+                        )
                         continue
 
                 is_external_flow = not (src_ok and dst_ok)
@@ -1397,7 +1423,11 @@ class WiresharkCaptureEngine:
                         flow_client, flow_remote = dst_ip, src_ip
                 remote_port = dport if flow_client == src_ip else sport
                 if is_external_flow:
-                    port_cand = remote_port if remote_port in _NETSTAT_GAME_PORTS and (not u_sp or remote_port != 27036) else None
+                    port_cand = (
+                        remote_port
+                        if remote_port in _NETSTAT_GAME_PORTS and (not u_sp or remote_port != 27036)
+                        else None
+                    )
                 else:
                     lan_ports = (27015,) if u_sp else (19132, 27015, 27036)
                     port_cand = next((port for port in (sport, dport) if port in lan_ports), None)
@@ -1411,17 +1441,19 @@ class WiresharkCaptureEngine:
                             continue
                     sig = GameDetectorMixin._match_game_signature(port=port_cand)
                     if sig:
-                        self._emit_hit({
-                            "tsEpoch": ts_epoch,
-                            "ip": flow_client,
-                            "remoteIp": flow_remote,
-                            "gameId": sig["id"],
-                            "gameName": sig["name"],
-                            "port": port_cand,
-                            "protocol": "UDP" if u_sp else "TCP",
-                            "matchedIndicator": f"{'UDP' if u_sp else 'TCP'} Flow :{port_cand}",
-                            "detectionMethod": "TShark Packet Flow",
-                        })
+                        self._emit_hit(
+                            {
+                                "tsEpoch": ts_epoch,
+                                "ip": flow_client,
+                                "remoteIp": flow_remote,
+                                "gameId": sig["id"],
+                                "gameName": sig["name"],
+                                "port": port_cand,
+                                "protocol": "UDP" if u_sp else "TCP",
+                                "matchedIndicator": f"{'UDP' if u_sp else 'TCP'} Flow :{port_cand}",
+                                "detectionMethod": "TShark Packet Flow",
+                            }
+                        )
         finally:
             with self._lock:
                 if proc in self._tshark_procs:
@@ -1442,12 +1474,15 @@ class WiresharkCaptureEngine:
             sock.settimeout(1.0)
             with self._lock:
                 self._tzsp_active = True
-            print(f"[wireshark-tzsp] Router TZSP mirror listener active on 0.0.0.0:{self.tzsp_port}/udp", flush=True)
+            print(
+                f"[wireshark-tzsp] Router TZSP mirror listener active on 0.0.0.0:{self.tzsp_port}/udp",
+                flush=True,
+            )
         except OSError:
             sock.close()
             return
 
-        from .game_detector import GameDetectorMixin, _NETSTAT_GAME_PORTS
+        from .game_detector import _NETSTAT_GAME_PORTS, GameDetectorMixin
 
         try:
             while not self._stop.is_set() and not worker_stop.is_set():
@@ -1456,7 +1491,11 @@ class WiresharkCaptureEngine:
                 except socket.timeout:
                     continue
                 except OSError as exc:
-                    if isinstance(exc, ConnectionResetError) or getattr(exc, "winerror", None) in {10040, 10052, 10054}:
+                    if isinstance(exc, ConnectionResetError) or getattr(exc, "winerror", None) in {
+                        10040,
+                        10052,
+                        10054,
+                    }:
                         continue
                     break
                 inner, dlt = unwrap_tzsp_packet(data)
@@ -1517,11 +1556,15 @@ class WiresharkCaptureEngine:
 
         for iface in ifaces:
             if use_tshark:
-                t = threading.Thread(target=self._run_tshark_interface, args=(iface, self._worker_stop), daemon=True)
+                t = threading.Thread(
+                    target=self._run_tshark_interface, args=(iface, self._worker_stop), daemon=True
+                )
                 t.start()
                 self._workers.append(t)
             elif use_wpcap:
-                t = threading.Thread(target=self._run_wpcap_interface, args=(iface, self._worker_stop), daemon=True)
+                t = threading.Thread(
+                    target=self._run_wpcap_interface, args=(iface, self._worker_stop), daemon=True
+                )
                 t.start()
                 self._workers.append(t)
 
@@ -1546,14 +1589,16 @@ class WiresharkCaptureEngine:
                     continue
                 total_b = int(slot["txBytes"]) + int(slot["rxBytes"])
                 elapsed = max(1.0, now_t - float(slot["windowStart"]))
-                talkers.append({
-                    "ip": ip_k,
-                    "txBytes": int(slot["txBytes"]),
-                    "rxBytes": int(slot["rxBytes"]),
-                    "totalKB": round(total_b / 1024.0, 1),
-                    "kbps": round((total_b * 8.0) / (elapsed * 1000.0), 1),
-                    "packets": int(slot["packets"]),
-                })
+                talkers.append(
+                    {
+                        "ip": ip_k,
+                        "txBytes": int(slot["txBytes"]),
+                        "rxBytes": int(slot["rxBytes"]),
+                        "totalKB": round(total_b / 1024.0, 1),
+                        "kbps": round((total_b * 8.0) / (elapsed * 1000.0), 1),
+                        "packets": int(slot["packets"]),
+                    }
+                )
             talkers.sort(key=lambda x: (x["totalKB"], x["packets"]), reverse=True)
             doh_clients = [
                 {k: v for k, v in rec.items() if k != "_ts"}

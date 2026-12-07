@@ -12,7 +12,6 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
-
 from typing import TYPE_CHECKING, cast
 
 from .config import utc_now, validate_host
@@ -443,16 +442,64 @@ SCAN_PROFILES: dict[str, dict] = {
         "id": "quick_audit",
         "label": "Quick Security Audit (25 Common & High-Risk Ports)",
         "ports": [
-            21, 22, 23, 25, 53, 80, 110, 135, 139, 143, 161, 443, 445,
-            1433, 2375, 3000, 3306, 3389, 5432, 5900, 6379, 8000, 8080, 8443, 27017,
+            21,
+            22,
+            23,
+            25,
+            53,
+            80,
+            110,
+            135,
+            139,
+            143,
+            161,
+            443,
+            445,
+            1433,
+            2375,
+            3000,
+            3306,
+            3389,
+            5432,
+            5900,
+            6379,
+            8000,
+            8080,
+            8443,
+            27017,
         ],
     },
     "at_risk_only": {
         "id": "at_risk_only",
         "label": "At-Risk & Vulnerable Services Only (27 Risk Ports)",
         "ports": [
-            20, 21, 23, 25, 69, 110, 111, 135, 139, 143, 161, 445,
-            554, 873, 1433, 1521, 1883, 2049, 2375, 3306, 3389, 5432, 5900, 6379, 7547, 9200, 27017,
+            20,
+            21,
+            23,
+            25,
+            69,
+            110,
+            111,
+            135,
+            139,
+            143,
+            161,
+            445,
+            554,
+            873,
+            1433,
+            1521,
+            1883,
+            2049,
+            2375,
+            3306,
+            3389,
+            5432,
+            5900,
+            6379,
+            7547,
+            9200,
+            27017,
         ],
     },
     "full_office": {
@@ -572,9 +619,7 @@ class PortScannerMixin:
         }
 
     @staticmethod
-    def _infer_risk_from_service(
-        port: int, service_name: str, tunnel: str, meta: dict
-    ) -> dict:
+    def _infer_risk_from_service(port: int, service_name: str, tunnel: str, meta: dict) -> dict:
         """Refine port risk metadata when Nmap identifies a service on a custom or standard port."""
         if port in PORT_CATALOG:
             return dict(meta)
@@ -592,7 +637,19 @@ class PortScannerMixin:
                 "exposureRisk": "Credentials and payloads traverse the network unencrypted regardless of port number.",
                 "remediation": f"Disable {clean_svc.upper()} or replace with SSH/SFTP (Port 22).",
             }
-        if clean_svc in {"ms-wbt-server", "rdp", "vnc", "rfb", "mysql", "postgresql", "ms-sql-s", "mongodb", "mongod", "redis", "docker"}:
+        if clean_svc in {
+            "ms-wbt-server",
+            "rdp",
+            "vnc",
+            "rfb",
+            "mysql",
+            "postgresql",
+            "ms-sql-s",
+            "mongodb",
+            "mongod",
+            "redis",
+            "docker",
+        }:
             return {
                 "service": f"{clean_svc.upper()} (TCP/{port})",
                 "category": "Remote / Database",
@@ -647,11 +704,15 @@ class PortScannerMixin:
                     status_line = raw.splitlines()[0].strip() if raw.splitlines() else ""
                     server_match = re.search(r"^Server:\s*(.+)$", raw, re.I | re.M)
                     loc_match = re.search(r"^Location:\s*(.+)$", raw, re.I | re.M)
-                    parts = [p for p in (
-                        status_line,
-                        f"Server: {server_match.group(1).strip()}" if server_match else "",
-                        f"Redirect: {loc_match.group(1).strip()}" if loc_match else "",
-                    ) if p]
+                    parts = [
+                        p
+                        for p in (
+                            status_line,
+                            f"Server: {server_match.group(1).strip()}" if server_match else "",
+                            f"Redirect: {loc_match.group(1).strip()}" if loc_match else "",
+                        )
+                        if p
+                    ]
                     if parts:
                         return " · ".join(parts)[:130]
                 elif port in {443, 5001, 8443, 9443}:
@@ -779,7 +840,9 @@ class PortScannerMixin:
                     parsed_ports[p_num] = {
                         "state": state,
                         "reason": reason,
-                        "service": f"ssl/{svc_name}" if tunnel == "ssl" and svc_name and not svc_name.startswith("ssl/") else svc_name,
+                        "service": f"ssl/{svc_name}"
+                        if tunnel == "ssl" and svc_name and not svc_name.startswith("ssl/")
+                        else svc_name,
                         "serviceProbed": svc_el is not None and svc_el.get("method") == "probed",
                         "tunnel": tunnel,
                         "versionBanner": " ".join(ver_parts).strip(),
@@ -885,7 +948,9 @@ class PortScannerMixin:
         self = cast("Monitor", self)
         scan_lock = self._get_portscan_lock()
         if not scan_lock.acquire(blocking=False):
-            raise RuntimeError("A port scan is already in progress. Please wait a few seconds for it to complete.")
+            raise RuntimeError(
+                "A port scan is already in progress. Please wait a few seconds for it to complete."
+            )
 
         try:
             target_host = validate_host(host or self.config["router"].get("ip", "192.168.0.1"))
@@ -984,7 +1049,8 @@ class PortScannerMixin:
                 nmap_target_ports = phase1_open
                 if total_ports <= 60:
                     nmap_target_ports = [
-                        port for port in ports_to_scan
+                        port
+                        for port in ports_to_scan
                         if results_by_port[port]["state"] in {"open", "unconfirmed"}
                     ]
                 if nmap_target_ports:
@@ -999,9 +1065,7 @@ class PortScannerMixin:
                             "totalPorts": total_ports,
                             "openCount": open_count,
                             "atRiskCount": at_risk_count,
-                            "message": (
-                                f"Running Nmap on {len(nmap_target_ports)} TCP port(s)..."
-                            ),
+                            "message": (f"Running Nmap on {len(nmap_target_ports)} TCP port(s)..."),
                         },
                     )
                     nmap_meta = self._run_nmap_cli(
@@ -1025,8 +1089,10 @@ class PortScannerMixin:
                             )
                             metadata = self._port_metadata(port_num)
                             refined = self._infer_risk_from_service(
-                                port_num, np.get("service", "") if probed else "",
-                                np.get("tunnel", "") if probed else "", metadata
+                                port_num,
+                                np.get("service", "") if probed else "",
+                                np.get("tunnel", "") if probed else "",
+                                metadata,
                             )
                             entry["service"] = refined.get("service", entry["service"])
                             entry["category"] = refined.get("category", entry["category"])
@@ -1055,11 +1121,7 @@ class PortScannerMixin:
                                     entry["reviewSource"] = "nmap-probe"
 
             nmap_results = len(nmap_meta.get("ports") or {})
-            engine_used = (
-                f"TCP connect + Nmap {nmap_version}".strip()
-                if nmap_results
-                else "TCP connect"
-            )
+            engine_used = f"TCP connect + Nmap {nmap_version}".strip() if nmap_results else "TCP connect"
 
             ordered_ports = [results_by_port[p] for p in sorted(results_by_port)]
             open_ports = [p for p in ordered_ports if p["open"]]
@@ -1168,20 +1230,23 @@ class PortScannerMixin:
 
             with self.lock:
                 hist = self._get_portscan_history()
-                hist.insert(0, {
-                    "reportId": report_id,
-                    "timestamp": report["timestamp"],
-                    "host": target_host,
-                    "ip": resolved_ip,
-                    "deviceLabel": device_label,
-                    "profileLabel": profile_label,
-                    "totalScanned": total_ports,
-                    "postureVerdict": posture_verdict,
-                    "openCount": len(open_ports),
-                    "atRiskCount": len(at_risk_ports),
-                    "criticalCount": len(critical_ports),
-                    "durationMs": duration_ms,
-                })
+                hist.insert(
+                    0,
+                    {
+                        "reportId": report_id,
+                        "timestamp": report["timestamp"],
+                        "host": target_host,
+                        "ip": resolved_ip,
+                        "deviceLabel": device_label,
+                        "profileLabel": profile_label,
+                        "totalScanned": total_ports,
+                        "postureVerdict": posture_verdict,
+                        "openCount": len(open_ports),
+                        "atRiskCount": len(at_risk_ports),
+                        "criticalCount": len(critical_ports),
+                        "durationMs": duration_ms,
+                    },
+                )
                 del hist[15:]
                 reports_map = self._get_portscan_reports()
                 reports_map[report_id] = report
@@ -1225,4 +1290,3 @@ class PortScannerMixin:
             "history": history,
             "reports": reports,
         }
-

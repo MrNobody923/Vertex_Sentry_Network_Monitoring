@@ -1,5 +1,6 @@
 from pathlib import Path
 from unittest.mock import patch
+
 from tests.support import MonitorTestCase
 
 
@@ -8,6 +9,7 @@ class PacketCaptureTests(MonitorTestCase):
         import base64
         import socket
         import struct
+
         from pulse_monitor.wireshark_capture import (
             PcapRingRecorder,
             build_wireshark_display_filter,
@@ -38,7 +40,9 @@ class PacketCaptureTests(MonitorTestCase):
             udp = struct.pack("!HHHH", sport, dport, 8 + len(payload), 0)
             return build_eth_ipv4(src_ip, dst_ip, 17, udp + payload)
 
-        def build_tcp_frame(src_ip: str, dst_ip: str, sport: int, dport: int, flags: int, payload: bytes) -> bytes:
+        def build_tcp_frame(
+            src_ip: str, dst_ip: str, sport: int, dport: int, flags: int, payload: bytes
+        ) -> bytes:
             tcp = struct.pack("!HHIIHHHH", sport, dport, 100, 0, (5 << 12) | flags, 65535, 0, 0)
             return build_eth_ipv4(src_ip, dst_ip, 6, tcp + payload)
 
@@ -70,7 +74,9 @@ class PacketCaptureTests(MonitorTestCase):
         # 2. Outbound SYN-only & 60-byte padded Ethernet RST+ACK TCP scanner probes must NEVER trigger false game detections
         syn_probe = build_tcp_frame("192.168.0.224", "192.168.0.243", 38910, 7500, 0x02, b"")
         self.assertIsNone(dissect_raw_packet(syn_probe, dlt=1))
-        rst_ack_padded = build_tcp_frame("192.168.0.243", "192.168.0.224", 7500, 38910, 0x14, b"") + (b"\x00" * 6)
+        rst_ack_padded = build_tcp_frame("192.168.0.243", "192.168.0.224", 7500, 38910, 0x14, b"") + (
+            b"\x00" * 6
+        )
         self.assertEqual(len(rst_ack_padded), 60)
         self.assertIsNone(dissect_raw_packet(rst_ack_padded, dlt=1))
 
@@ -112,10 +118,15 @@ class PacketCaptureTests(MonitorTestCase):
         self.assertEqual(flow_hit["gameId"], "codm")
 
         # 3. DNS Wire query wrapped inside Router TZSP (UDP 37008)
-        dns_q = struct.pack("!HHHHHH", 0x1234, 0x0100, 1, 0, 0, 0) + b"\x08gamejoin\x06roblox\x03com\x00\x00\x01\x00\x01"
+        dns_q = (
+            struct.pack("!HHHHHH", 0x1234, 0x0100, 1, 0, 0, 0)
+            + b"\x08gamejoin\x06roblox\x03com\x00\x00\x01\x00\x01"
+        )
         inner_dns_frame = build_udp_frame("192.168.2.55", "1.1.1.1", 54321, 53, dns_q)
         dns_answer = dns_q[:2] + b"\x81\x80" + dns_q[4:]
-        self.assertIsNone(dissect_raw_packet(build_udp_frame("1.1.1.1", "192.168.2.55", 53, 54321, dns_answer)))
+        self.assertIsNone(
+            dissect_raw_packet(build_udp_frame("1.1.1.1", "192.168.2.55", 53, 54321, dns_answer))
+        )
         self.assertIsNone(dissect_raw_packet(inner_dns_frame, infra_ips={"192.168.2.55"}))
         tzsp_payload = b"\x01\x00\x00\x01\x01" + inner_dns_frame
         tzsp_outer = build_udp_frame("192.168.0.1", "192.168.0.224", 40000, 37008, tzsp_payload)
@@ -137,12 +148,24 @@ class PacketCaptureTests(MonitorTestCase):
             return b + (b"\x00" * ((4 - (len(b) % 4)) % 4))
 
         shb_body = struct.pack("<IHHq", 0x1A2B3C4D, 1, 0, -1)
-        shb = struct.pack("<II", 0x0A0D0D0A, len(shb_body) + 12) + shb_body + struct.pack("<I", len(shb_body) + 12)
+        shb = (
+            struct.pack("<II", 0x0A0D0D0A, len(shb_body) + 12)
+            + shb_body
+            + struct.pack("<I", len(shb_body) + 12)
+        )
         idb_body = struct.pack("<HHI", 1, 0, 65535)
-        idb = struct.pack("<II", 0x00000001, len(idb_body) + 12) + idb_body + struct.pack("<I", len(idb_body) + 12)
+        idb = (
+            struct.pack("<II", 0x00000001, len(idb_body) + 12)
+            + idb_body
+            + struct.pack("<I", len(idb_body) + 12)
+        )
         epb_pkt = pad4(inner_dns_frame)
         epb_body = struct.pack("<IIIII", 0, 0, 1000, len(inner_dns_frame), len(inner_dns_frame)) + epb_pkt
-        epb = struct.pack("<II", 0x00000006, len(epb_body) + 12) + epb_body + struct.pack("<I", len(epb_body) + 12)
+        epb = (
+            struct.pack("<II", 0x00000006, len(epb_body) + 12)
+            + epb_body
+            + struct.pack("<I", len(epb_body) + 12)
+        )
         pcapng_bytes = shb + idb + epb
         self.assertEqual(len(parse_pcap_or_pcapng(pcapng_bytes)), 1)
         with self.assertRaisesRegex(ValueError, "incomplete .pcap packet"):
@@ -155,11 +178,13 @@ class PacketCaptureTests(MonitorTestCase):
         big_endian_shb = struct.pack(">IIIHHqI", 0x0A0D0D0A, 28, 0x1A2B3C4D, 1, 0, -1, 28)
         self.assertEqual(len(parse_pcap_or_pcapng(pcapng_bytes + big_endian_shb)), 1)
 
-        res = self.monitor.analyze_wireshark_capture({
-            "filename": "office_mirror.pcapng",
-            "dataBase64": base64.b64encode(pcapng_bytes).decode("ascii"),
-            "ingest": True,
-        })
+        res = self.monitor.analyze_wireshark_capture(
+            {
+                "filename": "office_mirror.pcapng",
+                "dataBase64": base64.b64encode(pcapng_bytes).decode("ascii"),
+                "ingest": True,
+            }
+        )
         self.assertEqual(res["packetsParsed"], 1)
         self.assertEqual(res["uniqueMatches"], 1)
         self.assertEqual(res["detectionsLogged"], 0)
@@ -175,13 +200,20 @@ class PacketCaptureTests(MonitorTestCase):
 
         cfg_res = self.monitor.set_wireshark_config({"enabled": False})
         self.assertFalse(cfg_res["wiresharkStatus"]["enabled"])
-        hb = self.monitor.record_gaming_sensor_heartbeat({
-            "pid": 1234,
-            "wireshark": {
-                "enabled": True, "active": True, "activeInterfaceCount": 2, "engine": "npcap-wpcap",
-                "packetsCaptured": 99, "packetsMatched": 2, "pcapBytes": 2048,
-            },
-        })
+        hb = self.monitor.record_gaming_sensor_heartbeat(
+            {
+                "pid": 1234,
+                "wireshark": {
+                    "enabled": True,
+                    "active": True,
+                    "activeInterfaceCount": 2,
+                    "engine": "npcap-wpcap",
+                    "packetsCaptured": 99,
+                    "packetsMatched": 2,
+                    "pcapBytes": 2048,
+                },
+            }
+        )
         self.assertFalse(hb["wireshark"]["enabled"])
         status = self.monitor.get_game_activity()["wiresharkStatus"]
         self.assertEqual(status["packetsCaptured"], 99)
@@ -204,7 +236,9 @@ class PacketCaptureTests(MonitorTestCase):
             dissect_raw_packet,
         )
 
-        def build_l4_frame(src_ip: str, dst_ip: str, proto: int, sport: int, dport: int, payload: bytes) -> bytes:
+        def build_l4_frame(
+            src_ip: str, dst_ip: str, proto: int, sport: int, dport: int, payload: bytes
+        ) -> bytes:
             eth = b"\x00\x11\x22\x33\x44\x55\x66\x77\x88\x99\xaa\xbb\x08\x00"
             if proto == 6:
                 l4 = struct.pack("!HHIIBBHHH", sport, dport, 1, 1, 0x50, 0x18, 65535, 0, 0) + payload
@@ -252,6 +286,7 @@ class PacketCaptureTests(MonitorTestCase):
 
         # The filter includes supported network signals and omits shared Riot sign-in traffic.
         from pulse_monitor.wireshark_capture import build_wireshark_display_filter
+
         disp_filter = build_wireshark_display_filter()
         self.assertIn("roblox", disp_filter)
         self.assertIn("steam", disp_filter)
@@ -260,15 +295,19 @@ class PacketCaptureTests(MonitorTestCase):
 
         # Idempotent alert dismiss returns 200 even if alert already dismissed / absent
         from pulse_monitor.http_handler import RequestHandler
+
         responses = []
         handler = object.__new__(RequestHandler)
-        with patch.object(handler, "_send_json", side_effect=lambda data, code=200: responses.append((code, data))):
+        with patch.object(
+            handler, "_send_json", side_effect=lambda data, code=200: responses.append((code, data))
+        ):
             handler._alert_action(self.monitor, "dev-192.0.2.99", "dismiss", {})
         self.assertEqual(responses[0][0], 200)
         self.assertTrue(responses[0][1]["alreadyDismissed"])
 
         # Verify zero unscheduled WAN-saturating background speed tests by default
         from pulse_monitor.config import DEFAULT_CONFIG
+
         self.assertEqual(DEFAULT_CONFIG["isp"]["speedTestIntervalMinutes"], 0)
         self.assertEqual(self.monitor._speedtest_interval_sec(), 0.0)
 

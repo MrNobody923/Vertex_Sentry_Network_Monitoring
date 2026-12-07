@@ -12,7 +12,6 @@ import subprocess
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-
 from typing import TYPE_CHECKING, Callable, cast
 
 from .config import (
@@ -137,7 +136,9 @@ class DiscoveryMixin:
         if env_router_ip:
             try:
                 ipaddress.ip_address(env_router_ip)
-                self._discovered_gateways = set(getattr(self, "_discovered_gateways", set()) or set()) | {env_router_ip}
+                self._discovered_gateways = set(getattr(self, "_discovered_gateways", set()) or set()) | {
+                    env_router_ip
+                }
                 if self.config.get("router", {}).get("ip") != env_router_ip:
                     self.config["router"]["ip"] = env_router_ip
             except ValueError:
@@ -233,15 +234,10 @@ class DiscoveryMixin:
                 network = ipaddress.IPv4Network((address, prefix), strict=False)
             except (KeyError, TypeError, ValueError):
                 continue
-            if (
-                not address.is_private
-                or address.is_link_local
-            ):
+            if not address.is_private or address.is_link_local:
                 continue
             if network.num_addresses > 1024:
-                skipped.append(
-                    f"{interface_name}: {network} is larger than the 1024-address safety limit"
-                )
+                skipped.append(f"{interface_name}: {network} is larger than the 1024-address safety limit")
                 continue
             networks.add(network)
             gw_raw = str(item.get("gateway") or "").strip()
@@ -288,7 +284,11 @@ class DiscoveryMixin:
                 network = ipaddress.ip_network(token.strip(), strict=False)
             except ValueError:
                 continue
-            if isinstance(network, ipaddress.IPv4Network) and network.is_private and network.num_addresses <= 1024:
+            if (
+                isinstance(network, ipaddress.IPv4Network)
+                and network.is_private
+                and network.num_addresses <= 1024
+            ):
                 networks.add(network)
         return sorted(networks, key=lambda n: (int(n.network_address), n.prefixlen))
 
@@ -304,9 +304,7 @@ class DiscoveryMixin:
             return list(cached)
         try:
             with self._connect() as db:
-                row = db.execute(
-                    "SELECT value FROM monitor_metadata WHERE key='local_subnets'"
-                ).fetchone()
+                row = db.execute("SELECT value FROM monitor_metadata WHERE key='local_subnets'").fetchone()
             if row and row["value"]:
                 parsed = self._configured_lan_networks(",".join(json.loads(row["value"])))
                 if parsed:
@@ -324,9 +322,7 @@ class DiscoveryMixin:
             gws.add(router_ip)
         try:
             with self._connect() as db:
-                row = db.execute(
-                    "SELECT value FROM monitor_metadata WHERE key='local_gateways'"
-                ).fetchone()
+                row = db.execute("SELECT value FROM monitor_metadata WHERE key='local_gateways'").fetchone()
             if row and row["value"]:
                 gws.update(str(x) for x in json.loads(row["value"]) if x)
         except Exception:
@@ -352,14 +348,17 @@ class DiscoveryMixin:
         os_mod = runtime_attr("os", os)
         subproc_mod = runtime_attr("subprocess", subprocess)
 
-        hosts = sorted({
-            str(address)
-            for network in networks
-            for address in network.hosts()
-            if not address.is_loopback and not address.is_multicast
-        })
+        hosts = sorted(
+            {
+                str(address)
+                for network in networks
+                for address in network.hosts()
+                if not address.is_loopback and not address.is_multicast
+            }
+        )
         is_mocked_subproc = hasattr(subproc_mod.run, "assert_called")
         if os_mod.name == "nt" and not is_mocked_subproc and hasattr(self, "_win32_icmp_echo"):
+
             def ping_win32(host: str) -> str | None:
                 alive, _ = self._win32_icmp_echo(host, timeout_ms=420)
                 return host if alive else None
@@ -384,7 +383,16 @@ class DiscoveryMixin:
                 out = (res.stdout + res.stderr).lower()
                 if res.returncode != 0:
                     return None
-                if any(bad in out for bad in ("destination host unreachable", "destination net unreachable", "request timed out", "100% loss", "0 received")):
+                if any(
+                    bad in out
+                    for bad in (
+                        "destination host unreachable",
+                        "destination net unreachable",
+                        "request timed out",
+                        "100% loss",
+                        "0 received",
+                    )
+                ):
                     return None
                 if out.strip() and "ttl=" not in out and "time=" not in out and "time<" not in out:
                     return None
@@ -435,8 +443,17 @@ class DiscoveryMixin:
         if os.name != "nt":
             return {}
         excluded = (
-            "virtual", "vmware", "virtualbox", "vethernet", "wsl",
-            "docker", "loopback", "tailscale", "zerotier", "vpn", "local area connection*",
+            "virtual",
+            "vmware",
+            "virtualbox",
+            "vethernet",
+            "wsl",
+            "docker",
+            "loopback",
+            "tailscale",
+            "zerotier",
+            "vpn",
+            "local area connection*",
         )
         out: dict[str, str] = {}
         try:
@@ -483,7 +500,9 @@ class DiscoveryMixin:
             return {}
         return out
 
-    def _read_arp_entries(self, platform: str, run: Callable[..., subprocess.CompletedProcess[str]]) -> list[tuple[str, str, str]]:
+    def _read_arp_entries(
+        self, platform: str, run: Callable[..., subprocess.CompletedProcess[str]]
+    ) -> list[tuple[str, str, str]]:
         """Read IP -> MAC neighbor entries across Windows (`arp -a`) and Linux (`ip neigh` / `/proc/net/arp`)."""
         lines: list[str] = []
         if platform == "nt":
@@ -496,9 +515,7 @@ class DiscoveryMixin:
                     check=False,
                 )
             except (OSError, subprocess.TimeoutExpired) as exc:
-                raise RuntimeError(
-                    f"Unable to read the operating system ARP cache: {exc}"
-                ) from exc
+                raise RuntimeError(f"Unable to read the operating system ARP cache: {exc}") from exc
             if completed.returncode not in (0, 1) and not completed.stdout:
                 raise RuntimeError(completed.stderr.strip() or "ARP discovery failed")
             lines.extend(completed.stdout.splitlines())
@@ -610,16 +627,18 @@ class DiscoveryMixin:
                 vendor, device_type = self._vendor_for_oui(oui)
                 if address in gw_plus_one or ip in known_gateways:
                     device_type = "gateway"
-                discovered.append({
-                    "ip": ip,
-                    "mac": mac,
-                    "arpType": kind,
-                    "vendor": vendor,
-                    "type": device_type,
-                    "suggestedName": "",
-                    "latencyMs": None,
-                    "observed": True,
-                })
+                discovered.append(
+                    {
+                        "ip": ip,
+                        "mac": mac,
+                        "arpType": kind,
+                        "vendor": vendor,
+                        "type": device_type,
+                        "suggestedName": "",
+                        "latencyMs": None,
+                        "observed": True,
+                    }
+                )
 
             # Merge local monitoring PC's own physical NIC IP -> MAC (never in its own ARP cache)
             is_mocked_subproc = hasattr(subproc_mod.run, "assert_called")
@@ -636,16 +655,18 @@ class DiscoveryMixin:
                     seen_ips.add(host_ip)
                     oui = host_mac.replace(":", "")[:6]
                     vendor, device_type = self._vendor_for_oui(oui)
-                    discovered.append({
-                        "ip": host_ip,
-                        "mac": host_mac,
-                        "arpType": "static",
-                        "vendor": vendor,
-                        "type": device_type,
-                        "suggestedName": "",
-                        "latencyMs": None,
-                        "observed": True,
-                    })
+                    discovered.append(
+                        {
+                            "ip": host_ip,
+                            "mac": host_mac,
+                            "arpType": "static",
+                            "vendor": vendor,
+                            "type": device_type,
+                            "suggestedName": "",
+                            "latencyMs": None,
+                            "observed": True,
+                        }
+                    )
 
             # Merge authoritative router DHCP/ARP clients for IPs not yet resolved locally
             router_clients = (getattr(self, "router_state", None) or {}).get("routerClients") or []
@@ -660,7 +681,11 @@ class DiscoveryMixin:
                     addr = ipaddress.ip_address(rc_ip)
                 except ValueError:
                     continue
-                if addr.version != 4 or not addr.is_private or not any(addr in network for network in networks):
+                if (
+                    addr.version != 4
+                    or not addr.is_private
+                    or not any(addr in network for network in networks)
+                ):
                     continue
                 seen_ips.add(rc_ip)
                 oui = rc_mac.replace(":", "")[:6]
@@ -668,17 +693,19 @@ class DiscoveryMixin:
                 if addr in gw_plus_one or rc_ip in known_gateways:
                     device_type = "gateway"
                 rc_name = str(rc.get("name") or rc.get("hostname") or "").strip()
-                discovered.append({
-                    "ip": rc_ip,
-                    "mac": rc_mac,
-                    "arpType": "dhcp",
-                    "vendor": vendor,
-                    "type": device_type,
-                    "suggestedName": rc_name,
-                    "hostname": rc_name,
-                    "latencyMs": None,
-                    "observed": True,
-                })
+                discovered.append(
+                    {
+                        "ip": rc_ip,
+                        "mac": rc_mac,
+                        "arpType": "dhcp",
+                        "vendor": vendor,
+                        "type": device_type,
+                        "suggestedName": rc_name,
+                        "hostname": rc_name,
+                        "latencyMs": None,
+                        "observed": True,
+                    }
+                )
 
             # Resolve ICMP-alive LAN hosts via native Win32 SendARP before falling back to inferred MAC
             for alive_ip in ping_alive_hosts:
@@ -686,9 +713,7 @@ class DiscoveryMixin:
                     continue
                 seen_ips.add(alive_ip)
                 resolved_mac = (
-                    self._win32_send_arp(alive_ip)
-                    if (os_mod.name == "nt" and not is_mocked_subproc)
-                    else ""
+                    self._win32_send_arp(alive_ip) if (os_mod.name == "nt" and not is_mocked_subproc) else ""
                 )
                 mac = resolved_mac or inferred_inventory_mac(alive_ip)
                 arp_kind = "dynamic" if resolved_mac else "icmp"
@@ -697,23 +722,28 @@ class DiscoveryMixin:
                 addr = ipaddress.ip_address(alive_ip)
                 if addr in gw_plus_one or alive_ip in known_gateways:
                     device_type = "gateway"
-                discovered.append({
-                    "ip": alive_ip,
-                    "mac": mac,
-                    "arpType": arp_kind,
-                    "vendor": vendor,
-                    "type": device_type,
-                    "suggestedName": "",
-                    "latencyMs": None,
-                    "observed": True,
-                })
+                discovered.append(
+                    {
+                        "ip": alive_ip,
+                        "mac": mac,
+                        "arpType": arp_kind,
+                        "vendor": vendor,
+                        "type": device_type,
+                        "suggestedName": "",
+                        "latencyMs": None,
+                        "observed": True,
+                    }
+                )
 
             cand_ips = [item["ip"] for item in discovered]
             all_fps = self._get_cached_fingerprints() if hasattr(self, "_get_cached_fingerprints") else {}
             mac_by_ip = {item["ip"]: item["mac"] for item in discovered}
             all_hosts = self._get_cached_hostnames(mac_by_ip)
-            all_fps = {item["ip"]: all_fps[item["ip"]] for item in discovered
-                       if all_fps.get(item["ip"], {}).get("mac") == item["mac"]}
+            all_fps = {
+                item["ip"]: all_fps[item["ip"]]
+                for item in discovered
+                if all_fps.get(item["ip"], {}).get("mac") == item["mac"]
+            }
 
             if cand_ips and not is_mocked_subproc:
                 unknown_host_ips = [ip_c for ip_c in cand_ips if ip_c not in all_hosts][:24]
@@ -741,7 +771,12 @@ class DiscoveryMixin:
 
                     with ThreadPoolExecutor(max_workers=min(6, len(unknown_fp_ips))) as fp_pool:
                         for ip_key, fp_res in fp_pool.map(_fp_scan, unknown_fp_ips):
-                            if fp_res and (fp_res.get("model") or fp_res.get("vendor") or fp_res.get("role") or fp_res.get("snmp")):
+                            if fp_res and (
+                                fp_res.get("model")
+                                or fp_res.get("vendor")
+                                or fp_res.get("role")
+                                or fp_res.get("snmp")
+                            ):
                                 fp_updates[ip_key] = fp_res
                     if fp_updates:
                         self._save_cached_fingerprints(fp_updates)
@@ -863,7 +898,12 @@ class DiscoveryMixin:
                     continue
                 if mac in {"ff:ff:ff:ff:ff:ff", "00:00:00:00:00:00"}:
                     continue
-                if not addr.is_private or addr.is_multicast or not any(addr in n for n in networks) or ip in seen_ips:
+                if (
+                    not addr.is_private
+                    or addr.is_multicast
+                    or not any(addr in n for n in networks)
+                    or ip in seen_ips
+                ):
                     continue
                 seen_ips.add(ip)
 
@@ -881,13 +921,15 @@ class DiscoveryMixin:
                 vendor, device_type = self._vendor_for_oui(oui)
                 if addr in gw_plus_one or ip in known_gateways:
                     device_type = "gateway"
-                new_or_changed.append({
-                    "ip": ip,
-                    "mac": mac,
-                    "arpType": kind,
-                    "vendor": vendor,
-                    "type": device_type,
-                })
+                new_or_changed.append(
+                    {
+                        "ip": ip,
+                        "mac": mac,
+                        "arpType": kind,
+                        "vendor": vendor,
+                        "type": device_type,
+                    }
+                )
 
             if not new_or_changed:
                 return {"changed": 0}
@@ -901,7 +943,11 @@ class DiscoveryMixin:
                 fp_updates: dict[str, dict] = {}
 
                 def _fp_fast(target_ip: str) -> tuple[str, dict | None]:
-                    open_p = [p for p in (80, 443, 8080, 20001) if self._probe_tcp_socket(target_ip, p, timeout=0.25)[0]]
+                    open_p = [
+                        p
+                        for p in (80, 443, 8080, 20001)
+                        if self._probe_tcp_socket(target_ip, p, timeout=0.25)[0]
+                    ]
                     if not open_p:
                         return target_ip, None
                     res_fp = self.identify_network_device(target_ip, open_ports=open_p)
@@ -926,15 +972,17 @@ class DiscoveryMixin:
                     hostname=all_hosts.get(item["ip"], ""),
                     fp=all_fps.get(item["ip"]),
                 )
-                self._upsert_inventory({
-                    "ip": item["ip"],
-                    "mac": item["mac"],
-                    "arpType": item["arpType"],
-                    "vendor": resolved_vendor,
-                    "type": item["type"],
-                    "suggestedName": label,
-                    **({"hostname": all_hosts[item["ip"]]} if all_hosts.get(item["ip"]) else {}),
-                })
+                self._upsert_inventory(
+                    {
+                        "ip": item["ip"],
+                        "mac": item["mac"],
+                        "arpType": item["arpType"],
+                        "vendor": resolved_vendor,
+                        "type": item["type"],
+                        "suggestedName": label,
+                        **({"hostname": all_hosts[item["ip"]]} if all_hosts.get(item["ip"]) else {}),
+                    }
+                )
             sync_res = self.sync_infrastructure_devices()
             self.broadcast(
                 "inventory_update",
@@ -991,18 +1039,18 @@ class DiscoveryMixin:
     def last_discovery_at(self) -> str | None:
         self = cast("Monitor", self)
         with self._connect() as db:
-            row = db.execute(
-                "SELECT value FROM monitor_metadata WHERE key='last_discovery_at'"
-            ).fetchone()
+            row = db.execute("SELECT value FROM monitor_metadata WHERE key='last_discovery_at'").fetchone()
         return row["value"] if row else None
 
     def get_discovery_coverage(self) -> dict:
         self = cast("Monitor", self)
         with self._connect() as db:
-            metadata = dict(db.execute(
-                """SELECT key, value FROM monitor_metadata
+            metadata = dict(
+                db.execute(
+                    """SELECT key, value FROM monitor_metadata
                    WHERE key IN ('last_discovery_at', 'last_discovery_coverage')"""
-            ).fetchall())
+                ).fetchall()
+            )
         try:
             last_scan = json.loads(metadata.get("last_discovery_coverage", "[]"))
         except ValueError:
@@ -1019,11 +1067,7 @@ class DiscoveryMixin:
             return True
         dt_cls = runtime_attr("datetime", datetime)
         try:
-            last_date = (
-                dt_cls.fromisoformat(last_scan.replace("Z", "+00:00"))
-                .astimezone()
-                .date()
-            )
+            last_date = dt_cls.fromisoformat(last_scan.replace("Z", "+00:00")).astimezone().date()
         except ValueError:
             return True
         return last_date < dt_cls.now().astimezone().date()
@@ -1143,9 +1187,8 @@ class DiscoveryMixin:
     @classmethod
     def _probe_mdns_llmnr_name(cls, ip: str, timeout: float = 0.20) -> str:
         """Query unicast mDNS (5353) and LLMNR (5355) directly against the device IP."""
-        return (
-            cls._udp_ptr_query(ip, ip, 5353, timeout=timeout, recursion=False)
-            or cls._udp_ptr_query(ip, ip, 5355, timeout=timeout, recursion=False)
+        return cls._udp_ptr_query(ip, ip, 5353, timeout=timeout, recursion=False) or cls._udp_ptr_query(
+            ip, ip, 5355, timeout=timeout, recursion=False
         )
 
     @classmethod
@@ -1161,9 +1204,7 @@ class DiscoveryMixin:
         self = cast("Monitor", self)
         try:
             with self._connect() as db:
-                row = db.execute(
-                    "SELECT value FROM monitor_metadata WHERE key='device_hostnames'"
-                ).fetchone()
+                row = db.execute("SELECT value FROM monitor_metadata WHERE key='device_hostnames'").fetchone()
             if row and row["value"]:
                 data = json.loads(row["value"])
                 if not isinstance(data, dict):
@@ -1180,7 +1221,9 @@ class DiscoveryMixin:
             pass
         return {}
 
-    def _save_cached_hostnames(self, updates: dict[str, str], mac_by_ip: dict[str, str] | None = None) -> None:
+    def _save_cached_hostnames(
+        self, updates: dict[str, str], mac_by_ip: dict[str, str] | None = None
+    ) -> None:
         self = cast("Monitor", self)
         if not updates:
             return
@@ -1192,6 +1235,10 @@ class DiscoveryMixin:
                 for ip, name in updates.items():
                     if name:
                         mac = observed_inventory_mac((mac_by_ip or {}).get(ip, ""), ip)
+                        if not mac:
+                            existing = current.get(ip)
+                            if isinstance(existing, dict) and existing.get("mac"):
+                                continue
                         current[ip] = {"name": name, "mac": mac}
                 db.execute(
                     "INSERT OR REPLACE INTO monitor_metadata (key, value) VALUES ('device_hostnames', ?)",
@@ -1200,20 +1247,102 @@ class DiscoveryMixin:
         except Exception:
             pass
 
-    def _resolve_hostnames_bulk(self, ips: list[str], mac_by_ip: dict[str, str] | None = None) -> dict[str, str]:
-        """Resolve hostnames concurrently across NetBIOS, mDNS, LLMNR, and local gateway PTR."""
+    @staticmethod
+    def _is_locally_administered_mac(mac: str) -> bool:
+        clean = str(mac or "").strip().lower().replace("-", ":")
+        if len(clean) < 2 or clean.startswith("02:00:"):
+            return False
+        try:
+            return bool(int(clean[:2], 16) & 0x02)
+        except ValueError:
+            return False
+
+    @classmethod
+    def _is_plausible_gateway_ptr_hostname(
+        cls,
+        hostname: str,
+        mac: str,
+        vendor: str,
+        claimed_macs_by_host: dict[str, set[str]] | None = None,
+    ) -> bool:
+        """Guard against stale router DHCP PTR records assigning an old PC's hostname to a new phone/MAC."""
+        h = str(hostname or "").strip()
+        if not h:
+            return False
+        hl = h.lower()
+        clean_mac = str(mac or "").strip().lower()
+        if claimed_macs_by_host and clean_mac:
+            owners = claimed_macs_by_host.get(hl)
+            if owners and clean_mac not in owners:
+                return False
+        looks_windows_pc = bool(
+            re.match(r"^(?:desktop-|laptop-|win-|pc\d+\b|gecko\d*|mis\d+|msi[-_]|nucbox)", hl)
+        )
+        if not looks_windows_pc:
+            return True
+        # Windows PCs that have NetBIOS/LLMNR disabled are rare; randomized mobile MACs & Apple/Android OUIs
+        # must NEVER inherit a Windows PC hostname solely from an unverified router reverse-DNS PTR record!
+        if cls._is_locally_administered_mac(clean_mac):
+            return False
+        vl = str(vendor or "").strip().lower()
+        mobile_or_apple_tokens = (
+            "apple",
+            "samsung",
+            "xiaomi",
+            "oppo",
+            "vivo",
+            "realme",
+            "huawei",
+            "oneplus",
+            "honor",
+            "infinix",
+            "tecno",
+            "motorola",
+            "google",
+        )
+        if any(tok in vl for tok in mobile_or_apple_tokens):
+            return False
+        return True
+
+    def _resolve_hostnames_bulk(
+        self, ips: list[str], mac_by_ip: dict[str, str] | None = None
+    ) -> dict[str, str]:
+        """Resolve hostnames concurrently across NetBIOS, mDNS, LLMNR, and MAC-validated gateway PTR."""
         unique_ips = sorted({ip for ip in ips if ip})
         if not unique_ips:
             return {}
         gateways = self._known_local_gateways()
+        claimed_by_host: dict[str, set[str]] = {}
+        try:
+            with self._connect() as db:
+                h_row = db.execute("SELECT value FROM monitor_metadata WHERE key='device_hostnames'").fetchone()
+                if h_row and h_row["value"]:
+                    raw_h = json.loads(h_row["value"])
+                    if isinstance(raw_h, dict):
+                        for item in raw_h.values():
+                            if isinstance(item, dict) and item.get("name") and item.get("mac"):
+                                claimed_by_host.setdefault(str(item["name"]).strip().lower(), set()).add(
+                                    str(item["mac"]).strip().lower()
+                                )
+        except Exception:
+            pass
 
         def _resolve_one(ip: str) -> tuple[str, str]:
-            name = (
-                self._probe_netbios_name(ip)
-                or self._probe_mdns_llmnr_name(ip)
-                or self._probe_gateway_dns_ptr(ip, gateways)
-            )
-            return ip, name
+            direct_name = self._probe_netbios_name(ip) or self._probe_mdns_llmnr_name(ip)
+            if direct_name:
+                return ip, direct_name
+            ptr_name = self._probe_gateway_dns_ptr(ip, gateways)
+            if not ptr_name:
+                return ip, ""
+            if mac_by_ip is None:
+                return ip, ptr_name
+            mac = str(mac_by_ip.get(ip) or "").strip().lower()
+            oui_vendor = ""
+            if mac and hasattr(self, "_vendor_for_oui"):
+                oui_vendor, _ = self._vendor_for_oui(mac.replace(":", "")[:6])
+            if not self._is_plausible_gateway_ptr_hostname(ptr_name, mac, oui_vendor, claimed_by_host):
+                return ip, ""
+            return ip, ptr_name
 
         resolved: dict[str, str] = {}
         with ThreadPoolExecutor(max_workers=min(48, len(unique_ips))) as pool:
@@ -1271,7 +1400,21 @@ class DiscoveryMixin:
 
         if raw_host:
             short_host = raw_host
-            if resolved_vendor.lower() in generic_vendors or resolved_vendor.lower() in hl:
+            odm_module_vendors = (
+                "sichuan ai-link",
+                "foxconn",
+                "chongqing fugui",
+                "azurewave",
+                "liteon",
+                "cloud network tech",
+                "quanta",
+                "wistron",
+            )
+            if (
+                resolved_vendor.lower() in generic_vendors
+                or resolved_vendor.lower() in hl
+                or any(tok in resolved_vendor.lower() for tok in odm_module_vendors)
+            ):
                 return resolved_vendor, short_host
             return resolved_vendor, f"{short_host} ({resolved_vendor})"
 
@@ -1290,4 +1433,3 @@ class DiscoveryMixin:
         if resolved_vendor == "Wi-Fi Client (Private MAC)":
             return resolved_vendor, f"Private Wi-Fi Device ({ip})"
         return resolved_vendor, f"{resolved_vendor} ({ip})"
-

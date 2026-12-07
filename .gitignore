@@ -9,6 +9,7 @@ __pycache__/
 
 # Node / IDE / Environment
 node_modules/
+package-lock.json
 .vscode/
 .env
 .env.*

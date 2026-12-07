@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import uuid
 from collections import deque
-
 from typing import TYPE_CHECKING, cast
 
 from .config import utc_now, validate_ip, validate_port
@@ -93,11 +92,7 @@ class TopologyMixin:
             cable_type = "copper"
 
         def next_port(nid: str, ntype: str, peer_type: str) -> str:
-            used = sum(
-                1
-                for ln in existing_links
-                if ln.get("source_id") == nid or ln.get("target_id") == nid
-            )
+            used = sum(1 for ln in existing_links if ln.get("source_id") == nid or ln.get("target_id") == nid)
             idx = used + 1
             if ntype == "cloud":
                 return "ISP"
@@ -120,17 +115,13 @@ class TopologyMixin:
     def _raw_topology_nodes(self) -> list[dict]:
         self = cast("Monitor", self)
         with self._connect() as db:
-            rows = db.execute(
-                "SELECT * FROM topology_nodes ORDER BY created_at ASC, name ASC"
-            ).fetchall()
+            rows = db.execute("SELECT * FROM topology_nodes ORDER BY created_at ASC, name ASC").fetchall()
         return [dict(row) for row in rows]
 
     def _raw_topology_links(self) -> list[dict]:
         self = cast("Monitor", self)
         with self._connect() as db:
-            rows = db.execute(
-                "SELECT * FROM topology_links ORDER BY created_at ASC"
-            ).fetchall()
+            rows = db.execute("SELECT * FROM topology_links ORDER BY created_at ASC").fetchall()
         return [dict(row) for row in rows]
 
     def _classify_node_health(
@@ -295,8 +286,7 @@ class TopologyMixin:
                 inventory_by_ip[item["ip"]] = item
 
         nodes = [
-            self._classify_node_health(n, devices_by_id, devices_by_ip, inventory_by_ip)
-            for n in raw_nodes
+            self._classify_node_health(n, devices_by_id, devices_by_ip, inventory_by_ip) for n in raw_nodes
         ]
         node_map = {n["id"]: n for n in nodes}
 
@@ -317,20 +307,22 @@ class TopologyMixin:
             s_state = src["healthState"]
             d_state = dst["healthState"]
             worst = s_state if severity_rank.get(s_state, 0) >= severity_rank.get(d_state, 0) else d_state
-            links.append({
-                "id": ln["id"],
-                "sourceId": ln["source_id"],
-                "targetId": ln["target_id"],
-                "sourceName": src["name"],
-                "targetName": dst["name"],
-                "cableType": ln["cable_type"],
-                "sourcePort": ln.get("source_port") or "",
-                "targetPort": ln.get("target_port") or "",
-                "label": ln.get("label") or "",
-                "sourceState": s_state,
-                "targetState": d_state,
-                "linkHealth": worst,
-            })
+            links.append(
+                {
+                    "id": ln["id"],
+                    "sourceId": ln["source_id"],
+                    "targetId": ln["target_id"],
+                    "sourceName": src["name"],
+                    "targetName": dst["name"],
+                    "cableType": ln["cable_type"],
+                    "sourcePort": ln.get("source_port") or "",
+                    "targetPort": ln.get("target_port") or "",
+                    "label": ln.get("label") or "",
+                    "sourceState": s_state,
+                    "targetState": d_state,
+                    "linkHealth": worst,
+                }
+            )
 
         topo_ips = {n["ip"] for n in nodes if n.get("ip")}
         all_events = self.get_events(120)
@@ -352,10 +344,7 @@ class TopologyMixin:
             "unknown": sum(1 for n in nodes if n["healthState"] == "unknown"),
         }
         summary["problemCount"] = (
-            summary["down"]
-            + summary["disconnected"]
-            + summary["noInternet"]
-            + summary["degraded"]
+            summary["down"] + summary["disconnected"] + summary["noInternet"] + summary["degraded"]
         )
 
         return {
@@ -396,14 +385,20 @@ class TopologyMixin:
                 None,
             )
             if matched is None:
-                added_dev = self.add_device({
-                    "name": name,
-                    "ip": ip,
-                    "type": "gateway" if node_type == "router" else node_type,
-                    "port": port,
-                    "location": location or "Office Topology",
-                    "critical": bool(payload.get("critical", node_type in {"gateway", "router", "switch", "ap", "firewall"})),
-                })
+                added_dev = self.add_device(
+                    {
+                        "name": name,
+                        "ip": ip,
+                        "type": "gateway" if node_type == "router" else node_type,
+                        "port": port,
+                        "location": location or "Office Topology",
+                        "critical": bool(
+                            payload.get(
+                                "critical", node_type in {"gateway", "router", "switch", "ap", "firewall"}
+                            )
+                        ),
+                    }
+                )
                 device_id = added_dev["id"]
                 probe_res = self.probe_device(added_dev)
                 self.latest_devices[ip] = probe_res
@@ -473,14 +468,16 @@ class TopologyMixin:
 
         for peer_id in targets:
             try:
-                self.add_topology_link({
-                    "sourceId": peer_id,
-                    "targetId": node_id,
-                    "cableType": payload.get("cableType") or "auto",
-                    "sourcePort": payload.get("sourcePort") or "",
-                    "targetPort": payload.get("targetPort") or "",
-                    "autoPorts": True,
-                })
+                self.add_topology_link(
+                    {
+                        "sourceId": peer_id,
+                        "targetId": node_id,
+                        "cableType": payload.get("cableType") or "auto",
+                        "sourcePort": payload.get("sourcePort") or "",
+                        "targetPort": payload.get("targetPort") or "",
+                        "autoPorts": True,
+                    }
+                )
             except ValueError:
                 pass
 
@@ -634,7 +631,7 @@ class TopologyMixin:
 
     def delete_topology_link(self, link_id: str) -> dict:
         self = cast("Monitor", self)
-        existing = next((l for l in self._raw_topology_links() if l["id"] == link_id), None)
+        existing = next((link for link in self._raw_topology_links() if link["id"] == link_id), None)
         if existing is None:
             raise ValueError("Topology cable link not found")
         with self._connect() as db:
@@ -763,7 +760,7 @@ class TopologyMixin:
         # Create sensible hierarchical links if nodes aren't yet linked
         all_nodes = self._raw_topology_nodes()
         all_links = self._raw_topology_links()
-        linked_targets = {l["target_id"] for l in all_links} | {l["source_id"] for l in all_links}
+        linked_targets = {link["target_id"] for link in all_links} | {link["source_id"] for link in all_links}
         gateways = [n for n in all_nodes if n["node_type"] in {"gateway", "firewall"}]
         secondary_routers = [n for n in all_nodes if n["node_type"] == "router"]
         switches = [n for n in all_nodes if n["node_type"] == "switch"]
@@ -773,15 +770,17 @@ class TopologyMixin:
             return ".".join(parts[:3]) if len(parts) == 4 else ""
 
         for gw in gateways:
-            if not any({l["source_id"], l["target_id"]} == {cloud_id, gw["id"]} for l in all_links):
+            if not any({link["source_id"], link["target_id"]} == {cloud_id, gw["id"]} for link in all_links):
                 try:
-                    self.add_topology_link({
-                        "sourceId": cloud_id,
-                        "targetId": gw["id"],
-                        "cableType": "fiber",
-                        "sourcePort": "WAN",
-                        "targetPort": "Gi0/0",
-                    })
+                    self.add_topology_link(
+                        {
+                            "sourceId": cloud_id,
+                            "targetId": gw["id"],
+                            "cableType": "fiber",
+                            "sourcePort": "WAN",
+                            "targetPort": "Gi0/0",
+                        }
+                    )
                 except ValueError:
                     pass
 
@@ -789,16 +788,20 @@ class TopologyMixin:
             if sw["id"] in linked_targets:
                 continue
             sub = subnet_of(sw.get("ip", ""))
-            parent_gw = next((g for g in gateways if subnet_of(g.get("ip", "")) == sub), None) or (gateways[0] if gateways else None)
+            parent_gw = next((g for g in gateways if subnet_of(g.get("ip", "")) == sub), None) or (
+                gateways[0] if gateways else None
+            )
             if parent_gw:
                 try:
-                    self.add_topology_link({
-                        "sourceId": parent_gw["id"],
-                        "targetId": sw["id"],
-                        "cableType": "copper",
-                        "sourcePort": "Gi0/1",
-                        "targetPort": "Gi1/0/1",
-                    })
+                    self.add_topology_link(
+                        {
+                            "sourceId": parent_gw["id"],
+                            "targetId": sw["id"],
+                            "cableType": "copper",
+                            "sourcePort": "Gi0/1",
+                            "targetPort": "Gi1/0/1",
+                        }
+                    )
                 except ValueError:
                     pass
 
@@ -808,13 +811,15 @@ class TopologyMixin:
             parent = switches[0] if switches else (gateways[0] if gateways else None)
             if parent:
                 try:
-                    self.add_topology_link({
-                        "sourceId": parent["id"],
-                        "targetId": rtr["id"],
-                        "cableType": "copper",
-                        "sourcePort": "LAN",
-                        "targetPort": "WAN/LAN",
-                    })
+                    self.add_topology_link(
+                        {
+                            "sourceId": parent["id"],
+                            "targetId": rtr["id"],
+                            "cableType": "copper",
+                            "sourcePort": "LAN",
+                            "targetPort": "WAN/LAN",
+                        }
+                    )
                 except ValueError:
                     pass
 
@@ -831,13 +836,15 @@ class TopologyMixin:
             )
             if parent:
                 try:
-                    self.add_topology_link({
-                        "sourceId": parent["id"],
-                        "targetId": node["id"],
-                        "cableType": "wireless" if node["node_type"] == "device" else "copper",
-                        "sourcePort": "Gi0/x",
-                        "targetPort": "Eth0",
-                    })
+                    self.add_topology_link(
+                        {
+                            "sourceId": parent["id"],
+                            "targetId": node["id"],
+                            "cableType": "wireless" if node["node_type"] == "device" else "copper",
+                            "sourcePort": "Gi0/x",
+                            "targetPort": "Eth0",
+                        }
+                    )
                 except ValueError:
                     pass
 
@@ -890,7 +897,11 @@ class TopologyMixin:
 
         # Check intermediate hop health along cabled path (excluding src & dst)
         mapped_unhealthy = next(
-            (node_map[nid] for nid in path_ids[1:-1] if node_map[nid]["healthState"] in {"down", "disconnected"}),
+            (
+                node_map[nid]
+                for nid in path_ids[1:-1]
+                if node_map[nid]["healthState"] in {"down", "disconnected"}
+            ),
             None,
         )
 

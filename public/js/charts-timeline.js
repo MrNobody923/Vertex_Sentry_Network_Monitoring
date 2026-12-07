@@ -1,4 +1,7 @@
-// Pulse Network Monitor — Uptime Kuma Monitor Panel (Heartbeats, Metrics, Area Ping Graph & Outage History Log)
+/**
+ * Vertex Sentry — charts-timeline.js
+ * High-DPI SLA latency charts, heartbeat strips, and searchable event history.
+ */
 
 let selectedKumaTarget = 'all';
 let currentKumaLogFilter = 'all';
@@ -1171,14 +1174,6 @@ function pushTerminalTick(severity, eventType, title, message, target = '') {
     liveTerminalTicks.splice(0, liveTerminalTicks.length - 40);
   }
   renderTimeline();
-}
-
-function formatTerminalTime(isoStr) {
-  if (!isoStr) return '--:--:--';
-  const d = new Date(isoStr);
-  if (isNaN(d.getTime())) return String(isoStr).slice(0, 19);
-  const p = n => String(n).padStart(2, '0');
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
 function renderTimeline() {

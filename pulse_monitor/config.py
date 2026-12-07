@@ -3,15 +3,14 @@
 from __future__ import annotations
 
 import ipaddress
-import json
 import os
 import re
 import sys
+from copy import deepcopy
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import TypeVar
-
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.environ.get("PULSE_DATA_DIR") or ROOT / "data").resolve()
@@ -66,10 +65,42 @@ ROUTER_PORTS = [
 ]
 
 ISP_TARGETS = [
-    {"id": "google", "name": "Google (google.com)", "host": "google.com", "ip": "google.com", "port": 443, "color": "#3b82f6", "category": "Search & Global CDN"},
-    {"id": "cloudflare", "name": "Cloudflare (1.1.1.1)", "host": "1.1.1.1", "ip": "1.1.1.1", "port": 53, "color": "#f97316", "category": "Tier-1 CDN / DNS"},
-    {"id": "googledns", "name": "Google DNS (8.8.8.8)", "host": "8.8.8.8", "ip": "8.8.8.8", "port": 53, "color": "#10b981", "category": "Tier-1 Anycast DNS"},
-    {"id": "gateway", "name": "Main Router", "host": "192.168.0.1", "ip": "192.168.0.1", "port": 80, "color": "#06b6d4", "category": "Local Gateway"},
+    {
+        "id": "google",
+        "name": "Google (google.com)",
+        "host": "google.com",
+        "ip": "google.com",
+        "port": 443,
+        "color": "#3b82f6",
+        "category": "Search & Global CDN",
+    },
+    {
+        "id": "cloudflare",
+        "name": "Cloudflare (1.1.1.1)",
+        "host": "1.1.1.1",
+        "ip": "1.1.1.1",
+        "port": 53,
+        "color": "#f97316",
+        "category": "Tier-1 CDN / DNS",
+    },
+    {
+        "id": "googledns",
+        "name": "Google DNS (8.8.8.8)",
+        "host": "8.8.8.8",
+        "ip": "8.8.8.8",
+        "port": 53,
+        "color": "#10b981",
+        "category": "Tier-1 Anycast DNS",
+    },
+    {
+        "id": "gateway",
+        "name": "Main Router",
+        "host": "192.168.0.1",
+        "ip": "192.168.0.1",
+        "port": 80,
+        "color": "#06b6d4",
+        "category": "Local Gateway",
+    },
 ]
 
 KNOWN_OUI_VENDORS: dict[str, tuple[str, str]] = {
@@ -101,7 +132,7 @@ KNOWN_OUI_VENDORS: dict[str, tuple[str, str]] = {
     "00749c": ("Ruijie", "ap"),
     "58696c": ("Ruijie", "ap"),
     # Client / Endpoint OUIs
-    "b81ea4": ("Apple", "client"),
+    "b81ea4": ("Foxconn / PC Wi-Fi", "client"),
 }
 
 CLIENT_OUI_VENDORS: dict[str, tuple[str, str]] = {
@@ -214,6 +245,7 @@ def load_nmap_mac_vendors() -> dict[str, str]:
             continue
     return vendors
 
+
 # Exact legacy samples eligible for cleanup during infrastructure sync.
 LEGACY_SAMPLE_DEVICES = [
     {
@@ -297,7 +329,7 @@ def observed_inventory_mac(mac: str, ip: str) -> str:
 
 
 def merge_config(saved: dict) -> dict:
-    merged = json.loads(json.dumps(DEFAULT_CONFIG))
+    merged = deepcopy(DEFAULT_CONFIG)
     for key, value in saved.items():
         if isinstance(value, dict) and isinstance(merged.get(key), dict):
             merged[key].update(value)
@@ -347,4 +379,3 @@ def validate_host(host: object) -> str:
     if not value or len(value) > 253 or not re.fullmatch(r"[A-Za-z0-9.-]+", value):
         raise ValueError("Enter a valid IP address or hostname")
     return value
-

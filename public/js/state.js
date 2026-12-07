@@ -1,4 +1,7 @@
-// Pulse Network Monitor — Shared State, API Helper, and Unified Device Row Builder
+/**
+ * Vertex Sentry — state.js
+ * Shared application state, authenticated API client, and formatting utilities.
+ */
 
 var appState = {
   router: null,
@@ -86,6 +89,15 @@ document.addEventListener('pointercancel', event => {
 }, true);
 document.addEventListener('click', () => releaseDashboardControl(0), true);
 window.addEventListener('blur', () => releaseDashboardControl(0));
+
+function formatTerminalTime(timestamp, fallbackLength = 19) {
+  if (!timestamp) return '--:--:--';
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return String(timestamp).slice(0, fallbackLength);
+  return [date.getHours(), date.getMinutes(), date.getSeconds()]
+    .map(part => String(part).padStart(2, '0'))
+    .join(':');
+}
 
 function fmtTime(iso) {
   if (!iso) return '—';
@@ -257,4 +269,3 @@ function buildUnifiedDeviceRows() {
 
   return rows;
 }
-

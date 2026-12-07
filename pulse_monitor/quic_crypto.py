@@ -17,6 +17,7 @@ import struct
 import threading
 import time
 
+
 def extract_dns_qname_payload(payload: bytes, is_tcp: bool = False) -> str:
     """Extract the queried DNS hostname cleanly from raw UDP/TCP DNS payload."""
     if not payload or len(payload) < 12:
@@ -72,6 +73,7 @@ _QUIC_CRYPTO_STREAMS: dict[bytes, tuple[float, dict[int, bytes]]] = {}
 _FB_RESOLVED_FLOW_IPS: dict[tuple[str, str], tuple[float, str, str, str, float]] = {}
 
 if os.name == "nt":
+
     class _BCryptAuthCipherModeInfo(ctypes.Structure):
         _fields_ = [
             ("cbSize", ctypes.c_ulong),
@@ -93,12 +95,26 @@ if os.name == "nt":
         _BCRYPT_DLL = ctypes.WinDLL("bcrypt.dll")
         _H_AES_ECB = ctypes.c_void_p()
         _H_AES_GCM = ctypes.c_void_p()
-        if _BCRYPT_DLL.BCryptOpenAlgorithmProvider(ctypes.byref(_H_AES_ECB), ctypes.c_wchar_p("AES"), None, 0) == 0:
+        if (
+            _BCRYPT_DLL.BCryptOpenAlgorithmProvider(
+                ctypes.byref(_H_AES_ECB), ctypes.c_wchar_p("AES"), None, 0
+            )
+            == 0
+        ):
             _ecb_m = "ChainingModeECB\x00".encode("utf-16-le")
-            _BCRYPT_DLL.BCryptSetProperty(_H_AES_ECB, ctypes.c_wchar_p("ChainingMode"), _ecb_m, len(_ecb_m), 0)
-        if _BCRYPT_DLL.BCryptOpenAlgorithmProvider(ctypes.byref(_H_AES_GCM), ctypes.c_wchar_p("AES"), None, 0) == 0:
+            _BCRYPT_DLL.BCryptSetProperty(
+                _H_AES_ECB, ctypes.c_wchar_p("ChainingMode"), _ecb_m, len(_ecb_m), 0
+            )
+        if (
+            _BCRYPT_DLL.BCryptOpenAlgorithmProvider(
+                ctypes.byref(_H_AES_GCM), ctypes.c_wchar_p("AES"), None, 0
+            )
+            == 0
+        ):
             _gcm_m = "ChainingModeGCM\x00".encode("utf-16-le")
-            _BCRYPT_DLL.BCryptSetProperty(_H_AES_GCM, ctypes.c_wchar_p("ChainingMode"), _gcm_m, len(_gcm_m), 0)
+            _BCRYPT_DLL.BCryptSetProperty(
+                _H_AES_GCM, ctypes.c_wchar_p("ChainingMode"), _gcm_m, len(_gcm_m), 0
+            )
     except OSError:
         _BCRYPT_DLL = None
         _H_AES_ECB = None
@@ -142,7 +158,13 @@ def _aes128_ecb_block(key16: bytes, block16: bytes) -> bytes:
 
 
 def _aes128_gcm_decrypt(key16: bytes, nonce12: bytes, aad: bytes, ct_and_tag: bytes) -> bytes:
-    if _BCRYPT_DLL is None or not _H_AES_GCM or len(key16) != 16 or len(nonce12) != 12 or len(ct_and_tag) < 16:
+    if (
+        _BCRYPT_DLL is None
+        or not _H_AES_GCM
+        or len(key16) != 16
+        or len(nonce12) != 12
+        or len(ct_and_tag) < 16
+    ):
         return b""
     ct = ct_and_tag[:-16]
     tag = ct_and_tag[-16:]
@@ -164,7 +186,9 @@ def _aes128_gcm_decrypt(key16: bytes, nonce12: bytes, aad: bytes, ct_and_tag: by
         info.cbTag = 16
         out = ctypes.create_string_buffer(max(1, len(ct)))
         cb_res = ctypes.c_ulong()
-        st = _BCRYPT_DLL.BCryptDecrypt(h_key, ct, len(ct), ctypes.byref(info), None, 0, out, len(ct), ctypes.byref(cb_res), 0)
+        st = _BCRYPT_DLL.BCryptDecrypt(
+            h_key, ct, len(ct), ctypes.byref(info), None, 0, out, len(ct), ctypes.byref(cb_res), 0
+        )
         return out.raw[: cb_res.value] if st == 0 else b""
     finally:
         _BCRYPT_DLL.BCryptDestroyKey(h_key)
@@ -304,7 +328,7 @@ def extract_quic_sni(payload: bytes) -> str:
 
     if 0 not in merged:
         return ""
-    max_end = min(4096, max(off + len( ch ) for off, ch in merged.items()))
+    max_end = min(4096, max(off + len(ch) for off, ch in merged.items()))
     assembled = bytearray(max_end)
     for off in sorted(merged):
         ch = merged[off]
@@ -464,3 +488,11 @@ def unwrap_tzsp_packet(payload: bytes) -> tuple[bytes | None, int]:
         tag_len = payload[pos]
         pos += 1 + tag_len
     return None, dlt
+
+__all__ = [
+    "extract_dns_qname_payload",
+    "extract_http_host",
+    "extract_quic_sni",
+    "extract_tls_sni",
+    "unwrap_tzsp_packet",
+]

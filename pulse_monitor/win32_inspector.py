@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import os
-import re
 import sys
 
+from .facebook_detector import (
+    list_facebook_browser_windows as list_facebook_browser_windows,
+    match_facebook_browser_title as match_facebook_browser_title,
+)
 from .signatures import DNS_CACHE_HINT_METHODS, PORT_HINT_METHODS
 
 if os.name == "nt":
     import ctypes
-    import winreg
     from ctypes import wintypes
 
     class _ProcessEntry(ctypes.Structure):
@@ -85,74 +87,6 @@ def list_windows_processes(*, current_session_only: bool = False) -> list[str] |
         _kernel32.CloseHandle(snapshot)
 
 
-_BROWSER_SUFFIX_RE = re.compile(
-    r"\s*[-—]\s*(?:Google Chrome|Microsoft\u200b?\s*Edge|Brave|Mozilla Firefox|Opera|Vivaldi)(?:\s*[-—].*)?$",
-    re.I,
-)
-_FB_PAGE_PREFIX_RE = re.compile(r"^(?:\(\d+\+?\)\s*)?", re.I)
-_FB_TITLE_EXCLUDE_TOKENS = (
-    "vertex sentry",
-    "messenger",
-    "google search",
-    "bing",
-    "duckduckgo",
-    "youtube",
-    "github",
-    "stackoverflow",
-    "localhost",
-    "127.0.0.1",
-)
-
-
-def match_facebook_browser_title(window_title: str) -> str:
-    """Return clean Facebook page title if window_title is an active Facebook browser tab (never Messenger/Sentry)."""
-    raw = str(window_title or "").strip()
-    if not raw or len(raw) > 300:
-        return ""
-    m = _BROWSER_SUFFIX_RE.search(raw)
-    if not m:
-        return ""
-    page = _FB_PAGE_PREFIX_RE.sub("", raw[: m.start()].strip()).strip()
-    if not page:
-        return ""
-    low = page.lower()
-    if any(ex in low for ex in _FB_TITLE_EXCLUDE_TOKENS):
-        return ""
-    if (
-        low in {"facebook", "log into facebook", "facebook - log in or sign up", "facebook – log in or sign up"}
-        or low.endswith(" | facebook")
-        or low.startswith(("facebook | ", "facebook watch", "facebook reels", "facebook marketplace", "facebook gaming"))
-    ):
-        return page[:80]
-    return ""
-
-
-def list_facebook_browser_windows() -> list[str]:
-    """Inspect visible Windows browser window titles in the current interactive session for open Facebook tabs."""
-    if sys.platform != "win32":
-        return []
-    try:
-        user32 = ctypes.WinDLL("user32", use_last_error=True)
-        enum_proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-        found: list[str] = []
-
-        def _cb(hwnd, _lparam):
-            if user32.IsWindowVisible(hwnd):
-                length = user32.GetWindowTextLengthW(hwnd)
-                if 0 < length < 300:
-                    buf = ctypes.create_unicode_buffer(length + 1)
-                    user32.GetWindowTextW(hwnd, buf, length + 1)
-                    matched = match_facebook_browser_title(buf.value)
-                    if matched and matched not in found:
-                        found.append(matched)
-            return True
-
-        user32.EnumWindows(enum_proc_type(_cb), 0)
-        return found
-    except Exception:
-        return []
-
-
 def host_game_processes(ip: str, processes: list[str]) -> dict[tuple[str, str], dict]:
     open_games = {}
     from .game_detector import GameDetectorMixin
@@ -160,11 +94,24 @@ def host_game_processes(ip: str, processes: list[str]) -> dict[tuple[str, str], 
     for name in processes:
         game = GameDetectorMixin._match_game_signature(process=name)
         if game is not None:
-            open_games.setdefault((ip, game["id"]), {
-                "ip": ip,
-                "gameId": game["id"],
-                "process": name,
-                "matchedIndicator": f"Process {name}",
-                "detectionMethod": HOST_PROCESS_DETECTION,
-            })
+            open_games.setdefault(
+                (ip, game["id"]),
+                {
+                    "ip": ip,
+                    "gameId": game["id"],
+                    "process": name,
+                    "matchedIndicator": f"Process {name}",
+                    "detectionMethod": HOST_PROCESS_DETECTION,
+                },
+            )
     return open_games
+
+__all__ = [
+    "ANDROID_APP_DETECTION",
+    "HOST_PROCESS_DETECTION",
+    "MANAGED_PROCESS_DETECTION",
+    "host_game_processes",
+    "list_facebook_browser_windows",
+    "list_windows_processes",
+    "match_facebook_browser_title",
+]

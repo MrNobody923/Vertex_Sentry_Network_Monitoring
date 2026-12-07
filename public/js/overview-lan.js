@@ -1,4 +1,7 @@
-// Pulse Network Monitor — Overview KPI Cards, LAN Asset Summary Cards, and Vertical List View
+/**
+ * Vertex Sentry — overview-lan.js
+ * Executive health banner, LAN asset KPI strip, and unified device inventory table.
+ */
 
 function renderExecutiveBanner() {
   const card = document.getElementById('overviewHeadlineCard');
@@ -1239,4 +1242,3 @@ async function editDeviceProfile(mac, currentRole = '', currentName = '') {
     alert(err.message);
   }
 }
-

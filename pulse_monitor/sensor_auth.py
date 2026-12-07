@@ -1,4 +1,5 @@
 """Machine credential shared by the server and its local sensor processes."""
+
 import os
 import secrets
 

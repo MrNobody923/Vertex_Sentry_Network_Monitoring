@@ -1,4 +1,7 @@
-// Pulse Network Monitor — Application Bootstrapper, Sidebar Navigation & Real-Time SSE Stream
+/**
+ * Vertex Sentry — app.js
+ * Application bootstrapper, workspace router, dynamic DHCP overlay, and SSE event stream.
+ */
 
 const ALL_SECTION_IDS = [
   'overviewHeadlineCard',
@@ -96,6 +99,11 @@ let lastDashboardUpdate = 0;
 let lastDashboardSample = 0;
 let snapshotFailed = false;
 let deviceLookupRows = [];
+let realtimeSocket = null;
+let realtimeTransport = 'connecting';
+let realtimePingTimer = null;
+let wsReconnectDelayMs = 500;
+let wsEverConnected = false;
 
 function syncMobileSidebar() {
   const sidebar = document.getElementById('appSidebar');
@@ -285,9 +293,10 @@ function renderTelemetryConnection() {
   const fresh = lastDashboardUpdate > 0 && Date.now() - lastDashboardUpdate < 35000;
   const mode = fresh ? (gameEventStreamConnected ? 'live' : 'polling')
     : (!lastDashboardUpdate && !snapshotFailed ? 'connecting' : 'offline');
-  if (state && state.dataset.state !== mode) {
+  const liveLabel = realtimeTransport === 'ws' ? 'Live (WebSocket)' : 'Live updates';
+  if (state && (state.dataset.state !== mode || (mode === 'live' && status && status.textContent !== liveLabel))) {
     state.dataset.state = mode;
-    const label = {live: 'Live updates', polling: 'Polling', offline: 'Connection lost', connecting: 'Connecting'}[mode];
+    const label = {live: liveLabel, polling: 'Polling', offline: 'Connection lost', connecting: 'Connecting'}[mode];
     if (status) status.textContent = label;
     const ticker = document.getElementById('alertLiveTicker');
     if (ticker) ticker.textContent = label;
@@ -454,8 +463,238 @@ async function refreshDashboardManually() {
   feedback.textContent = await loadInitialState() ? 'Data refreshed' : 'Refresh failed. Try again.';
 }
 
-function initEventStream() {
+function sendWsCommand(command) {
+  if (!realtimeSocket || realtimeSocket.readyState !== WebSocket.OPEN) return false;
+  try {
+    realtimeSocket.send(JSON.stringify(command));
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function dispatchRealtimeEvent(eventType, payload, browserReceivedAt = Date.now()) {
+  if (!eventType) return;
+  if (eventType === 'pong' || eventType === 'keepalive') {
+    noteDashboardUpdate(new Date().toISOString());
+    return;
+  }
+  if (eventType === 'snapshot') {
+    const { gameActivity, isp, ...state } = payload || {};
+    appState = { ...appState, ...state };
+    applyIspSnapshot(isp);
+    applyGameActivitySnapshot(gameActivity);
+    noteDashboardUpdate(state.timestamp);
+    renderAll();
+    return;
+  }
+  if (eventType === 'boot_progress') {
+    if (payload) updateBootOverlay(payload);
+    return;
+  }
+  if (eventType === 'sensor_status') {
+    if (payload && appState.gameActivity) {
+      if (payload.sensorStatus) appState.gameActivity.sensorStatus = payload.sensorStatus;
+      if (payload.wiresharkStatus) appState.gameActivity.wiresharkStatus = payload.wiresharkStatus;
+      noteDashboardUpdate(new Date().toISOString());
+      renderGamingSection();
+      if (typeof renderFacebookSection === 'function') renderFacebookSection();
+    }
+    return;
+  }
+  if (eventType === 'game_activity') {
+    applyGameActivitySnapshot(payload);
+    renderGamingSection();
+    if (typeof renderFacebookSection === 'function') renderFacebookSection();
+    return;
+  }
+  if (eventType === 'telemetry') {
+    const { gameActivity, isp, bootStatus, ...d } = payload || {};
+    if (bootStatus) updateBootOverlay(bootStatus);
+    appState = { ...appState, ...d };
+    applyIspSnapshot(isp);
+    applyGameActivitySnapshot(gameActivity);
+    noteDashboardUpdate(d.timestamp);
+    if (typeof pushTerminalTick === 'function' && Array.isArray(d.devices)) {
+      const up = d.devices.filter(x => x.alive).length;
+      const down = d.devices.filter(x => x.status === 'offline').length;
+      pushTerminalTick(
+        down > 0 ? 'WARNING' : 'LIVE',
+        'DEVICE_CYCLE',
+        '',
+        `Checked ${d.devices.length} monitored device(s): ${up} online, ${down} down.`
+      );
+    }
+    renderAll();
+    return;
+  }
+  if (eventType === 'inventory_update') {
+    const d = payload || {};
+    if (d.inventory) appState.networkInventory = d.inventory;
+    if (d.events) appState.networkEvents = d.events;
+    if (d.devices) appState.devices = d.devices;
+    if (d.routers) appState.routers = d.routers;
+    if (d.activeAlerts) appState.activeAlerts = d.activeAlerts;
+    if (d.alertStats) appState.alertStats = d.alertStats;
+    if (d.lastDiscoveryAt) appState.lastDiscoveryAt = d.lastDiscoveryAt;
+    renderAll();
+    return;
+  }
+  if (eventType === 'router_update') {
+    const d = payload || {};
+    appState.router = d;
+    if (Array.isArray(d.fleet)) appState.routers = d.fleet;
+    renderExecutiveBanner();
+    renderRouterSection();
+    return;
+  }
+  if (eventType === 'isp_update') {
+    const isp = payload || {};
+    applyIspSnapshot(isp);
+    noteDashboardUpdate(isp.probeTimestamp);
+    if (typeof pushTerminalTick === 'function') {
+      const live = isp.liveThroughput || {};
+      pushTerminalTick(
+        isp.overallHealth === 'OUTAGE' ? 'CRITICAL' : (isp.overallHealth === 'DEGRADED' ? 'WARNING' : 'LIVE'),
+        'ISP_PING',
+        '',
+        `Internet response: ${isp.tier1LatencyMs ?? '--'} ms | Router: ${isp.wanGatewayLatencyMs ?? '--'} ms | DNS: ${isp.dnsResolutionMs ?? '--'} ms | Monitor traffic: ${fmtMbps(live.rxMbps)} ↓ / ${fmtMbps(live.txMbps)} ↑ | Unanswered probes: ${isp.probeFailurePct ?? '—'}%`
+      );
+    }
+    renderExecutiveBanner();
+    renderIspSection();
+    renderPingGraphSection();
+    return;
+  }
+  if (eventType === 'topology_update') {
+    appState.topology = payload;
+    if (typeof renderTopologySection === 'function') renderTopologySection();
+    return;
+  }
+  if (eventType === 'game_detected') {
+    const d = payload || {};
+    const endedLookup = [];
+    if (Array.isArray(d.endedSessionIds) && d.endedSessionIds.length) {
+      const activeList = (appState.gameActivity && Array.isArray(appState.gameActivity.logs))
+        ? appState.gameActivity.logs.filter(s => s && s.isActive)
+        : [];
+      const activeById = new Map(activeList.map(s => [s.id, s]));
+      for (const sid of d.endedSessionIds) {
+        const found = activeById.get(sid);
+        if (found) endedLookup.push(found);
+      }
+    }
+    applyGameActivitySnapshot(d.gameActivity);
+    applyLiveGameDetection(d.detection);
+    applyEndedGameSessions(d.endedSessionIds);
+    noteDashboardUpdate(d.detection?.timestamp || new Date().toISOString());
+    renderGamingSection();
+    if (typeof renderFacebookSection === 'function') renderFacebookSection();
+    if (d.detection && typeof isFacebookDetection === 'function' && isFacebookDetection(d.detection.gameId) && typeof renderFacebookEventTiming === 'function') {
+      renderFacebookEventTiming(d.detection, browserReceivedAt, Date.now());
+    }
+    if (d.gameActivity) renderGatewayClients();
+    if (d.detection && !d.updated && !d.gameActivity) {
+      if (!sendWsCommand({ action: 'refresh_activity' })) refreshGameActivityAuto(true);
+    }
+    if (typeof pushTerminalTick === 'function') {
+      if (d.detection && (!d.updated || d.detection.isBlocked)) {
+        const det = d.detection;
+        const status = det.isBlocked ? 'BLOCKED' : (det.isActive === false ? 'ENDED' : 'ACTIVE');
+        const whereParts = [det.deviceName || det.ip, det.connectedTo || det.routerIp, det.zoneLabel].filter(Boolean);
+        const whenStr = det.timestamp ? new Date(det.timestamp).toLocaleTimeString() : new Date().toLocaleTimeString();
+        const methodInfo = [det.detectionMethod, det.matchedIndicator].filter(Boolean).join(' · ');
+        pushTerminalTick(
+          det.isBlocked ? 'CRITICAL' : 'WARNING',
+          det.isBlocked ? 'GAME_BLOCKED' : 'GAME_DETECTED',
+          '',
+          `${det.gameIcon || '🎮'} ${det.gameName || det.gameId} | When: ${whenStr} | Where: ${whereParts.join(' → ')} | Status: ${status}${methodInfo ? ` (${methodInfo})` : ''}`,
+          det.ip || ''
+        );
+      }
+      const endedSessions = Array.isArray(d.endedSessions) && d.endedSessions.length ? d.endedSessions : endedLookup;
+      for (const s of endedSessions) {
+        const whereParts = [s.deviceName || s.ip, s.connectedTo || s.routerIp, s.zoneLabel].filter(Boolean);
+        const whenStr = new Date().toLocaleTimeString();
+        pushTerminalTick(
+          'INFO',
+          'GAME_ENDED',
+          '',
+          `${s.gameIcon || '🎮'} ${s.gameName || s.gameId} | When: ${whenStr} | Where: ${whereParts.join(' → ')} | Status: ENDED → Saved to History Logs`,
+          s.ip || ''
+        );
+      }
+    }
+    if (
+      currentWorkspace === 'events' &&
+      typeof loadHistoryLogs === 'function' &&
+      (d.detection || (Array.isArray(d.endedSessionIds) && d.endedSessionIds.length > 0))
+    ) {
+      loadHistoryLogs(false);
+    }
+    return;
+  }
+  if (['new_alert', 'resolved_alert', 'alert_updated', 'alert_dismissed'].includes(eventType)) {
+    if (!sendWsCommand({ action: 'refresh_snapshot' })) loadInitialState();
+    return;
+  }
+  if (eventType === 'network_event') {
+    if (typeof pushLiveNetworkEvent === 'function') pushLiveNetworkEvent(payload);
+    return;
+  }
+  if (eventType === 'events_cleared') {
+    appState.networkEvents = [];
+    if (typeof liveTerminalTicks !== 'undefined') liveTerminalTicks = [];
+    if (typeof renderTimeline === 'function') renderTimeline();
+    if (typeof loadHistoryLogs === 'function' && currentWorkspace === 'events') loadHistoryLogs(false);
+    return;
+  }
+  if (eventType === 'wan_throughput') {
+    applyLiveIspTelemetry({ liveThroughput: payload });
+    noteDashboardUpdate(payload?.timestamp);
+    renderLiveIspTelemetry();
+    return;
+  }
+  if (eventType === 'router_wan_throughput') {
+    applyLiveIspTelemetry({ routerWanThroughput: payload });
+    renderLiveIspTelemetry();
+    return;
+  }
+  if (eventType === 'speedtest_progress') {
+    handleSpeedTestProgress(payload);
+    return;
+  }
+  if (eventType === 'speedtest_result') {
+    const st = payload || {};
+    if (!appState.isp) appState.isp = {};
+    appState.isp.lastSpeedTest = st;
+    handleSpeedTestProgress({
+      ...st,
+      phase: 'complete',
+      currentMbps: st.downloadMbps,
+      downloadMbps: st.downloadMbps,
+      uploadMbps: st.uploadMbps,
+      pingMs: st.pingMs,
+      jitterMs: st.jitterMs,
+      rating: st.rating,
+      progressPct: 100,
+      message: st.rating || 'Speed test complete'
+    });
+    renderIspSection();
+    return;
+  }
+  if (eventType === 'portscan_progress') {
+    if (typeof handlePortScanProgress === 'function') handlePortScanProgress(payload);
+    return;
+  }
+  if (eventType === 'portscan_complete') {
+    if (typeof renderNmapScanReport === 'function') renderNmapScanReport(payload);
+  }
+}
+
+function initSseFallbackStream() {
   if (!window.EventSource) return;
+  realtimeTransport = 'sse';
   const es = new EventSource('/api/events');
   es.addEventListener('open', () => {
     gameEventStreamConnected = true;
@@ -466,235 +705,77 @@ function initEventStream() {
     renderTelemetryConnection();
     refreshGameActivityAuto();
   });
-  es.addEventListener('snapshot', e => {
-    try {
-      const { gameActivity, isp, ...state } = JSON.parse(e.data);
-      appState = { ...appState, ...state };
-      applyIspSnapshot(isp);
-      applyGameActivitySnapshot(gameActivity);
-      noteDashboardUpdate(state.timestamp);
-      renderAll();
-    } catch (_) {}
-  });
-  es.addEventListener('boot_progress', e => {
-    try {
-      const boot = JSON.parse(e.data);
-      updateBootOverlay(boot);
-    } catch (_) {}
-  });
-  es.addEventListener('telemetry', e => {
-    try {
-      const { gameActivity, isp, bootStatus, ...d } = JSON.parse(e.data);
-      if (bootStatus) updateBootOverlay(bootStatus);
-      appState = { ...appState, ...d };
-      applyIspSnapshot(isp);
-      applyGameActivitySnapshot(gameActivity);
-      noteDashboardUpdate(d.timestamp);
-      if (typeof pushTerminalTick === 'function' && Array.isArray(d.devices)) {
-        const up = d.devices.filter(x => x.alive).length;
-        const down = d.devices.filter(x => x.status === 'offline').length;
-        pushTerminalTick(
-          down > 0 ? 'WARNING' : 'LIVE',
-          'DEVICE_CYCLE',
-          '',
-          `Checked ${d.devices.length} monitored device(s): ${up} online, ${down} down.`
-        );
-      }
-      renderAll();
-    } catch (_) {}
-  });
-
-  es.addEventListener('inventory_update', e => {
-    try {
-      const d = JSON.parse(e.data);
-      if (d.inventory) appState.networkInventory = d.inventory;
-      if (d.events) appState.networkEvents = d.events;
-      if (d.devices) appState.devices = d.devices;
-      if (d.routers) appState.routers = d.routers;
-      if (d.activeAlerts) appState.activeAlerts = d.activeAlerts;
-      if (d.alertStats) appState.alertStats = d.alertStats;
-      if (d.lastDiscoveryAt) appState.lastDiscoveryAt = d.lastDiscoveryAt;
-      renderAll();
-    } catch (_) {}
-  });
-  es.addEventListener('router_update', e => {
-    try {
-      const d = JSON.parse(e.data);
-      appState.router = d;
-      if (Array.isArray(d.fleet)) {
-        appState.routers = d.fleet;
-      }
-      renderExecutiveBanner();
-      renderRouterSection();
-    } catch (_) {}
-  });
-  es.addEventListener('isp_update', e => {
-    try {
-      const isp = JSON.parse(e.data);
-      applyIspSnapshot(isp);
-      noteDashboardUpdate(isp.probeTimestamp);
-      if (typeof pushTerminalTick === 'function') {
-        const live = isp.liveThroughput || {};
-        pushTerminalTick(
-          isp.overallHealth === 'OUTAGE' ? 'CRITICAL' : (isp.overallHealth === 'DEGRADED' ? 'WARNING' : 'LIVE'),
-          'ISP_PING',
-          '',
-          `Internet response: ${isp.tier1LatencyMs ?? '--'} ms | Router: ${isp.wanGatewayLatencyMs ?? '--'} ms | DNS: ${isp.dnsResolutionMs ?? '--'} ms | Monitor traffic: ${fmtMbps(live.rxMbps)} ↓ / ${fmtMbps(live.txMbps)} ↑ | Unanswered probes: ${isp.probeFailurePct ?? '—'}%`
-        );
-      }
-      renderExecutiveBanner();
-      renderIspSection();
-      renderPingGraphSection();
-    } catch (_) {}
-  });
-  es.addEventListener('topology_update', e => {
-    try {
-      appState.topology = JSON.parse(e.data);
-      if (typeof renderTopologySection === 'function') {
-        renderTopologySection();
-      }
-    } catch (_) {}
-  });
-  es.addEventListener('game_detected', e => {
-    try {
-      const d = JSON.parse(e.data);
-      // Capture details of ending sessions before applyEndedGameSessions removes them
-      const endedLookup = [];
-      if (Array.isArray(d.endedSessionIds) && d.endedSessionIds.length) {
-        const activeList = (appState.gameActivity && Array.isArray(appState.gameActivity.logs))
-          ? appState.gameActivity.logs.filter(s => s && s.isActive)
-          : [];
-        const activeById = new Map(activeList.map(s => [s.id, s]));
-        for (const sid of d.endedSessionIds) {
-          const found = activeById.get(sid);
-          if (found) endedLookup.push(found);
-        }
-      }
-      applyGameActivitySnapshot(d.gameActivity);
-      applyLiveGameDetection(d.detection, d.updated);
-      applyEndedGameSessions(d.endedSessionIds);
-      renderGamingSection();
-      if (typeof renderFacebookSection === 'function') renderFacebookSection();
-      if (d.gameActivity) renderGatewayClients();
-      if (d.detection && !d.updated && !d.gameActivity) refreshGameActivityAuto(true);
-
-      // Stream detected & ended game sessions directly to Live Console (when, where, status)
-      if (typeof pushTerminalTick === 'function') {
-        if (d.detection && (!d.updated || d.detection.isBlocked)) {
-          const det = d.detection;
-          const status = det.isBlocked ? 'BLOCKED' : (det.isActive === false ? 'ENDED' : 'ACTIVE');
-          const whereParts = [det.deviceName || det.ip, det.connectedTo || det.routerIp, det.zoneLabel].filter(Boolean);
-          const whenStr = det.timestamp ? new Date(det.timestamp).toLocaleTimeString() : new Date().toLocaleTimeString();
-          const methodInfo = [det.detectionMethod, det.matchedIndicator].filter(Boolean).join(' · ');
-          pushTerminalTick(
-            det.isBlocked ? 'CRITICAL' : 'WARNING',
-            det.isBlocked ? 'GAME_BLOCKED' : 'GAME_DETECTED',
-            '',
-            `${det.gameIcon || '🎮'} ${det.gameName || det.gameId} | When: ${whenStr} | Where: ${whereParts.join(' → ')} | Status: ${status}${methodInfo ? ` (${methodInfo})` : ''}`,
-            det.ip || ''
-          );
-        }
-        const endedSessions = Array.isArray(d.endedSessions) && d.endedSessions.length ? d.endedSessions : endedLookup;
-        for (const s of endedSessions) {
-          const whereParts = [s.deviceName || s.ip, s.connectedTo || s.routerIp, s.zoneLabel].filter(Boolean);
-          const whenStr = new Date().toLocaleTimeString();
-          pushTerminalTick(
-            'INFO',
-            'GAME_ENDED',
-            '',
-            `${s.gameIcon || '🎮'} ${s.gameName || s.gameId} | When: ${whenStr} | Where: ${whereParts.join(' → ')} | Status: ENDED → Saved to History Logs`,
-            s.ip || ''
-          );
-        }
-      }
-      if (
-        currentWorkspace === 'events' &&
-        typeof loadHistoryLogs === 'function' &&
-        (d.detection || (Array.isArray(d.endedSessionIds) && d.endedSessionIds.length > 0))
-      ) {
-        loadHistoryLogs(false);
-      }
-    } catch (_) {}
-  });
-  ['new_alert', 'resolved_alert', 'alert_updated', 'alert_dismissed'].forEach(evName => {
-    es.addEventListener(evName, () => {
+  const sseEvents = [
+    'snapshot', 'boot_progress', 'sensor_status', 'game_activity', 'telemetry',
+    'inventory_update', 'router_update', 'isp_update', 'topology_update',
+    'game_detected', 'new_alert', 'resolved_alert', 'alert_updated', 'alert_dismissed',
+    'network_event', 'events_cleared', 'wan_throughput', 'router_wan_throughput',
+    'speedtest_progress', 'speedtest_result', 'portscan_progress', 'portscan_complete'
+  ];
+  sseEvents.forEach(evName => {
+    es.addEventListener(evName, e => {
+      const browserReceivedAt = Date.now();
       try {
-        loadInitialState();
+        dispatchRealtimeEvent(evName, e.data ? JSON.parse(e.data) : {}, browserReceivedAt);
       } catch (_) {}
     });
   });
-  es.addEventListener('network_event', e => {
-    try {
-      const ev = JSON.parse(e.data);
-      if (typeof pushLiveNetworkEvent === 'function') {
-        pushLiveNetworkEvent(ev);
+}
+
+function initEventStream() {
+  if (typeof WebSocket !== 'function') {
+    initSseFallbackStream();
+    return;
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const wsUrl = `${proto}//${window.location.host}/ws/events`;
+  let opened = false;
+  try {
+    const ws = new WebSocket(wsUrl);
+    realtimeSocket = ws;
+    ws.addEventListener('open', () => {
+      opened = true;
+      wsEverConnected = true;
+      wsReconnectDelayMs = 500;
+      realtimeTransport = 'ws';
+      gameEventStreamConnected = true;
+      renderTelemetryConnection();
+      if (realtimePingTimer) clearInterval(realtimePingTimer);
+      realtimePingTimer = setInterval(() => sendWsCommand({ action: 'ping' }), 25000);
+    });
+    ws.addEventListener('message', event => {
+      const browserReceivedAt = Date.now();
+      try {
+        const frame = JSON.parse(event.data);
+        if (frame && frame.event) dispatchRealtimeEvent(frame.event, frame.data, browserReceivedAt);
+      } catch (_) {}
+    });
+    ws.addEventListener('close', ev => {
+      if (realtimePingTimer) {
+        clearInterval(realtimePingTimer);
+        realtimePingTimer = null;
       }
-    } catch (_) {}
-  });
-  es.addEventListener('events_cleared', () => {
-    appState.networkEvents = [];
-    if (typeof liveTerminalTicks !== 'undefined') {
-      liveTerminalTicks = [];
-    }
-    if (typeof renderTimeline === 'function') renderTimeline();
-    if (typeof loadHistoryLogs === 'function' && currentWorkspace === 'events') loadHistoryLogs(false);
-  });
-  es.addEventListener('wan_throughput', e => {
-    try {
-      const liveThroughput = JSON.parse(e.data);
-      applyLiveIspTelemetry({liveThroughput});
-      noteDashboardUpdate(liveThroughput.timestamp);
-      renderLiveIspTelemetry();
-    } catch (_) {}
-  });
-  es.addEventListener('router_wan_throughput', e => {
-    try {
-      applyLiveIspTelemetry({routerWanThroughput: JSON.parse(e.data)});
-      renderLiveIspTelemetry();
-    } catch (_) {}
-  });
-  es.addEventListener('speedtest_progress', e => {
-    try {
-      const d = JSON.parse(e.data);
-      handleSpeedTestProgress(d);
-    } catch (_) {}
-  });
-  es.addEventListener('speedtest_result', e => {
-    try {
-      const st = JSON.parse(e.data);
-      if (!appState.isp) appState.isp = {};
-      appState.isp.lastSpeedTest = st;
-      handleSpeedTestProgress({
-        ...st,
-        phase: 'complete',
-        currentMbps: st.downloadMbps,
-        downloadMbps: st.downloadMbps,
-        uploadMbps: st.uploadMbps,
-        pingMs: st.pingMs,
-        jitterMs: st.jitterMs,
-        rating: st.rating,
-        progressPct: 100,
-        message: st.rating || 'Speed test complete'
-      });
-      renderIspSection();
-    } catch (_) {}
-  });
-  es.addEventListener('portscan_progress', e => {
-    try {
-      const d = JSON.parse(e.data);
-      if (typeof handlePortScanProgress === 'function') {
-        handlePortScanProgress(d);
+      realtimeSocket = null;
+      gameEventStreamConnected = false;
+      renderTelemetryConnection();
+      if (ev.code === 4401) {
+        window.location.assign('/login/?next=' + encodeURIComponent(window.location.pathname + window.location.hash));
+        return;
       }
-    } catch (_) {}
-  });
-  es.addEventListener('portscan_complete', e => {
-    try {
-      const report = JSON.parse(e.data);
-      if (typeof renderNmapScanReport === 'function') {
-        renderNmapScanReport(report);
+      if (!opened && !wsEverConnected) {
+        initSseFallbackStream();
+        return;
       }
-    } catch (_) {}
-  });
+      const delay = wsReconnectDelayMs;
+      wsReconnectDelayMs = Math.min(5000, Math.round(wsReconnectDelayMs * 1.6));
+      setTimeout(initEventStream, delay);
+    });
+    ws.addEventListener('error', () => {
+      // Close handler manages reconnect or SSE fallback cleanly.
+    });
+  } catch (_) {
+    initSseFallbackStream();
+  }
 }
 
 async function promoteLanDeviceAsInfra(ip, mac, encodedName) {
@@ -896,7 +977,9 @@ document.addEventListener('DOMContentLoaded', () => {
   if (typeof loadNmapCatalog === 'function') {
     loadNmapCatalog();
   }
-  setInterval(() => { if (!document.hidden) loadInitialState(); }, 15000);
+  setInterval(() => {
+    if (!document.hidden && !(gameEventStreamConnected && realtimeTransport === 'ws')) loadInitialState();
+  }, 15000);
   setInterval(renderTelemetryConnection, 2000);
   let livePollInProgress = false;
   setInterval(async () => {

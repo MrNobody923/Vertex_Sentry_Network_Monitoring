@@ -10,7 +10,6 @@ from xml.etree import ElementTree
 
 from .config import utc_now
 
-
 WAN_SERVICE = "urn:schemas-upnp-org:service:WANCommonInterfaceConfig:1"
 DISCOVERY_RETRY_SECONDS = 60
 ROUTER_SAMPLE_SECONDS = 2
@@ -29,9 +28,15 @@ def _router_http(ip: str, url: str, action: str = "") -> ElementTree.Element:
                 's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">'
                 f'<s:Body><u:{action} xmlns:u="{WAN_SERVICE}" /></s:Body></s:Envelope>'
             )
-            conn.request("POST", path, body=body, headers={
-                "Content-Type": 'text/xml; charset="utf-8"', "SOAPAction": f'"{WAN_SERVICE}#{action}"',
-            })
+            conn.request(
+                "POST",
+                path,
+                body=body,
+                headers={
+                    "Content-Type": 'text/xml; charset="utf-8"',
+                    "SOAPAction": f'"{WAN_SERVICE}#{action}"',
+                },
+            )
         else:
             conn.request("GET", path)
         response = conn.getresponse()
@@ -99,10 +104,16 @@ class RouterWanSampler:
         index = config.get("wanInterfaceIndex")
         if type(index) is int and 0 < index <= 2_147_483_647:
             prefix = "1.3.6.1.2.1.31.1.1.1"
-            counters = self._snmp_get(ip, {
-                "rx": f"{prefix}.6.{index}", "tx": f"{prefix}.10.{index}",
-                "discontinuity": f"{prefix}.19.{index}",
-            }, community=config.get("snmpCommunity") or "public", timeout=0.3)
+            counters = self._snmp_get(
+                ip,
+                {
+                    "rx": f"{prefix}.6.{index}",
+                    "tx": f"{prefix}.10.{index}",
+                    "discontinuity": f"{prefix}.19.{index}",
+                },
+                community=config.get("snmpCommunity") or "public",
+                timeout=0.3,
+            )
             if "rx" in counters and "tx" in counters:
                 rx, tx = counters["rx"], counters["tx"]
                 if rx.isdecimal() and tx.isdecimal():

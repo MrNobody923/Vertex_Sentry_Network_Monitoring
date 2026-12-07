@@ -36,4 +36,3 @@ services:
     # On a Linux Docker host, you can uncomment the line below (and remove `ports:`)
     # to run directly on the physical host interface for native Layer-2 ARP + NIC rx/tx counters:
     # network_mode: host
-

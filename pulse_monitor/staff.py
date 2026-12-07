@@ -1,4 +1,5 @@
 """Staff session and machine access rules for the dashboard."""
+
 import secrets
 
 from django.contrib.auth.forms import AuthenticationForm
@@ -11,12 +12,14 @@ from django.utils.deprecation import MiddlewareMixin
 
 from .sensor_auth import sensor_token
 
-PUBLIC_BRAND_ASSETS = frozenset({
-    "/favicon.ico",
-    "/vertex-sentry-192.png",
-    "/vertex-sentry.png",
-    "/manifest.json",
-})
+PUBLIC_BRAND_ASSETS = frozenset(
+    {
+        "/favicon.ico",
+        "/vertex-sentry-192.png",
+        "/vertex-sentry.png",
+        "/manifest.json",
+    }
+)
 UNSAFE_LOGIN_REDIRECT_PREFIXES = (
     "/favicon.ico",
     "/vertex-sentry",
@@ -68,16 +71,22 @@ def csrf_failure(request, reason: str = "") -> HttpResponse:
 
 
 SENSOR_METHODS = {
-    "/api/gaming/blocks": "GET", "/api/gaming/activity": "GET",
-    "/api/gaming/android": "POST", "/api/gaming/detect": "POST",
-    "/api/gaming/dismiss": "POST", "/api/gaming/sensor-heartbeat": "POST",
+    "/api/gaming/blocks": "GET",
+    "/api/gaming/activity": "GET",
+    "/api/gaming/android": "POST",
+    "/api/gaming/detect": "POST",
+    "/api/gaming/dismiss": "POST",
+    "/api/gaming/sensor-heartbeat": "POST",
 }
 
 
 class StaffAccess(MiddlewareMixin):
     def process_view(self, request, view_func, view_args, view_kwargs):
         path = request.path_info.rstrip("/")
-        if request.resolver_match.url_name in {"staff-login", "liveness"} and not request.resolver_match.namespace:
+        if (
+            request.resolver_match.url_name in {"staff-login", "liveness"}
+            and not request.resolver_match.namespace
+        ):
             return None
         if request.method in {"GET", "HEAD"} and path in PUBLIC_BRAND_ASSETS:
             return None
@@ -101,15 +110,21 @@ class StaffAccess(MiddlewareMixin):
         if not request.user.is_active or not request.user.is_staff:
             return JsonResponse({"error": "Staff access required"}, status=403)
         if not request.user.is_superuser and (
-            path.startswith(("/staff-admin", "/static/admin")) or
-            (request.method not in {"GET", "HEAD", "OPTIONS"} and path != "/logout")
+            path.startswith(("/staff-admin", "/static/admin"))
+            or (request.method not in {"GET", "HEAD", "OPTIONS"} and path != "/logout")
         ):
             return JsonResponse({"error": "Administrator access required"}, status=403)
         return None
 
     def process_response(self, request, response):
         add_never_cache_headers(response)
-        if (request.method not in {"GET", "HEAD", "OPTIONS"} and
-                getattr(getattr(request, "user", None), "is_superuser", False) and request.path_info != "/logout/"):
-            print(f"[staff] user={request.user.pk} method={request.method} path={request.path_info!r} status={response.status_code}", flush=True)
+        if (
+            request.method not in {"GET", "HEAD", "OPTIONS"}
+            and getattr(getattr(request, "user", None), "is_superuser", False)
+            and request.path_info != "/logout/"
+        ):
+            print(
+                f"[staff] user={request.user.pk} method={request.method} path={request.path_info!r} status={response.status_code}",
+                flush=True,
+            )
         return response

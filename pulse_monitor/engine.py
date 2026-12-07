@@ -12,9 +12,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from .alerts import AlertsMixin
-from .config import DEFAULT_CONFIG, merge_config, utc_now
+from .config import merge_config, utc_now
 from .diagnostics import DiagnosticsMixin
 from .discovery import DiscoveryMixin
+from .facebook_detector import list_facebook_browser_windows
 from .game_detector import GameDetectorMixin, host_game_processes, list_windows_processes
 from .isp_speed import IspSpeedMixin
 from .operations import OperationsMixin
@@ -45,16 +46,15 @@ class Monitor(
         data_dir.mkdir(parents=True, exist_ok=True)
         if config_file.exists():
             try:
-                self.config = merge_config(
-                    json.loads(config_file.read_text(encoding="utf-8"))
-                )
+                self.config = merge_config(json.loads(config_file.read_text(encoding="utf-8")))
             except (OSError, json.JSONDecodeError) as exc:
                 raise RuntimeError(f"Unable to load {config_file}: {exc}") from exc
         else:
-            self.config = json.loads(json.dumps(DEFAULT_CONFIG))
+            self.config = merge_config({})
             self.save_config()
 
         self.event_subscribers: set[queue.Queue[dict | None]] = set()
+        self.ws_subscribers: set[tuple] = set()
         self._discovered_networks: list[ipaddress.IPv4Network] = []
         self._skip_live_probe_in_test = False
         self.history: dict[str, list[float | None]] = {}
@@ -63,8 +63,7 @@ class Monitor(
         self.active_alerts: dict[str, dict] = {
             alert["key"]: alert
             for alert in self.config.get("alerts", [])
-            if alert.get("key")
-            and alert.get("status") in {"ACTIVE", "ACKNOWLEDGED", "INVESTIGATING"}
+            if alert.get("key") and alert.get("status") in {"ACTIVE", "ACKNOWLEDGED", "INVESTIGATING"}
         }
         self._event_store()
         self._topology_store()
@@ -147,7 +146,9 @@ class Monitor(
             devices = self.get_devices()
             now = time.monotonic()
             active_ids = {device["id"] for device in devices}
-            self._next_device_probe = {key: value for key, value in self._next_device_probe.items() if key in active_ids}
+            self._next_device_probe = {
+                key: value for key, value in self._next_device_probe.items() if key in active_ids
+            }
             due = []
             for device in devices:
                 last_ip, deadline = self._next_device_probe.get(device["id"], ("", 0.0))
@@ -160,14 +161,26 @@ class Monitor(
                 results = list(pool.map(self.probe_device, due))
             with self.lock:
                 active = {device["ip"]: device["id"] for device in self.config["devices"]}
-                merged = {ip: result for ip, result in self.latest_devices.items() if active.get(ip) == result.get("id")}
+                merged = {
+                    ip: result
+                    for ip, result in self.latest_devices.items()
+                    if active.get(ip) == result.get("id")
+                }
                 for result in results:
                     ip, device_id = result["ip"], result["id"]
                     if active.get(ip) != device_id:
                         continue
                     previous = before.get(ip, {})
-                    first_failure = result.get("connectivityState") == "DEVICE_DOWN" and previous.get("connectivityState") != "DEVICE_DOWN"
-                    if first_failure and result.get("mac") and self._background_workers_started and not self._stop.is_set():
+                    first_failure = (
+                        result.get("connectivityState") == "DEVICE_DOWN"
+                        and previous.get("connectivityState") != "DEVICE_DOWN"
+                    )
+                    if (
+                        first_failure
+                        and result.get("mac")
+                        and self._background_workers_started
+                        and not self._stop.is_set()
+                    ):
                         threading.Thread(
                             target=self.refresh_live_arp_and_infra,
                             daemon=True,
@@ -205,7 +218,8 @@ class Monitor(
                 "fixSteps": d.get("fixSteps", []),
             }
             for d in devices
-            if not d.get("archived") and (d.get("status") in {"offline", "warning"} or not d.get("alive", True))
+            if not d.get("archived")
+            and (d.get("status") in {"offline", "warning"} or not d.get("alive", True))
         ]
 
         return {
@@ -258,8 +272,12 @@ class Monitor(
             },
             "counts": {
                 "devicesTotal": len(devices),
-                "devicesOnline": sum(1 for d in devices if d.get("alive") and d.get("directlyReachable") is not False),
-                "devicesObservedOnly": sum(1 for d in devices if d.get("connectivityState") == "ARP_OBSERVED"),
+                "devicesOnline": sum(
+                    1 for d in devices if d.get("alive") and d.get("directlyReachable") is not False
+                ),
+                "devicesObservedOnly": sum(
+                    1 for d in devices if d.get("connectivityState") == "ARP_OBSERVED"
+                ),
                 "devicesDown": sum(1 for d in devices if d.get("status") == "offline"),
                 "devicesDegraded": sum(1 for d in devices if d.get("status") == "warning"),
                 "activeAlerts": len(alerts),
@@ -345,14 +363,10 @@ class Monitor(
         try:
             gw_ip = str(self.config.get("router", {}).get("ip") or "192.168.0.1")
             host_ip = (
-                "127.0.0.1"
-                if self._skip_live_probe_in_test
-                else self._detect_host_lan_ip("127.0.0.1", gw_ip)
+                "127.0.0.1" if self._skip_live_probe_in_test else self._detect_host_lan_ip("127.0.0.1", gw_ip)
             )
             if not self._skip_live_probe_in_test:
-                threading.Thread(
-                    target=self.refresh_isp_identity, daemon=True, name="boot-isp-id"
-                ).start()
+                threading.Thread(target=self.refresh_isp_identity, daemon=True, name="boot-isp-id").start()
             self._update_boot_status(
                 phase="dhcp_sweep",
                 progressPct=48,
@@ -382,7 +396,9 @@ class Monitor(
 
             inv = self.get_inventory()
             online_cnt = sum(1 for item in inv if item.get("isOnline"))
-            sync_info = (disc.get("infrastructureSync") or disc.get("sync") or {}) if isinstance(disc, dict) else {}
+            sync_info = (
+                (disc.get("infrastructureSync") or disc.get("sync") or {}) if isinstance(disc, dict) else {}
+            )
             migrated = int(sync_info.get("migratedIps") or sync_info.get("updated") or 0)
             done = self._update_boot_status(
                 running=False,
@@ -437,6 +453,7 @@ class Monitor(
         payload = {"event": event_type, "data": data}
         with self.lock:
             subscribers = list(self.event_subscribers)
+            ws_subs = list(getattr(self, "ws_subscribers", ()))
         for subscriber in subscribers:
             try:
                 subscriber.put_nowait(payload)
@@ -452,6 +469,21 @@ class Monitor(
                     subscriber.put_nowait(None)
                 except queue.Full:
                     pass
+        if ws_subs:
+            def _push_ws(ws_q, item, sub_tuple) -> None:
+                try:
+                    ws_q.put_nowait(item)
+                except Exception:
+                    with self.lock:
+                        self.ws_subscribers.discard(sub_tuple)
+
+            for sub_tuple in ws_subs:
+                loop, ws_q = sub_tuple
+                try:
+                    loop.call_soon_threadsafe(_push_ws, ws_q, payload, sub_tuple)
+                except RuntimeError:
+                    with self.lock:
+                        self.ws_subscribers.discard(sub_tuple)
 
     def start(self) -> None:
         self._background_workers_started = True
@@ -469,21 +501,11 @@ class Monitor(
             )
         except Exception:
             pass
-        threading.Thread(
-            target=self._monitor_loop, daemon=True, name="network-monitor"
-        ).start()
-        threading.Thread(
-            target=self._isp_ping_loop, daemon=True, name="isp-ping"
-        ).start()
-        threading.Thread(
-            target=self._wan_throughput_loop, daemon=True, name="wan-throughput"
-        ).start()
-        threading.Thread(
-            target=self._router_wan_loop, daemon=True, name="router-wan-throughput"
-        ).start()
-        threading.Thread(
-            target=self._game_realtime_loop, daemon=True, name="game-realtime"
-        ).start()
+        threading.Thread(target=self._monitor_loop, daemon=True, name="network-monitor").start()
+        threading.Thread(target=self._isp_ping_loop, daemon=True, name="isp-ping").start()
+        threading.Thread(target=self._wan_throughput_loop, daemon=True, name="wan-throughput").start()
+        threading.Thread(target=self._router_wan_loop, daemon=True, name="router-wan-throughput").start()
+        threading.Thread(target=self._game_realtime_loop, daemon=True, name="game-realtime").start()
         threading.Thread(
             target=self._game_control_expiry_loop, daemon=True, name="game-control-expiry"
         ).start()
@@ -491,9 +513,7 @@ class Monitor(
         self.trigger_dynamic_ip_sync(force=True)
         threading.Thread(target=self._switch_ports_loop, daemon=True, name="switch-ports").start()
         if sys.platform == "win32":
-            threading.Thread(
-                target=self._host_game_process_loop, daemon=True, name="game-processes"
-            ).start()
+            threading.Thread(target=self._host_game_process_loop, daemon=True, name="game-processes").start()
         self.start_game_listeners()
 
     def stop(self) -> None:
@@ -509,6 +529,18 @@ class Monitor(
                     router_ip = self.config.get("router", {}).get("ip") or ""
                     host_ip = self._detect_host_lan_ip("127.0.0.1", router_ip)
                     current = host_game_processes(host_ip, processes)
+                    fb_tabs = list_facebook_browser_windows()
+                    if fb_tabs:
+                        current.setdefault(
+                            (host_ip, "facebook_web"),
+                            {
+                                "ip": host_ip,
+                                "gameId": "facebook_web",
+                                "domain": "www.facebook.com",
+                                "matchedIndicator": f"Browser tab: {fb_tabs[0]}",
+                                "detectionMethod": "Windows Browser Tab",
+                            },
+                        )
                     for key in last_seen.keys() - current.keys():
                         self.mark_game_session_ended_by_ip_game(*key)
                         del last_seen[key]
@@ -581,27 +613,24 @@ class Monitor(
                 except Exception:
                     game_activity = None
                 self.broadcast(
-                "telemetry",
-                {
-                    "timestamp": utc_now(),
-                    "router": self.router_state,
-                    "routers": fleet,
-                    "isp": self.get_isp_state(),
-                    "devices": self._hydrated_devices(),
-                    "topology": self.get_topology(),
-                    "activeAlerts": self.get_active_alerts(),
-                    "alertStats": self.get_alert_stats(),
-                    "networkEvents": self.get_events(200),
-                    **({"gameActivity": game_activity} if game_activity is not None else {}),
-                },
+                    "telemetry",
+                    {
+                        "timestamp": utc_now(),
+                        "router": self.router_state,
+                        "routers": fleet,
+                        "isp": self.get_isp_state(),
+                        "devices": self._hydrated_devices(),
+                        "topology": self.get_topology(),
+                        "activeAlerts": self.get_active_alerts(),
+                        "alertStats": self.get_alert_stats(),
+                        "networkEvents": self.get_events(200),
+                        **({"gameActivity": game_activity} if game_activity is not None else {}),
+                    },
                 )
             full_sweep_due = background_scans and (
-                self._daily_discovery_due()
-                or (last_scan_attempt is None and not self.get_inventory())
+                self._daily_discovery_due() or (last_scan_attempt is None and not self.get_inventory())
             )
-            if full_sweep_due and (
-                last_scan_attempt is None or cycle_started - last_scan_attempt >= 300
-            ):
+            if full_sweep_due and (last_scan_attempt is None or cycle_started - last_scan_attempt >= 300):
                 last_scan_attempt = cycle_started
                 try:
                     self.discover_devices()
@@ -625,4 +654,3 @@ class Monitor(
                 except (RuntimeError, OSError) as exc:
                     print(f"[monitor] Real-time LAN discovery failed: {exc}", flush=True)
             self._stop.wait(max(0.5, 5 - (time.monotonic() - cycle_started)))
-

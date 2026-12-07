@@ -1,5 +1,6 @@
 import subprocess
 from unittest.mock import MagicMock, patch
+
 from tests.support import MonitorTestCase
 
 
@@ -10,10 +11,10 @@ class PortScannerTests(MonitorTestCase):
                 return MagicMock()
             raise ConnectionRefusedError
 
-        with patch("pulse_monitor.port_scanner.socket.create_connection", side_effect=fake_connect), patch.object(
-            self.monitor, "_find_nmap_binary", return_value=""
-        ), patch.object(
-            self.monitor, "_grab_service_banner", return_value="TestBanner/1.0"
+        with (
+            patch("pulse_monitor.port_scanner.socket.create_connection", side_effect=fake_connect),
+            patch.object(self.monitor, "_find_nmap_binary", return_value=""),
+            patch.object(self.monitor, "_grab_service_banner", return_value="TestBanner/1.0"),
         ):
             report = self.monitor.run_port_scan(
                 "127.0.0.1", profile="custom", custom_ports="22-23, 80, 443, 445"
@@ -58,12 +59,11 @@ class PortScannerTests(MonitorTestCase):
 </nmaprun>"""
 
         mock_proc = subprocess.CompletedProcess(args=["nmap"], returncode=0, stdout=sample_xml, stderr="")
-        with patch.object(self.monitor, "_find_nmap_binary", return_value="nmap"), patch.object(
-            self.monitor, "_grab_service_banner", return_value=""
-        ), patch(
-            "pulse_monitor.port_scanner.socket.create_connection", return_value=MagicMock()
-        ), patch(
-            "pulse_monitor.port_scanner.subprocess.run", return_value=mock_proc
+        with (
+            patch.object(self.monitor, "_find_nmap_binary", return_value="nmap"),
+            patch.object(self.monitor, "_grab_service_banner", return_value=""),
+            patch("pulse_monitor.port_scanner.socket.create_connection", return_value=MagicMock()),
+            patch("pulse_monitor.port_scanner.subprocess.run", return_value=mock_proc),
         ):
             report = self.monitor.run_port_scan(
                 "127.0.0.1", profile="custom", custom_ports="445, 2323, 8443, 9999"
@@ -100,16 +100,23 @@ class PortScannerTests(MonitorTestCase):
           <port protocol="tcp" portid="21"><state state="filtered" reason="no-response"/></port>
         </ports></host></nmaprun>"""
         proc = subprocess.CompletedProcess(args=["nmap"], returncode=0, stdout=xml, stderr="")
-        with patch("pulse_monitor.port_scanner.socket.create_connection", side_effect=fake_connect), patch.object(
-            self.monitor, "_find_nmap_binary", return_value="nmap"
-        ), patch("pulse_monitor.port_scanner.subprocess.run", return_value=proc):
+        with (
+            patch("pulse_monitor.port_scanner.socket.create_connection", side_effect=fake_connect),
+            patch.object(self.monitor, "_find_nmap_binary", return_value="nmap"),
+            patch("pulse_monitor.port_scanner.subprocess.run", return_value=proc),
+        ):
             report = self.monitor.run_port_scan("127.0.0.1", profile="custom", custom_ports="21-24")
 
         ports = {p["port"]: (p["state"], p["reason"]) for p in report["allPorts"]}
-        self.assertEqual(ports, {
-            21: ("closed", "connection-refused"), 22: ("unconfirmed", "connection-error"),
-            23: ("filtered", "admin-prohibited"), 24: ("unconfirmed", "timeout"),
-        })
+        self.assertEqual(
+            ports,
+            {
+                21: ("closed", "connection-refused"),
+                22: ("unconfirmed", "connection-error"),
+                23: ("filtered", "admin-prohibited"),
+                24: ("unconfirmed", "timeout"),
+            },
+        )
         self.assertEqual(report["counts"]["closed"], 1)
         self.assertEqual(report["counts"]["filtered"], 1)
         self.assertEqual(report["counts"]["unconfirmed"], 2)
@@ -125,16 +132,24 @@ class PortScannerTests(MonitorTestCase):
         ):
             grouped = self.monitor._run_nmap_cli("nmap", "127.0.0.1", [21, 22], 650)
             ambiguous = self.monitor._run_nmap_cli("nmap", "127.0.0.1", [21, 22, 23], 650)
-        self.assertEqual({port: result["state"] for port, result in grouped["ports"].items()}, {21: "closed", 22: "closed"})
+        self.assertEqual(
+            {port: result["state"] for port, result in grouped["ports"].items()}, {21: "closed", 22: "closed"}
+        )
         self.assertEqual(ambiguous["ports"], {})
 
     def test_single_port_rechecks_indeterminate_socket_result_with_nmap(self) -> None:
-        with patch("pulse_monitor.port_scanner.socket.create_connection", side_effect=TimeoutError), patch.object(
-            self.monitor, "_find_nmap_binary", return_value="nmap"
-        ), patch.object(self.monitor, "_run_nmap_cli", side_effect=[
-            {"ports": {22: {"state": "closed", "reason": "conn-refused"}}},
-            {"error": "Nmap timed out"},
-        ]) as nmap:
+        with (
+            patch("pulse_monitor.port_scanner.socket.create_connection", side_effect=TimeoutError),
+            patch.object(self.monitor, "_find_nmap_binary", return_value="nmap"),
+            patch.object(
+                self.monitor,
+                "_run_nmap_cli",
+                side_effect=[
+                    {"ports": {22: {"state": "closed", "reason": "conn-refused"}}},
+                    {"error": "Nmap timed out"},
+                ],
+            ) as nmap,
+        ):
             closed = self.monitor.check_tcp_port("127.0.0.1", 22)
             unconfirmed = self.monitor.check_tcp_port("127.0.0.1", 22)
 

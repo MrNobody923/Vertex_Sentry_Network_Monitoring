@@ -1,3 +1,6 @@
+import csv
+import io
+import json
 import os
 import tempfile
 import threading
@@ -18,19 +21,19 @@ class DjangoDashboardTests(unittest.TestCase):
         super().setUpClass()
         os.environ.setdefault("DJANGO_SETTINGS_MODULE", "pulse_monitor.django_settings")
         django.setup()
-        from django.conf import settings
-        cls._auth_tmp = tempfile.TemporaryDirectory()
-        settings.DATABASES["default"]["NAME"] = Path(cls._auth_tmp.name) / "accounts.sqlite3"
-        call_command("migrate", interactive=False, verbosity=0)
         from django.contrib.auth.models import User
-        cls.admin_user = User.objects.create_superuser("admin_test", "admin@example.com", "StrongPass!234")
-
-    @classmethod
-    def tearDownClass(cls):
         from django.db import connections
-        connections.close_all()
-        cls._auth_tmp.cleanup()
-        super().tearDownClass()
+
+        auth_dir = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(auth_dir.cleanup)
+        database = connections["default"]
+        database.close()
+        database_path = patch.dict(database.settings_dict, {"NAME": Path(auth_dir.name) / "accounts.sqlite3"})
+        database_path.start()
+        cls.addClassCleanup(database_path.stop)
+        cls.addClassCleanup(database.close)
+        call_command("migrate", interactive=False, verbosity=0)
+        cls.admin_user = User.objects.create_superuser("admin_test", "admin@example.com", "StrongPass!234")
 
     def setUp(self):
         self.client = Client(HTTP_HOST="localhost:3000")
@@ -48,11 +51,61 @@ class DjangoDashboardTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/status").json(), {"online": True})
         self.assertEqual(self.client.get("/api/unknown").status_code, 404)
         self.assertEqual(self.client.patch("/api/status").status_code, 405)
-        self.assertEqual(self.client.post("/api/gaming/android", "{}", content_type="application/json",
-                                         HTTP_ORIGIN="https://other.example").status_code, 403)
-        self.assertEqual(self.client.post("/api/gaming/android", "{}", content_type="application/json",
-                                         REMOTE_ADDR="192.168.0.7").status_code, 403)
-        self.assertEqual(self.client.post("/api/gaming/android", "{", content_type="application/json").status_code, 400)
+        self.assertEqual(
+            self.client.post(
+                "/api/gaming/android",
+                "{}",
+                content_type="application/json",
+                HTTP_ORIGIN="https://other.example",
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/gaming/android", "{}", content_type="application/json", REMOTE_ADDR="192.168.0.7"
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post("/api/gaming/android", "{", content_type="application/json").status_code, 400
+        )
+
+    def test_csv_exports_preserve_columns_and_escape_spreadsheet_formulas(self):
+        self.monitor.get_inventory.return_value = [
+            {"observedMac": "", "mac": "inferred", "name": " =office", "vendor": "A,B"}
+        ]
+        self.monitor.get_history_logs.return_value = {
+            "items": [{"title": "@event", "message": "line 1\nline 2"}]
+        }
+        for resource, fields, expected in (
+            (
+                "inventory",
+                ["mac", "ip", "vendor", "name", "firstSeen", "lastSeen", "authorized"],
+                {"mac": "", "name": "' =office", "vendor": "A,B"},
+            ),
+            (
+                "history",
+                [
+                    "timestamp",
+                    "severity",
+                    "category",
+                    "eventType",
+                    "deviceName",
+                    "ip",
+                    "mac",
+                    "title",
+                    "message",
+                ],
+                {"title": "'@event", "message": "line 1\nline 2"},
+            ),
+        ):
+            with self.subTest(resource=resource):
+                response = self.client.get(f"/api/network/{resource}/export")
+                self.assertEqual(response.status_code, 200)
+                reader = csv.DictReader(io.StringIO(response.content.decode("utf-8-sig")))
+                self.assertEqual(reader.fieldnames, fields)
+                (row,) = reader
+                self.assertEqual({key: row[key] for key in expected}, expected)
 
     def test_stream_releases_subscriber_on_disconnect(self):
         for read_snapshot in (False, True):
@@ -60,9 +113,60 @@ class DjangoDashboardTests(unittest.TestCase):
             self.assertIsInstance(response, StreamingHttpResponse)
             self.assertEqual(len(self.monitor.event_subscribers), 1)
             if read_snapshot:
-                self.assertEqual(next(iter(response)), b'event: snapshot\ndata: {"online":true}\n\n')
+                stream = iter(response)
+                self.assertEqual(next(stream), b'event: snapshot\ndata: {"online":true}\n\n')
+                self.assertEqual(next(stream), b"retry: 500\n\n")
+                (subscriber,) = self.monitor.event_subscribers
+                subscriber.put_nowait({"event": "game_detected", "data": {"id": "remote-device-event"}})
+                self.assertEqual(
+                    next(stream), b'event: game_detected\ndata: {"id":"remote-device-event"}\n\n'
+                )
             response.close()
             self.assertFalse(self.monitor.event_subscribers)
+
+    def test_facebook_report_timing_reaches_event_stream(self):
+        import monitor as monitor_module
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.multiple(
+                monitor_module,
+                DATA_DIR=root,
+                CONFIG_FILE=root / "config.json",
+                DATABASE_FILE=root / "network.db",
+            ):
+                monitor = monitor_module.Monitor()
+                monitor._skip_live_probe_in_test = True
+                with (
+                    patch("pulse_monitor.http_handler._active_monitor", return_value=monitor),
+                    patch.object(monitor, "snapshot", return_value={}),
+                ):
+                    response = self.client.get("/api/events")
+                    self.addCleanup(response.close)
+                    stream = iter(response)
+                    next(stream)  # Initial snapshot
+                    next(stream)  # Reconnect interval
+                    observed = 1700000000123
+                    report = self.client.post(
+                        "/api/gaming/detect",
+                        {
+                            "ip": "192.168.0.91",
+                            "domain": "web.facebook.com",
+                            "includeActivity": False,
+                            "observedAtMs": observed,
+                            "receivedAtMs": 1,
+                        },
+                        content_type="application/json",
+                    )
+                    self.assertEqual(report.status_code, 201)
+                    frame = next(stream).decode()
+                    self.assertTrue(frame.startswith("event: game_detected\n"))
+                    detection = json.loads(frame.split("data: ", 1)[1])["detection"]
+                    self.assertEqual(detection["id"], report.json()["detection"]["id"])
+                    timing = detection["timing"]
+                    self.assertEqual(timing["observedAtMs"], observed)
+                    self.assertGreater(timing["receivedAtMs"], observed)
+                    self.assertGreaterEqual(timing["publishedAtMs"], timing["receivedAtMs"])
 
     def test_named_routes_take_precedence_over_device_ids(self):
         for path, allow in (
@@ -75,7 +179,9 @@ class DjangoDashboardTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 405)
                 self.assertEqual(response.headers["Allow"], allow)
         self.monitor.delete_device.assert_not_called()
-        self.assertEqual(self.client.post("/api/typo", "invalid", content_type="application/json").status_code, 404)
+        self.assertEqual(
+            self.client.post("/api/typo", "invalid", content_type="application/json").status_code, 404
+        )
 
     def test_device_resource_keys_and_trailing_slashes(self):
         self.monitor.update_device.return_value = {"ok": True}
@@ -92,15 +198,21 @@ class DjangoDashboardTests(unittest.TestCase):
             response = self.client.get(f"/{workspace}/")
             expected = "internet" if workspace == "router" else workspace
             self.assertEqual(response.headers["Location"], f"/#{expected}")
-        for destination, expected in (("/devices?filter=down", "/devices?filter=down&"), ("/api/status", "/?")):
-            response = self.client.post("/actions/favorite/",
-                                        "asset_key=item&return_to=" + urllib.parse.quote(destination, safe=""),
-                                        content_type="application/x-www-form-urlencoded")
+        for destination, expected in (
+            ("/devices?filter=down", "/devices?filter=down&"),
+            ("/api/status", "/?"),
+        ):
+            response = self.client.post(
+                "/actions/favorite/",
+                "asset_key=item&return_to=" + urllib.parse.quote(destination, safe=""),
+                content_type="application/x-www-form-urlencoded",
+            )
             self.assertEqual(response.status_code, 303)
             self.assertTrue(response.headers["Location"].startswith(expected))
 
     def test_login_page_branding_csrf_and_safe_redirect(self):
         import re
+
         anon = Client(HTTP_HOST="localhost:3000", enforce_csrf_checks=True)
         # Public logo and favicon must load on /login/ without redirecting
         self.assertEqual(anon.get("/vertex-sentry-192.png").status_code, 200)
@@ -137,10 +249,92 @@ class DjangoDashboardTests(unittest.TestCase):
         self.assertEqual(already.status_code, 302)
         self.assertEqual(already.headers["Location"], "/")
 
+    def test_asgi_websocket_auth_snapshot_broadcast_and_ping(self):
+        import asyncio
+        from pulse_monitor.asgi import (
+            WS_CLOSE_FORBIDDEN,
+            WS_CLOSE_UNAUTHORIZED,
+            build_asgi_application,
+        )
+
+        asgi_app = build_asgi_application()
+        session_id = self.client.cookies["sessionid"].value
+
+        async def run_ws_session(headers: list[tuple[bytes, bytes]], incoming: list[dict], trigger_broadcast=None):
+            sent: list[dict] = []
+            in_q: asyncio.Queue[dict] = asyncio.Queue()
+            for msg in incoming:
+                in_q.put_nowait(msg)
+
+            async def receive():
+                return await in_q.get()
+
+            async def send(message):
+                sent.append(message)
+                if message.get("type") == "websocket.send" and len(sent) == 2 and trigger_broadcast:
+                    trigger_broadcast()
+                elif message.get("type") == "websocket.send" and len(sent) >= 4:
+                    in_q.put_nowait({"type": "websocket.disconnect", "code": 1000})
+
+            scope = {
+                "type": "websocket",
+                "path": "/ws/events",
+                "headers": headers,
+                "client": ("127.0.0.1", 51234),
+            }
+            await asgi_app(scope, receive, send)
+            return sent
+
+        self.monitor.ws_subscribers = set()
+        with patch("pulse_monitor.asgi._active_monitor", return_value=self.monitor):
+            # 1. Unauthenticated WebSocket rejected with 4401
+            unauth = asyncio.run(
+                run_ws_session([(b"host", b"localhost:3000")], [])
+            )
+            self.assertEqual(unauth, [{"type": "websocket.close", "code": WS_CLOSE_UNAUTHORIZED}])
+
+            # 2. Cross-origin WebSocket rejected with 4403
+            xorig = asyncio.run(
+                run_ws_session(
+                    [
+                        (b"host", b"localhost:3000"),
+                        (b"origin", b"http://evil.example"),
+                        (b"cookie", f"sessionid={session_id}".encode()),
+                    ],
+                    [],
+                )
+            )
+            self.assertEqual(xorig, [{"type": "websocket.close", "code": WS_CLOSE_FORBIDDEN}])
+
+            # 3. Authenticated staff session receives snapshot + live broadcast + pong & cleans up
+            def fire_event():
+                for loop, ws_q in list(self.monitor.ws_subscribers):
+                    loop.call_soon_threadsafe(
+                        ws_q.put_nowait,
+                        {"event": "game_detected", "data": {"detection": {"gameId": "facebook_web"}}},
+                    )
+
+            authed = asyncio.run(
+                run_ws_session(
+                    [
+                        (b"host", b"localhost:3000"),
+                        (b"origin", b"http://localhost:3000"),
+                        (b"cookie", f"sessionid={session_id}".encode()),
+                    ],
+                    [{"type": "websocket.receive", "text": '{"action":"ping"}'}],
+                    trigger_broadcast=fire_event,
+                )
+            )
+            self.assertEqual(authed[0], {"type": "websocket.accept"})
+            frames = [json.loads(m["text"]) for m in authed if m.get("type") == "websocket.send"]
+            events = [f["event"] for f in frames]
+            self.assertEqual(events[0], "snapshot")
+            self.assertIn("pong", events)
+            self.assertIn("game_detected", events)
+            self.assertEqual(self.monitor.ws_subscribers, set())
+
 
 if __name__ == "__main__":
-    from pathlib import Path
-
     # Discovery adds the repository root to the import path, including on a direct file run.
     tests_dir = Path(__file__).resolve().parent
     suite = unittest.defaultTestLoader.discover(

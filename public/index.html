@@ -22,7 +22,7 @@
   <link rel="stylesheet" href="/css/components.css?v=20261120-coverage">
   <link rel="stylesheet" href="/css/isp-speedtest.css?v=20261118d">
   <link rel="stylesheet" href="/css/nmap-scanner.css?v=20261120a">
-  <link rel="stylesheet" href="/css/topology.css?v=20261116h">
+  <link rel="stylesheet" href="/css/topology.css?v=20261207-anim">
   <link rel="stylesheet" href="/css/modals.css?v=20261119a">
 </head>
 <body>
@@ -2316,7 +2316,7 @@
           <summary>Device visibility</summary>
           <p class="game-deck-sub">Inventory observations and open ports show discovery. A reporting endpoint, recent DNS query, or live game signal gives evidence of detection visibility for that address.</p>
           <label for="gameCoverageSearch" class="game-deck-meta">Find a device</label>
-          <input type="search" class="form-control" id="gameCoverageSearch" placeholder="Device name or IP" oninput="renderGameCoverage()">
+          <input type="search" class="form-control" id="gameCoverageSearch" placeholder="Device name, IP, or MAC" oninput="renderGameCoverage()">
           <div id="gameCoverageDeviceRows"></div>
         </details>
         <details>
@@ -2358,7 +2358,7 @@
           </div>
           <div class="game-table-right">
             <div class="filter-search-box game-search-box">
-              <input type="text" id="gameSearchInput" placeholder="Filter by game, account, device, IP, or AP..." oninput="handleGameActivitySearch(this.value)">
+              <input type="text" id="gameSearchInput" placeholder="Filter by game, account, device, IP, MAC, or AP..." oninput="handleGameActivitySearch(this.value)">
             </div>
             <span class="game-table-count" id="gameTerminalShowingCount">0 entries</span>
           </div>
@@ -2465,6 +2465,16 @@
           </div>
         </div>
       </div>
+
+      <section class="game-deck-card game-coverage" style="margin-bottom: 14px;" aria-label="Facebook device visibility">
+        <details id="fbCoverageDevices" ontoggle="renderDeviceVisibility('fb')">
+          <summary>Device visibility (IP &amp; MAC)</summary>
+          <p class="game-deck-sub">Online inventory devices with their resolved IP address, MAC address, and recent DNS / Facebook activity evidence.</p>
+          <label for="fbCoverageSearch" class="game-deck-meta">Find a device</label>
+          <input type="search" class="form-control" id="fbCoverageSearch" placeholder="Device name, IP, or MAC" oninput="renderDeviceVisibility('fb')">
+          <div id="fbCoverageDeviceRows"></div>
+        </details>
+      </section>
 
       <div id="facebookScanResultBanner" style="display: none; margin-bottom: 14px;"></div>
       <div id="activeFacebookLivePanel" style="display: none; margin-bottom: 14px;"></div>
@@ -2835,11 +2845,11 @@
   <script src="/js/isp-speedtest.js?v=20261127-admin"></script>
   <script src="/js/charts-timeline.js?v=20261124-livegame"></script>
   <script src="/js/nmap-scanner.js?v=20261120b"></script>
-  <script src="/js/topology.js?v=20261120-controls"></script>
-  <script src="/js/game-detector.js?v=20261203-fblive2"></script>
-  <script src="/js/facebook-detector.js?v=20261203-fblive2"></script>
+  <script src="/js/topology.js?v=20261207-anim"></script>
+  <script src="/js/game-detector.js?v=20261204-mac"></script>
+  <script src="/js/facebook-detector.js?v=20261207-fbmac"></script>
   <script src="/js/modals-tools.js?v=20261120-port-check"></script>
-  <script src="/js/app.js?v=20261203-fblive2"></script>
+  <script src="/js/app.js?v=20261203-ws"></script>
 </body>
 </html>
 

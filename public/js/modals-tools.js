@@ -1,4 +1,7 @@
-// Pulse Network Monitor — Section 5: Troubleshooting Toolkit, Modals & Wizards
+/**
+ * Vertex Sentry — modals-tools.js
+ * Modal dialog lifecycle and diagnostic tools (traceroute, DNS benchmark, TCP check).
+ */
 
 function switchToolkitTab(tabId) {
   ['tracerouteTab', 'dnsTab', 'portTab'].forEach(id => {
@@ -488,4 +491,3 @@ function openTracerouteGoogle() {
   switchToolkitTab('tracerouteTab');
   setTracePreset('google.com');
 }
-

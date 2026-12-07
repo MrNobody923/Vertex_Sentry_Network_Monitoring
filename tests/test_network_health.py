@@ -1,5 +1,6 @@
 import time
 from unittest.mock import patch
+
 import monitor as monitor_module
 from tests.support import MonitorTestCase
 
@@ -13,18 +14,24 @@ class NetworkHealthTests(MonitorTestCase):
         self.monitor.set_device_upstream(client["id"], switch["id"])
         with self.assertRaisesRegex(ValueError, "form a loop"):
             self.monitor.set_device_upstream(router["id"], switch["id"])
-        self.assertEqual(monitor_module.Monitor().get_device_history(client["id"], "")["upstreamDeviceId"], switch["id"])
+        self.assertEqual(
+            monitor_module.Monitor().get_device_history(client["id"], "")["upstreamDeviceId"], switch["id"]
+        )
 
         def set_probe(device, state):
             result = {
-                **device, "alive": state != "DEVICE_DOWN", "connectivityState": state,
+                **device,
+                "alive": state != "DEVICE_DOWN",
+                "connectivityState": state,
                 "lastChecked": monitor_module.utc_now(),
             }
             self.monitor.latest_devices[device["ip"]] = result
             self.monitor._evaluate_device(result)
 
         def upstream_ip(device):
-            incident = next(item for item in self.monitor.get_active_alerts() if item["ip"] == device["ip"]).get("upstreamIncident")
+            incident = next(
+                item for item in self.monitor.get_active_alerts() if item["ip"] == device["ip"]
+            ).get("upstreamIncident")
             return incident["ip"] if incident is not None else None
 
         for device in (router, switch, client):
@@ -51,15 +58,20 @@ class NetworkHealthTests(MonitorTestCase):
 
         device = self.monitor.add_device({"name": "Office switch", "ip": "192.168.50.3"})
         ip = device["ip"]
-        alert = self.monitor._make_alert(f"dev-{ip}", "WARNING", "Switch no reply", "TCP and ICMP timed out", ip)
+        alert = self.monitor._make_alert(
+            f"dev-{ip}", "WARNING", "Switch no reply", "TCP and ICMP timed out", ip
+        )
         now = datetime.now(timezone.utc)
         alert["firstSeen"] = (now - timedelta(seconds=90)).isoformat()
         self.monitor.active_alerts[alert["key"]] = alert
-        window = self.monitor.create_maintenance({
-            "deviceId": device["id"], "reason": "Patch",
-            "startsAt": (now - timedelta(minutes=1)).isoformat(),
-            "endsAt": (now + timedelta(minutes=15)).isoformat(),
-        })
+        window = self.monitor.create_maintenance(
+            {
+                "deviceId": device["id"],
+                "reason": "Patch",
+                "startsAt": (now - timedelta(minutes=1)).isoformat(),
+                "endsAt": (now + timedelta(minutes=15)).isoformat(),
+            }
+        )
         self.monitor._collect_incident_notifications()
         self.assertEqual(self.monitor.get_operations()["notifications"], [])
         self.assertEqual(len(self.monitor.get_active_alerts()), 1)
@@ -76,25 +88,42 @@ class NetworkHealthTests(MonitorTestCase):
             self.monitor._collect_incident_notifications()
             self.monitor._collect_incident_notifications()
         notices = self.monitor.get_operations()["notifications"]
-        self.assertEqual({(row["kind"], row["delivery"]) for row in notices}, {("outage", "sent"), ("recovered", "pending")})
+        self.assertEqual(
+            {(row["kind"], row["delivery"]) for row in notices},
+            {("outage", "sent"), ("recovered", "pending")},
+        )
         self.assertEqual(len(notices), 2)
 
     def test_device_outage_is_deduplicated_and_recovery_is_persisted(self):
         device = {
-            "id": "test-ap", "name": "Test AP", "ip": "192.168.10.40",
-            "port": 80, "critical": True, "mac": "",
+            "id": "test-ap",
+            "name": "Test AP",
+            "ip": "192.168.10.40",
+            "port": 80,
+            "critical": True,
+            "mac": "",
         }
         offline = {
-            **device, "alive": False, "status": "offline", "packetLossPct": 100,
-            "avgLatencyMs": None, "jitterMs": 0, "lastChecked": "2026-01-01T00:00:00Z",
+            **device,
+            "alive": False,
+            "status": "offline",
+            "packetLossPct": 100,
+            "avgLatencyMs": None,
+            "jitterMs": 0,
+            "lastChecked": "2026-01-01T00:00:00Z",
         }
         self.monitor._evaluate_device(offline)
         self.monitor._evaluate_device(offline)
         self.assertEqual(len(self.monitor.get_active_alerts()), 1)
 
         online = {
-            **device, "alive": True, "status": "online", "packetLossPct": 0,
-            "avgLatencyMs": 4, "jitterMs": 0, "lastChecked": "2026-01-01T00:00:10Z",
+            **device,
+            "alive": True,
+            "status": "online",
+            "packetLossPct": 0,
+            "avgLatencyMs": 4,
+            "jitterMs": 0,
+            "lastChecked": "2026-01-01T00:00:10Z",
         }
         self.monitor._evaluate_device(online)
         self.assertEqual(self.monitor.get_active_alerts(), [])
@@ -102,12 +131,21 @@ class NetworkHealthTests(MonitorTestCase):
 
     def test_latency_alert_clears_after_probe_recovers(self):
         device = {
-            "id": "test-ap", "name": "Test AP", "ip": "192.168.10.41",
-            "port": 80, "critical": False, "mac": "",
+            "id": "test-ap",
+            "name": "Test AP",
+            "ip": "192.168.10.41",
+            "port": 80,
+            "critical": False,
+            "mac": "",
         }
         slow = {
-            **device, "alive": True, "status": "warning", "packetLossPct": 10,
-            "avgLatencyMs": 130, "jitterMs": 20, "lastChecked": "2026-01-01T00:00:00Z",
+            **device,
+            "alive": True,
+            "status": "warning",
+            "packetLossPct": 10,
+            "avgLatencyMs": 130,
+            "jitterMs": 20,
+            "lastChecked": "2026-01-01T00:00:00Z",
         }
         self.monitor._evaluate_device(slow)
         self.assertEqual(self.monitor.get_active_alerts()[0]["type"], "HIGH_LATENCY_PACKET_LOSS")
@@ -116,8 +154,13 @@ class NetworkHealthTests(MonitorTestCase):
         self.assertIn("0% probe loss", self.monitor.get_active_alerts()[0]["message"])
 
         recovered = {
-            **device, "alive": True, "status": "online", "packetLossPct": 0,
-            "avgLatencyMs": 4, "jitterMs": 1, "lastChecked": "2026-01-01T00:00:10Z",
+            **device,
+            "alive": True,
+            "status": "online",
+            "packetLossPct": 0,
+            "avgLatencyMs": 4,
+            "jitterMs": 1,
+            "lastChecked": "2026-01-01T00:00:10Z",
         }
         self.monitor._evaluate_device(recovered)
         self.assertEqual(self.monitor.get_active_alerts(), [])
@@ -128,14 +171,22 @@ class NetworkHealthTests(MonitorTestCase):
         router["reachable"] = True
         router["ports"][0].update(status="optimal", linkStatus="connected", simulation=True)
         samples = [
-            {"name": "Slow AP", "ip": "192.168.0.20", "alive": True,
-             "connectivityState": "DEGRADED_LINK", "avgLatencyMs": 125, "packetLossPct": 0},
+            {
+                "name": "Slow AP",
+                "ip": "192.168.0.20",
+                "alive": True,
+                "connectivityState": "DEGRADED_LINK",
+                "avgLatencyMs": 125,
+                "packetLossPct": 0,
+            },
             {"name": "Retired AP", "ip": "192.168.0.21", "alive": False, "critical": True, "archived": True},
         ]
         with (
             patch.object(self.monitor, "probe_all_devices", return_value=samples),
             patch.object(self.monitor, "probe_router", return_value=router),
-            patch.object(self.monitor, "probe_isp", return_value={**self.monitor.isp_state, "overallHealth": "GOOD"}),
+            patch.object(
+                self.monitor, "probe_isp", return_value={**self.monitor.isp_state, "overallHealth": "GOOD"}
+            ),
         ):
             report = self.monitor.run_diagnostics()
         self.assertEqual(report["overallVerdict"], "DEGRADED")
@@ -145,9 +196,14 @@ class NetworkHealthTests(MonitorTestCase):
         self.assertFalse(any("Retired AP" in finding["title"] for finding in report["findings"]))
 
     def test_alerts_distinguish_arp_only_and_archived_devices(self):
-        device = self.monitor.add_device({
-            "name": "Maintenance AP", "ip": "192.168.25.89", "type": "ap", "critical": True,
-        })
+        device = self.monitor.add_device(
+            {
+                "name": "Maintenance AP",
+                "ip": "192.168.25.89",
+                "type": "ap",
+                "critical": True,
+            }
+        )
         self.monitor._evaluate_device({**device, "alive": False})
         self.assertEqual(self.monitor.get_active_alerts()[0]["severity"], "CRITICAL")
         self.monitor._evaluate_device({**device, "alive": True, "connectivityState": "ARP_OBSERVED"})
@@ -166,17 +222,27 @@ class NetworkHealthTests(MonitorTestCase):
         self.monitor.evaluate_router_ports(state)
         self.assertEqual(self.monitor.get_active_alerts(), [])
 
-        state["ports"][2].update({
-            "speed": 100, "speedText": "100 Mbps", "duplex": "Half Duplex",
-            "linkStatus": "connected", "status": "warning",
-        })
+        state["ports"][2].update(
+            {
+                "speed": 100,
+                "speedText": "100 Mbps",
+                "duplex": "Half Duplex",
+                "linkStatus": "connected",
+                "status": "warning",
+            }
+        )
         self.monitor.evaluate_router_ports(state)
         self.assertEqual(self.monitor.get_active_alerts()[0]["type"], "DUPLEX_MISMATCH")
 
-        state["ports"][2].update({
-            "speed": 1000, "speedText": "1000 Mbps", "duplex": "Full Duplex",
-            "linkStatus": "connected", "status": "optimal",
-        })
+        state["ports"][2].update(
+            {
+                "speed": 1000,
+                "speedText": "1000 Mbps",
+                "duplex": "Full Duplex",
+                "linkStatus": "connected",
+                "status": "optimal",
+            }
+        )
         self.monitor.evaluate_router_ports(state)
         self.assertEqual(self.monitor.get_active_alerts(), [])
 
@@ -191,8 +257,9 @@ class NetworkHealthTests(MonitorTestCase):
             probed_hosts.append((host, port))
             return True, True, 12.0
 
-        with patch.object(self.monitor, "_probe_tcp_socket", side_effect=fake_sock), patch.object(
-            self.monitor, "_probe_icmp", return_value=(False, None)
+        with (
+            patch.object(self.monitor, "_probe_tcp_socket", side_effect=fake_sock),
+            patch.object(self.monitor, "_probe_icmp", return_value=(False, None)),
         ):
             isp_res = self.monitor.probe_isp()
         self.assertIn(("192.168.55.1", 80), probed_hosts)
@@ -200,8 +267,9 @@ class NetworkHealthTests(MonitorTestCase):
         self.assertEqual(gw_probe["ip"], "192.168.55.1")
 
         # Verify real ICMP echo latency takes priority for genuine internet ping when ICMP replies
-        with patch.object(self.monitor, "_probe_tcp_socket", return_value=(True, True, 45.0)), patch.object(
-            self.monitor, "_probe_icmp", return_value=(True, 18.2)
+        with (
+            patch.object(self.monitor, "_probe_tcp_socket", return_value=(True, True, 45.0)),
+            patch.object(self.monitor, "_probe_icmp", return_value=(True, 18.2)),
         ):
             icmp_isp = self.monitor.probe_isp()
         cf_probe = next(p for p in icmp_isp["probes"] if p["id"] == "cloudflare")
@@ -209,15 +277,19 @@ class NetworkHealthTests(MonitorTestCase):
         self.assertEqual(cf_probe["method"], "ICMP Echo")
 
         good_isp = {**isp_res, "overallHealth": "GOOD", "healthScore": 85, "dnsResolutionMs": 20.0}
-        with patch.object(
-            self.monitor,
-            "probe_device",
-            side_effect=lambda d: {**d, "alive": True, "status": "online"},
-        ), patch.object(
-            self.monitor,
-            "probe_router",
-            return_value={**self.monitor.router_state, "reachable": True, "ip": "192.168.55.1"},
-        ), patch.object(self.monitor, "probe_isp", return_value=good_isp):
+        with (
+            patch.object(
+                self.monitor,
+                "probe_device",
+                side_effect=lambda d: {**d, "alive": True, "status": "online"},
+            ),
+            patch.object(
+                self.monitor,
+                "probe_router",
+                return_value={**self.monitor.router_state, "reachable": True, "ip": "192.168.55.1"},
+            ),
+            patch.object(self.monitor, "probe_isp", return_value=good_isp),
+        ):
             diag = self.monitor.run_diagnostics()
         self.assertEqual(diag["overallVerdict"], "HEALTHY")
 
@@ -289,20 +361,30 @@ class NetworkHealthTests(MonitorTestCase):
 
     def test_alerts_track_consecutive_failures_and_isp_outages(self) -> None:
         dev = {
-            "id": "test-sw", "name": "Test Switch", "ip": "192.168.10.44",
-            "port": 80, "critical": True, "mac": "",
+            "id": "test-sw",
+            "name": "Test Switch",
+            "ip": "192.168.10.44",
+            "port": 80,
+            "critical": True,
+            "mac": "",
         }
         offline = {
-            **dev, "alive": False, "status": "offline", "packetLossPct": 100,
-            "avgLatencyMs": None, "jitterMs": 0, "lastChecked": "2026-01-01T00:00:00Z",
+            **dev,
+            "alive": False,
+            "status": "offline",
+            "packetLossPct": 100,
+            "avgLatencyMs": None,
+            "jitterMs": 0,
+            "lastChecked": "2026-01-01T00:00:00Z",
         }
         self.monitor._evaluate_device(offline)
         self.monitor._evaluate_device(offline)
         alert = self.monitor.active_alerts["dev-192.168.10.44"]
         self.assertEqual(alert["consecutiveFailures"], 2)
 
-        with patch.object(self.monitor, "_probe_tcp_socket", return_value=(False, False, None)), patch.object(
-            self.monitor, "_probe_icmp", return_value=(False, None)
+        with (
+            patch.object(self.monitor, "_probe_tcp_socket", return_value=(False, False, None)),
+            patch.object(self.monitor, "_probe_icmp", return_value=(False, None)),
         ):
             self.monitor.probe_isp()
         self.assertIn("isp-wan", self.monitor.active_alerts)

@@ -1,4 +1,7 @@
-// Pulse Network Monitor — Alerts Operations Center & Section 1 Router Cables/Ports
+/**
+ * Vertex Sentry — alerts-router.js
+ * Active incident triage console and multi-router Ethernet/WAN port telemetry.
+ */
 
 function setAlertFilter(filter) {
   currentAlertFilter = filter;
@@ -705,4 +708,3 @@ async function simulatePort(portIndex, speed, duplex, linkStatus) {
     alert(err.message);
   }
 }
-

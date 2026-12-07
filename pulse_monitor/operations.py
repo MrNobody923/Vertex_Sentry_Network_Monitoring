@@ -69,17 +69,31 @@ class OperationsMixin:
         history = self.get_device_history(device["id"], "") if connection and device else {}
         upstream = alert.get("upstreamIncident")
         group_key = upstream["key"] if upstream else key
+
         def in_group(item: dict) -> bool:
             return item.get("key") != key and (
                 item.get("key") == group_key or (item.get("upstreamIncident") or {}).get("key") == group_key
             )
+
         return {
             "alert": alert,
             "affected": [item for item in alerts if in_group(item)],
-            "probe": {field: probe.get(field) for field in (
-                "lastChecked", "probeMethod", "connectivityState", "icmpAlive",
-                "tcpReachable", "tcpPortsChecked", "openPorts", "latencyMs", "packetLossPct",
-            )} if probe else None,
+            "probe": {
+                field: probe.get(field)
+                for field in (
+                    "lastChecked",
+                    "probeMethod",
+                    "connectivityState",
+                    "icmpAlive",
+                    "tcpReachable",
+                    "tcpPortsChecked",
+                    "openPorts",
+                    "latencyMs",
+                    "packetLossPct",
+                )
+            }
+            if probe
+            else None,
             "deviceId": device["id"] if connection and device else None,
             "connection": connection,
             "lastInventoryObservation": history.get("lastSeen"),
@@ -114,12 +128,18 @@ class OperationsMixin:
         self = cast("Monitor", self)
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as db:
-            windows = [dict(row) for row in db.execute(
-                "SELECT * FROM maintenance_windows WHERE ends_at > ? ORDER BY starts_at", (now,)
-            )]
-            notices = [dict(row) for row in db.execute(
-                "SELECT * FROM incident_notices ORDER BY created_at DESC, rowid DESC LIMIT 40"
-            )]
+            windows = [
+                dict(row)
+                for row in db.execute(
+                    "SELECT * FROM maintenance_windows WHERE ends_at > ? ORDER BY starts_at", (now,)
+                )
+            ]
+            notices = [
+                dict(row)
+                for row in db.execute(
+                    "SELECT * FROM incident_notices ORDER BY created_at DESC, rowid DESC LIMIT 40"
+                )
+            ]
         return {
             "maintenance": windows,
             "notifications": notices,
@@ -131,13 +151,22 @@ class OperationsMixin:
 
     @staticmethod
     def _alert_email_enabled() -> bool:
-        return all(os.environ.get(key) for key in ("PULSE_SMTP_HOST", "PULSE_ALERT_EMAIL_FROM", "PULSE_ALERT_EMAIL_TO"))
+        return all(
+            os.environ.get(key)
+            for key in ("PULSE_SMTP_HOST", "PULSE_ALERT_EMAIL_FROM", "PULSE_ALERT_EMAIL_TO")
+        )
 
     def _notification_cfg(self) -> dict:
         self = cast("Monitor", self)
-        raw = dict((self.config.get("notifications") or {}) if isinstance(self.config.get("notifications"), dict) else {})
+        raw = dict(
+            (self.config.get("notifications") or {})
+            if isinstance(self.config.get("notifications"), dict)
+            else {}
+        )
         webhook_url = str(raw.get("webhookUrl") or os.environ.get("PULSE_WEBHOOK_URL") or "").strip()
-        tg_token = str(raw.get("telegramBotToken") or os.environ.get("PULSE_TELEGRAM_BOT_TOKEN") or "").strip()
+        tg_token = str(
+            raw.get("telegramBotToken") or os.environ.get("PULSE_TELEGRAM_BOT_TOKEN") or ""
+        ).strip()
         tg_chat = str(raw.get("telegramChatId") or os.environ.get("PULSE_TELEGRAM_CHAT_ID") or "").strip()
         enabled = bool(raw.get("enabled", bool(webhook_url or (tg_token and tg_chat))))
         return {
@@ -156,7 +185,9 @@ class OperationsMixin:
         return bool(cfg["enabled"] and cfg["telegramBotToken"] and cfg["telegramChatId"])
 
     def _external_notifications_enabled(self) -> bool:
-        return bool(self._alert_email_enabled() or self._alert_webhook_enabled() or self._alert_telegram_enabled())
+        return bool(
+            self._alert_email_enabled() or self._alert_webhook_enabled() or self._alert_telegram_enabled()
+        )
 
     def get_notification_settings(self) -> dict:
         self = cast("Monitor", self)
@@ -214,16 +245,20 @@ class OperationsMixin:
         url = cfg["webhookUrl"]
         if not url:
             return
-        text = f"[Vertex Sentry] {notice['title']}\n{notice['message']}\nDevice: {notice.get('ip') or 'Network'}"
-        payload = json.dumps({
-            "text": text,
-            "content": text,
-            "title": notice["title"],
-            "message": notice["message"],
-            "ip": notice.get("ip") or "",
-            "kind": notice.get("kind") or "outage",
-            "createdAt": notice.get("created_at") or utc_now(),
-        }).encode("utf-8")
+        text = (
+            f"[Vertex Sentry] {notice['title']}\n{notice['message']}\nDevice: {notice.get('ip') or 'Network'}"
+        )
+        payload = json.dumps(
+            {
+                "text": text,
+                "content": text,
+                "title": notice["title"],
+                "message": notice["message"],
+                "ip": notice.get("ip") or "",
+                "kind": notice.get("kind") or "outage",
+                "createdAt": notice.get("created_at") or utc_now(),
+            }
+        ).encode("utf-8")
         req = urllib.request.Request(
             url,
             data=payload,
@@ -239,7 +274,9 @@ class OperationsMixin:
         token, chat_id = cfg["telegramBotToken"], cfg["telegramChatId"]
         if not token or not chat_id:
             return
-        text = f"Vertex Sentry: {notice['title']}\n{notice['message']}\nDevice: {notice.get('ip') or 'Network'}"
+        text = (
+            f"Vertex Sentry: {notice['title']}\n{notice['message']}\nDevice: {notice.get('ip') or 'Network'}"
+        )
         url = f"https://api.telegram.org/bot{urllib.parse.quote(token, safe=':')}/sendMessage"
         payload = json.dumps({"chat_id": chat_id, "text": text}).encode("utf-8")
         req = urllib.request.Request(
@@ -289,23 +326,31 @@ class OperationsMixin:
         self = cast("Monitor", self)
         alerts = self.get_active_alerts()
         resolved = [
-            alert for alert in self.get_alerts()
+            alert
+            for alert in self.get_alerts()
             if alert.get("status") == "RESOLVED" and alert.get("resolution") != "superseded"
         ]
         devices = {device["ip"]: device["id"] for device in self.get_devices()}
         now = datetime.now(timezone.utc)
         delivery = "pending" if self._external_notifications_enabled() else "in_app"
         with self._connect() as db:
-            muted = {row[0] for row in db.execute(
-                "SELECT device_id FROM maintenance_windows WHERE starts_at <= ? AND ends_at > ?",
-                (now.isoformat(), now.isoformat()),
-            )}
+            muted = {
+                row[0]
+                for row in db.execute(
+                    "SELECT device_id FROM maintenance_windows WHERE starts_at <= ? AND ends_at > ?",
+                    (now.isoformat(), now.isoformat()),
+                )
+            }
             for alert in alerts:
                 if (
-                    alert.get("isDrill") or alert.get("verificationUnavailable")
-                    or alert.get("upstreamIncident") or alert.get("category") not in {"device", "router", "isp"}
+                    alert.get("isDrill")
+                    or alert.get("verificationUnavailable")
+                    or alert.get("upstreamIncident")
+                    or alert.get("category") not in {"device", "router", "isp"}
                     or alert.get("severity") not in {"CRITICAL", "WARNING"}
-                    or not alert.get("id") or "" in muted or devices.get(alert.get("ip")) in muted
+                    or not alert.get("id")
+                    or "" in muted
+                    or devices.get(alert.get("ip")) in muted
                 ):
                     continue
                 try:
@@ -316,7 +361,14 @@ class OperationsMixin:
                 if age >= 60 and 0 <= checked <= 120:
                     db.execute(
                         "INSERT OR IGNORE INTO incident_notices VALUES (?, 'outage', ?, ?, ?, ?, ?, 0)",
-                        (alert["id"], utc_now(), alert["title"], alert["message"], alert.get("ip") or "", delivery),
+                        (
+                            alert["id"],
+                            utc_now(),
+                            alert["title"],
+                            alert["message"],
+                            alert.get("ip") or "",
+                            delivery,
+                        ),
                     )
             for alert in resolved:
                 if "" in muted or devices.get(alert.get("ip")) in muted:
@@ -334,7 +386,9 @@ class OperationsMixin:
         message["Subject"] = "Vertex Sentry: " + " ".join(notice["title"].splitlines())
         message["From"] = os.environ["PULSE_ALERT_EMAIL_FROM"]
         message["To"] = os.environ["PULSE_ALERT_EMAIL_TO"]
-        message.set_content(f"{notice['message']}\n\nDevice: {notice['ip']}\nRecorded: {notice['created_at']}")
+        message.set_content(
+            f"{notice['message']}\n\nDevice: {notice['ip']}\nRecorded: {notice['created_at']}"
+        )
         port = int(os.environ.get("PULSE_SMTP_PORT", "587"))
         with smtplib.SMTP(os.environ["PULSE_SMTP_HOST"], port, timeout=5) as smtp:
             smtp.starttls(context=ssl.create_default_context())
@@ -348,16 +402,22 @@ class OperationsMixin:
         if not self._external_notifications_enabled():
             return
         with self._connect() as db:
-            pending = [dict(row) for row in db.execute(
-                "SELECT * FROM incident_notices WHERE delivery='pending' ORDER BY rowid LIMIT 5"
-            )]
+            pending = [
+                dict(row)
+                for row in db.execute(
+                    "SELECT * FROM incident_notices WHERE delivery='pending' ORDER BY rowid LIMIT 5"
+                )
+            ]
         for notice in pending:
             attempts = notice["attempts"] + 1
             key = (notice["incident_id"], notice["kind"])
             with self._connect() as db:
-                sent = {row[0] for row in db.execute(
-                    "SELECT channel FROM incident_channel_receipts WHERE incident_id=? AND kind=?", key
-                )}
+                sent = {
+                    row[0]
+                    for row in db.execute(
+                        "SELECT channel FROM incident_channel_receipts WHERE incident_id=? AND kind=?", key
+                    )
+                }
             failed_any = False
             for channel, enabled, send in (
                 ("email", self._alert_email_enabled, self._send_incident_email),
@@ -372,7 +432,9 @@ class OperationsMixin:
                     failed_any = True
                     continue
                 with self._connect() as db:
-                    db.execute("INSERT OR IGNORE INTO incident_channel_receipts VALUES (?, ?, ?)", (*key, channel))
+                    db.execute(
+                        "INSERT OR IGNORE INTO incident_channel_receipts VALUES (?, ?, ?)", (*key, channel)
+                    )
                 sent.add(channel)
             status = "sent" if sent and not failed_any else ("failed" if attempts >= 3 else "pending")
             with self._connect() as db:
@@ -437,16 +499,22 @@ class OperationsMixin:
         community, indices = raw.get("community"), raw.get("indices")
         if not isinstance(community, str) or not 1 <= len(community) <= 128 or not community.isprintable():
             raise ValueError("Enter a valid read-only SNMP community")
-        if not isinstance(indices, list) or not 1 <= len(indices) <= 32 or any(
-            type(value) is not int or not 1 <= value <= 2147483647 for value in indices
+        if (
+            not isinstance(indices, list)
+            or not 1 <= len(indices) <= 32
+            or any(type(value) is not int or not 1 <= value <= 2147483647 for value in indices)
         ):
             raise ValueError("Enter 1 to 32 integer IF-MIB interface indices")
         prior = self.get_switch_ports(device_id)
-        uptime = self._snmp_get_oids(ip, {"uptime": "1.3.6.1.2.1.1.3.0"}, community, timeout=0.25).get("uptime")
+        uptime = self._snmp_get_oids(ip, {"uptime": "1.3.6.1.2.1.1.3.0"}, community, timeout=0.25).get(
+            "uptime"
+        )
         previous = {port["index"]: port for port in prior.get("ports", [])}
 
         def number(value: str | None) -> int | None:
-            return int(value) if value and value.isascii() and value.isdecimal() and len(value) <= 20 else None
+            return (
+                int(value) if value and value.isascii() and value.isdecimal() and len(value) <= 20 else None
+            )
 
         def read_port(index: int) -> dict | None:
             base = "1.3.6.1.2.1.2.2.1"
@@ -462,18 +530,33 @@ class OperationsMixin:
             port = {key: number(data.get(key)) for key in counters}
             speed, high_speed = number(data.get("speed")), number(data.get("highSpeed"))
             same_counters = (
-                number(uptime) is not None and number(prior.get("uptime")) is not None
+                number(uptime) is not None
+                and number(prior.get("uptime")) is not None
                 and int(uptime or "0") >= int(prior["uptime"])
-                and data.get("discontinuity") is not None and data.get("discontinuity") == old.get("discontinuity")
+                and data.get("discontinuity") is not None
+                and data.get("discontinuity") == old.get("discontinuity")
             )
             return {
-                "index": index, "name": data.get("name") or f"ifIndex {index}",
-                "state": {"1": "Up", "2": "Down", "3": "Testing", "5": "Dormant", "7": "Lower layer down"}.get(data.get("state") or "", "Unknown"),
-                "speedMbps": high_speed or (round(speed / 1_000_000, 2) if speed and speed < 4294967295 else None),
-                "discontinuity": data.get("discontinuity"), **port,
+                "index": index,
+                "name": data.get("name") or f"ifIndex {index}",
+                "state": {
+                    "1": "Up",
+                    "2": "Down",
+                    "3": "Testing",
+                    "5": "Dormant",
+                    "7": "Lower layer down",
+                }.get(data.get("state") or "", "Unknown"),
+                "speedMbps": high_speed
+                or (round(speed / 1_000_000, 2) if speed and speed < 4294967295 else None),
+                "discontinuity": data.get("discontinuity"),
+                **port,
                 "change": {
-                    key: value - old[key] for key, value in port.items()
-                    if same_counters and value is not None and isinstance(old.get(key), int) and value >= old[key]
+                    key: value - old[key]
+                    for key, value in port.items()
+                    if same_counters
+                    and value is not None
+                    and isinstance(old.get(key), int)
+                    and value >= old[key]
                 },
             }
 
@@ -483,13 +566,23 @@ class OperationsMixin:
                 ports = [port for port in pool.map(read_port, sorted(set(indices))) if port is not None]
         timestamp = utc_now()
         sample = (
-            {"status": "reply", "ports": ports, "sampledAt": timestamp, "uptime": uptime,
-             "requestedIndices": sorted(set(indices)), "previousSampledAt": prior.get("sampledAt")}
-            if ports else {**prior, "status": "unavailable"}
+            {
+                "status": "reply",
+                "ports": ports,
+                "sampledAt": timestamp,
+                "uptime": uptime,
+                "requestedIndices": sorted(set(indices)),
+                "previousSampledAt": prior.get("sampledAt"),
+            }
+            if ports
+            else {**prior, "status": "unavailable"}
         )
         sample.update(lastAttemptAt=timestamp)
         with self._connect() as db:
-            db.execute("INSERT OR REPLACE INTO switch_port_samples VALUES (?, ?, ?)", (device_id, ip, json.dumps(sample)))
+            db.execute(
+                "INSERT OR REPLACE INTO switch_port_samples VALUES (?, ?, ?)",
+                (device_id, ip, json.dumps(sample)),
+            )
         return {**sample, "configured": bool(self._switch_profiles().get(ip))}
 
     def _switch_ports_loop(self) -> None:
@@ -504,6 +597,8 @@ class OperationsMixin:
                         try:
                             self.sample_switch_ports(device["id"], {})
                         except (OSError, ValueError) as exc:
-                            print(f"[monitor] Switch port sample failed for {device['ip']}: {exc}", flush=True)
+                            print(
+                                f"[monitor] Switch port sample failed for {device['ip']}: {exc}", flush=True
+                            )
             if self._stop.wait(55):
                 return

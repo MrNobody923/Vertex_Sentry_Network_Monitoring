@@ -7,11 +7,11 @@ import http.client
 import ipaddress
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import time
+from pathlib import Path
 
 from pulse_monitor.game_detector import ANDROID_GAME_PACKAGES
 from pulse_monitor.sensor_auth import sensor_token
@@ -19,8 +19,13 @@ from pulse_monitor.sensor_auth import sensor_token
 
 def _adb_output(adb: str, *args: str) -> str:
     result = subprocess.run(
-        [adb, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
-        timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        [adb, *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=5,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     if result.returncode:
         raise RuntimeError(result.stderr.strip() or "Android Debug Bridge command failed")
@@ -41,16 +46,24 @@ def _phone_wifi_ip(adb: str, selector: list[str]) -> str:
     addresses = _adb_output(adb, *selector, "shell", "ip", "-o", "-4", "addr", "show", "dev", "wlan0")
     match = re.search(r"\binet\s+(\d+(?:\.\d+){3})/\d+\s", addresses)
     if match is None:
-        raise RuntimeError("No IPv4 address on Android wlan0. Connect the phone to office Wi-Fi or use --phone-ip.")
+        raise RuntimeError(
+            "No IPv4 address on Android wlan0. Connect the phone to office Wi-Fi or use --phone-ip."
+        )
     return match[1]
 
 
-def _report(port: int, ip: str, package: str, *, ended: bool = False) -> None:
-    body = json.dumps({"ip": ip, "package": package, "ended": ended})
+def _report(
+    port: int, ip: str, package: str, *, ended: bool = False, observed_at_ms: int | None = None
+) -> None:
+    body = json.dumps({"ip": ip, "package": package, "ended": ended, "observedAtMs": observed_at_ms})
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
     try:
-        connection.request("POST", "/api/gaming/android", body, {"Content-Type": "application/json",
-                           "Authorization": f"Bearer {sensor_token()}"})
+        connection.request(
+            "POST",
+            "/api/gaming/android",
+            body,
+            {"Content-Type": "application/json", "Authorization": f"Bearer {sensor_token()}"},
+        )
         response = connection.getresponse()
         result = json.load(response)
         if response.status != 200 or not result.get("success"):
@@ -71,9 +84,12 @@ def watch_phone(adb: str, selector: list[str], port: int, phone_ip: str | None) 
     try:
         while True:
             snapshot = _adb_output(
-                adb, *selector, "shell",
+                adb,
+                *selector,
+                "shell",
                 "dumpsys activity top-resumed | grep -E 'ACTIVITY MANAGER TOP-RESUMED|^[[:space:]]*packageName=|^[[:space:]]*state='",
             )
+            observed_at_ms = time.time_ns() // 1_000_000
             package = foreground_game_package(snapshot)
             now = time.monotonic()
             if phone_ip is None and now >= next_ip_check:
@@ -85,7 +101,7 @@ def watch_phone(adb: str, selector: list[str], port: int, phone_ip: str | None) 
                 print(f"Left foreground: {active[1]}", flush=True)
                 active = None
             if current is not None and (active != current or now >= next_report):
-                _report(port, *current)
+                _report(port, *current, observed_at_ms=observed_at_ms)
                 if active != current:
                     print(f"Game in foreground: {current[1]}", flush=True)
                 active = current
@@ -105,8 +121,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--adb", default=default_adb, help="Path to Google Android Platform-Tools adb")
     parser.add_argument("--serial", help="ADB serial when more than one authorized device is attached")
-    parser.add_argument("--port", type=int, default=os.environ.get("PORT", "3000"), help="Local Vertex Sentry port")
-    parser.add_argument("--phone-ip", type=ipaddress.IPv4Address, help="Phone's office Wi-Fi IPv4 address when auto-detection is unavailable")
+    parser.add_argument(
+        "--port", type=int, default=os.environ.get("PORT", "3000"), help="Local Vertex Sentry port"
+    )
+    parser.add_argument(
+        "--phone-ip",
+        type=ipaddress.IPv4Address,
+        help="Phone's office Wi-Fi IPv4 address when auto-detection is unavailable",
+    )
     args = parser.parse_args()
     if not args.adb:
         parser.error("Install Google Android Platform-Tools and set --adb to its adb executable")

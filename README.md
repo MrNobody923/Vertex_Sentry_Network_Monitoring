@@ -6,54 +6,16 @@
 [![Docker Ready](https://img.shields.io/badge/docker-compose%20ready-2496ed.svg)](docker-compose.yml)
 [![Live SSE Telemetry](https://img.shields.io/badge/streaming-Server--Sent%20Events-orange.svg)](#key-features)
 
-**Vertex Sentry** is a real-time local network operations center (NOC) dashboard, fault-isolation monitor, and internal LAN device activity manager. Built with a **Django web backend**, persistent **SQLite (WAL mode)**, **Server-Sent Events (SSE)** live telemetry streaming, and a responsive **modular HTML5/CSS3/ES6 web interface**.
+Vertex Sentry is a local network monitoring dashboard for office LANs. It tracks device reachability, router and ISP health, and network events. Staff can review an outage against device history and topology from the same dashboard.
 
-Designed for company offices and internal networks, Vertex Sentry translates complex raw network packets, SNMP/HTTP counters, and telemetry into clear, plain-English health summaries, root-cause diagnostics, interactive topology maps, port security audits, and real-time mobile/PC game detection with per-user shut-off enforcement.
+## Architecture
 
----
-
-## Architecture Overview
-
-```text
-       ┌────────────────────────────────────────────────────────┐
-       │              Internal Office / Company LAN             │
-       │  (PCs, Workstations, Mobile Phones, Tablets, IoT, APs) │
-       └───────────────────────────┬────────────────────────────┘
-                                   │
-                     DHCP DNS (UDP 53) / Syslog (514)
-                                   ▼
-       ┌────────────────────────────────────────────────────────┐
-       │      host_game_sensor.py (Companion Detection Daemon)  │
-       │   * Transparent DNS Forwarder & Sinkhole (UDP 53)      │
-       │   * Router Syslog Event Collector (UDP 514)            │
-       │   * Windows Process & Socket Inspector                 │
-       │   * Host game process detection and DNS filtering    │
-       └───────────────────────────┬────────────────────────────┘
-                                   │ HTTP POST Telemetry
-                                   ▼
-       ┌────────────────────────────────────────────────────────┐
-       │           server.py / pulse_monitor (Core Engine)       │
-       │   * Multi-target TCP/ICMP Probes (Gateway/DNS/WAN)     │
-       │   * Multi-Router Fleet Telemetry (TP-Link LuCI / SNMP) │
-       │   * Cloudflare Edge Speed & WAN Throughput Sampler     │
-       │   * Automatic ARP / Subnet Discovery Engine            │
-       │   * Intelligent Outage & Triage Rule Evaluator         │
-       │   * SQLite Persistence (WAL Mode) in data/network.db   │
-       └───────────────────────────┬────────────────────────────┘
-                                   │ SSE /api/events & REST APIs
-                                   ▼
-       ┌────────────────────────────────────────────────────────┐
-       │          Web Management Dashboard (Vanilla JS SPA)     │
-       │   * Real-Time Ping Heartbeats & Line Speedometer       │
-       │   * Interactive Packet Tracer-Style Topology Canvas    │
-       │   * Multi-Router Cable Port Speeds & Fleet Meters      │
-       │   * Nmap Port Checks & Exposure Review            │
-       │   * Live Gaming Activity Console & One-Click Block/Cut │
-       │   * Dark, Light & Color-Blind Safe (CVD) Themes        │
-       └────────────────────────────────────────────────────────┘
-```
-
----
+| Component | Responsibility |
+| --- | --- |
+| Monitor engine | Runs probes and discovery, evaluates alerts, and records observations in SQLite. |
+| Django server | Serves the staff dashboard, handles API requests, and streams updates through server-sent events. |
+| Browser dashboard | Displays current measurements, inventory, topology, and historical events. |
+| Companion sensors | Report host or Android activity to the server. The Windows host sensor can also collect DNS and router syslog events. |
 
 ## Key Features
 
@@ -104,36 +66,43 @@ Designed for company offices and internal networks, Vertex Sentry translates com
 - **Limit Bandwidth** sets separate upload and download limits for a confirmed client for a selected duration.
 - **Block Device Access** requests a temporary device-wide deny-list entry on a compatible main router.
 
+### 8. Dedicated Facebook Activity Detector (Messenger Isolated)
+- **Dedicated Workspace (`/facebook`):** Separate monitoring page tracking **Facebook App** (`com.facebook.katana`, `com.facebook.lite`, `Facebook.exe`, Graph/Feed APIs) and **Facebook Website** (`facebook.com`, `web.facebook.com`, `m.facebook.com`, `gateway.facebook.com`, `fb.watch`) independently from Game Detector.
+- **RFC 9001 QUIC HTTP/3 & TLS 1.3 DPI:** Decrypts QUIC v1/v2 Initial packets (`UDP 443`) via Windows CNG (`bcrypt.dll`), reassembles multi-segment Post-Quantum TLS 1.3 `ClientHello`s (`TCP 443`), and tracks active socket flows so open tabs remain visible continuously.
+- **Strict Messenger Isolation:** Excludes `messenger.com`, `orcart.facebook.com`, `Messenger.exe`, `com.facebook.orca`, WebRTC calling, and shared photo CDNs (`fbcdn.net`, `fbsbx.com`) with a 12-second SSO overlap guard and zero DNS sinkholing on shared Meta domains.
+
+### 9. Dynamic DHCP Startup Bootstrap
+- **Real-Time MAC-to-IP Reconciliation:** Automatically scans active ARP/DHCP leases on startup and every 20 seconds, migrating monitored devices, custom profiles, and topology nodes across dynamic DHCP lease renewals.
+
 ---
 
 ## Project Structure
 
 ```text
-server.py                  Dashboard entry point
-start-monitor.bat          Windows launcher
-monitor.py                 Public Python interface to the monitor
-host_game_sensor.py        Windows host sensor and managed endpoint CLI
-android_game_sensor.py     Android foreground game sensor CLI
+pyproject.toml             Project metadata, dependencies, and static-analysis config
+server.py                  Application entry point (Django + background workers)
+start-monitor.bat          Windows one-click launcher
+scripts/                   Administrative utilities (e.g. reserve-static-ip.bat)
+monitor.py                 Public Python facade for the monitoring engine
+host_game_sensor.py        Windows host DNS (UDP/TCP 53), Syslog (514) & DPI daemon
+android_game_sensor.py     Android ADB foreground package sensor CLI
 pulse_monitor/
-    runtime.py             Django listener and worker startup/shutdown
-    django_settings.py     Django host and middleware settings
-    urls.py, http_handler.py   Dashboard, sensor APIs, and event stream
-    engine.py, storage.py  Monitor coordinator and SQLite persistence
+    runtime.py             Exclusive-port WSGI listener and worker lifecycle
+    django_settings.py     Django security, session, and database configuration
+    urls.py, http_handler.py   REST endpoints, static assets, and SSE stream
+    engine.py, storage.py  Core coordinator, DHCP bootstrap, and SQLite WAL store
+    signatures.py          Declarative game, launcher, and Facebook signature catalog
+    win32_inspector.py     Win32 process and browser-tab inspection helpers
+    quic_crypto.py         RFC 9001 QUIC Initial decryption, TLS SNI, and DNS parsers
+    wireshark_capture.py   Npcap (wpcap.dll), TShark, TZSP, and PCAP/PCAPNG engine
+    game_detector.py       Session state machine, policy evaluation, and alerts
     discovery.py, probes.py, diagnostics.py, operations.py
     alerts.py, topology.py, port_scanner.py
     isp_speed.py, router_wan.py, router_game_control.py
-    game_detector.py, wireshark_capture.py
-public/                    Dashboard HTML, JavaScript, styles, and icons
-tests/                     Regression tests organized by feature
-docs/                      Dated verification reports
-data/                      Local database, captures, and device configuration
-```
-
-Run the regression suite and Django configuration check from the repository root:
-
-```shell
-python -m unittest discover -s tests
-python -m django check --settings=pulse_monitor.django_settings
+public/                    Modular ES6 SPA (index.html, css/, js/)
+tests/                     Unit and integration test suite
+docs/                      Verification reports
+data/                      Runtime SQLite database, secret key, and captures (gitignored)
 ```
 
 The [November 19 verification report](docs/verification-2026-11-19.md) records the results from that installation.
@@ -144,9 +113,11 @@ The [November 19 verification report](docs/verification-2026-11-19.md) records t
 
 ### Option 1: Native Windows Quick Launch
 1. Ensure **Python 3.10+** is installed on your machine.
-2. Double-click `start-monitor.bat` (or run in PowerShell/CMD):
+2. Double-click `start-monitor.bat`. It creates the project environment and prompts for a staff administrator on first launch. For a manual first-time setup, run these commands from the repository root.
    ```powershell
    python -m pip install -r requirements.txt
+   python manage.py migrate
+   python manage.py createsuperuser
    python server.py
    ```
 3. Open **`http://localhost:3000`**. Both Windows launch methods start the host game sensor automatically. Packet capture uses Npcap or TShark when available. Set `PULSE_HOST_GAME_SENSOR=0` before launch if you run a separate sensor on the same host.
@@ -155,7 +126,7 @@ The [November 19 verification report](docs/verification-2026-11-19.md) records t
 ```bash
 docker compose up -d --build
 ```
-- Web dashboard: **`http://localhost:3000`**
+On first launch, create a staff administrator with `docker compose exec pulse-network-monitor python manage.py createsuperuser`. Open **`http://localhost:3000`** and sign in.
 
 The native dashboard listens on loopback by default. Docker Compose publishes port 3000 on host loopback. For managed endpoints or operators on other hosts, use a TLS reverse proxy on the monitor host. Restrict dashboard routes to authenticated operators and expose the endpoint enrollment route only to managed clients. Set `PULSE_BIND_HOST` for a different trusted bind address. Set `PULSE_ALLOWED_HOSTS` to the comma-separated hostnames or IP addresses used by remote clients. Start with `server.py` so the Django listener and monitor workers share one process. Set `PULSE_TSHARK_PATH` on the machine running the relevant process to use a custom TShark executable.
 
@@ -255,15 +226,17 @@ Use `--adb C:\path\to\adb.exe` if ADB is outside PATH, or `--phone-ip` with the 
 
 ---
 
-## Automated Test Suite
+## Development checks
 
-Run the full automated unit test suite to verify storage, discovery, alerts, game detection, and topology:
+From the project virtual environment, run the same checks used for the Python source and tests.
 
 ```bash
+python -m pip install -r requirements-dev.txt
+python -m ruff check .
+python -m ruff format --check .
 python -m unittest discover -s tests -v
+python manage.py check
 ```
-
-All 25 test cases execute against an in-memory or isolated test database and complete in ~15 seconds.
 
 ---
 

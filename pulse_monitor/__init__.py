@@ -32,6 +32,7 @@ def __getattr__(name: str):
             globals()[name] = Monitor()
         return globals()[name]
 
+
 __all__ = [
     "CONFIG_FILE",
     "DATA_DIR",
@@ -45,4 +46,3 @@ __all__ = [
     "monitor",
     "utc_now",
 ]
-

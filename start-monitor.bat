@@ -19,14 +19,15 @@ if errorlevel 1 (
 )
 
 :dependencies
-"%PYTHON_EXE%" -c "import django; assert (5, 2, 19) <= django.VERSION[:3] < (5, 3)" >nul 2>nul
+"%PYTHON_EXE%" -c "import django, uvicorn, websockets; assert (5, 2, 19) <= django.VERSION[:3] < (5, 3)" >nul 2>nul
 if errorlevel 1 (
     "%PYTHON_EXE%" -m pip install -r requirements.txt
     if errorlevel 1 goto failed
 )
 
 REM Ensure Django auth tables exist and at least one staff administrator account is set up
-"%PYTHON_EXE%" manage.py migrate --noinput >nul 2>nul
+"%PYTHON_EXE%" manage.py migrate --noinput
+if errorlevel 1 goto failed
 "%PYTHON_EXE%" -c "import os, django; os.environ.setdefault('DJANGO_SETTINGS_MODULE','pulse_monitor.django_settings'); django.setup(); from django.contrib.auth.models import User; raise SystemExit(0 if User.objects.filter(is_staff=True, is_active=True).exists() else 1)" >nul 2>nul
 if errorlevel 1 (
     echo =======================================================
@@ -36,17 +37,14 @@ if errorlevel 1 (
     if errorlevel 1 goto failed
 )
 
-REM Stop any stale background server.py holding port 3000 so this window can start cleanly
-for /f "tokens=5" %%p in ('netstat -ano ^| findstr /R /C:":3000 .*LISTENING"') do (
-    if not "%%p"=="0" (
-        echo Stopping previous Vertex Sentry process on port 3000 ^(PID %%p^)...
-        taskkill /F /PID %%p >nul 2>nul
-        timeout /t 1 /nobreak >nul
-    )
+REM Pre-flight syntax verification so accidental partial edits are caught immediately
+"%PYTHON_EXE%" -m compileall -q server.py host_game_sensor.py pulse_monitor
+if errorlevel 1 (
+    echo [ERROR] Python syntax check failed. Revert any unsaved editor changes and try again.
+    goto failed
 )
 
-set "PULSE_ENABLE_DNS_FORWARDING=1"
-echo Starting Vertex Sentry on http://localhost:3000 ^(100%% Passive Monitoring Mode^)...
+echo Starting Vertex Sentry...
 echo Keep this window open while monitoring. Press Ctrl+C to stop the server.
 "%PYTHON_EXE%" server.py
 if errorlevel 1 goto failed

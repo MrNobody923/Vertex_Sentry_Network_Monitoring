@@ -27,7 +27,7 @@ if os.name == "nt":
 from typing import TYPE_CHECKING, cast
 
 from .config import ISP_TARGETS, ROUTER_PORTS, manual_speed_tests_enabled, runtime_attr, utc_now
-from .router_game_control import RouterGameControl, router_clients
+from .router_game_control import RouterGameControl, TPLinkEncryptedControl, router_clients
 
 if TYPE_CHECKING:
     from .engine import Monitor
@@ -43,7 +43,9 @@ def _router_link_mbps(value: object) -> float | None:
         return None
     return int(speed) if speed.is_integer() else speed
 
+
 if os.name == "nt":
+
     class _IP_OPTION_INFORMATION(ctypes.Structure):
         _fields_ = [
             ("Ttl", ctypes.c_ubyte),
@@ -152,9 +154,7 @@ class ProbesMixin:
         }
 
     @staticmethod
-    def _probe_tcp_socket(
-        host: str, port: int, timeout: float = 0.85
-    ) -> tuple[bool, bool, float | None]:
+    def _probe_tcp_socket(host: str, port: int, timeout: float = 0.85) -> tuple[bool, bool, float | None]:
         """Return (port_open, host_alive_on_lan, latency_ms)."""
         started = time.perf_counter()
         try:
@@ -166,9 +166,7 @@ class ProbesMixin:
             return False, False, None
 
     @staticmethod
-    def _probe_tcp(
-        host: str, port: int, timeout: float = 1.0
-    ) -> tuple[bool, float | None]:
+    def _probe_tcp(host: str, port: int, timeout: float = 1.0) -> tuple[bool, float | None]:
         """Strict TCP 3-way handshake check (returns True only when the port is genuinely open)."""
         started = time.perf_counter()
         try:
@@ -263,15 +261,20 @@ class ProbesMixin:
         low = output.lower()
         if result.returncode != 0 or any(
             bad in low
-            for bad in ("destination host unreachable", "destination net unreachable", "request timed out", "100% loss", "100% packet loss", "0 received")
+            for bad in (
+                "destination host unreachable",
+                "destination net unreachable",
+                "request timed out",
+                "100% loss",
+                "100% packet loss",
+                "0 received",
+            )
         ):
             return False, None
         match = re.search(r"time[=<]\s*(\d+(?:\.\d+)?)\s*ms", output, re.I)
         if "ttl=" not in low and match is None:
             return False, None
-        latency = (
-            float(match.group(1)) if match else (time.perf_counter() - started) * 1000
-        )
+        latency = float(match.group(1)) if match else (time.perf_counter() - started) * 1000
         return True, round(latency, 1)
 
     def _is_arp_neighbor_alive(self, ip: str, expected_mac: str = "") -> bool:
@@ -298,7 +301,8 @@ class ProbesMixin:
                     str(r_ip).strip(): str(r_mac).strip().lower().replace("-", ":")
                     for r_ip, r_mac, r_kind in entries
                     if str(r_kind).lower() == "dynamic"
-                    and str(r_mac).strip().lower().replace("-", ":") not in {"ff:ff:ff:ff:ff:ff", "00:00:00:00:00:00"}
+                    and str(r_mac).strip().lower().replace("-", ":")
+                    not in {"ff:ff:ff:ff:ff:ff", "00:00:00:00:00:00"}
                 }
                 self._live_arp_cache_map = arp_map
                 self._live_arp_cache_ts = now_m
@@ -380,22 +384,20 @@ class ProbesMixin:
         return tag, data[start:end], data[end:]
 
     @classmethod
-    def _decode_snmp_value(
-        cls, raw: bytes, envelope: bytes, request_fields: bytes, oid: bytes
-    ) -> str | None:
+    def _decode_snmp_value(cls, raw: bytes, envelope: bytes, request_fields: bytes, oid: bytes) -> str | None:
         tag, message, trailing = cls._read_snmp_tlv(raw)
         if tag != 0x30 or trailing or not message.startswith(envelope):
             return None
-        tag, response, trailing = cls._read_snmp_tlv(message[len(envelope):])
+        tag, response, trailing = cls._read_snmp_tlv(message[len(envelope) :])
         if tag != 0xA2 or trailing or not response.startswith(request_fields):
             return None
-        tag, bindings, trailing = cls._read_snmp_tlv(response[len(request_fields):])
+        tag, bindings, trailing = cls._read_snmp_tlv(response[len(request_fields) :])
         if tag != 0x30 or trailing:
             return None
         tag, binding, trailing = cls._read_snmp_tlv(bindings)
         if tag != 0x30 or trailing or not binding.startswith(oid):
             return None
-        tag, value, trailing = cls._read_snmp_tlv(binding[len(oid):])
+        tag, value, trailing = cls._read_snmp_tlv(binding[len(oid) :])
         if trailing:
             return None
         if tag == 0x04:
@@ -511,9 +513,17 @@ class ProbesMixin:
             "vendor": "",
             "model": "",
             "role": "",
-            "protocol": "https" if (443 in open_ports or 8443 in open_ports) and 80 not in open_ports else "http",
+            "protocol": "https"
+            if (443 in open_ports or 8443 in open_ports) and 80 not in open_ports
+            else "http",
             "preferredPort": (
-                80 if 80 in open_ports else (443 if 443 in open_ports else (8080 if 8080 in open_ports else (22 if 22 in open_ports else 80)))
+                80
+                if 80 in open_ports
+                else (
+                    443
+                    if 443 in open_ports
+                    else (8080 if 8080 in open_ports else (22 if 22 in open_ports else 80))
+                )
             ),
             "sshBanner": "",
             "snmp": {},
@@ -526,21 +536,25 @@ class ProbesMixin:
             cert_der = self._inspect_tls_cert_der(ip, tls_p)
             if cert_der:
                 if b"tplinkdeco.net" in cert_der:
-                    info.update({
-                        "vendor": "TP-Link",
-                        "model": "TP-Link Deco Mesh System",
-                        "role": "router",
-                        "protocol": "https" if 80 not in open_ports else "http",
-                        "preferredPort": 80 if 80 in open_ports else tls_p,
-                    })
+                    info.update(
+                        {
+                            "vendor": "TP-Link",
+                            "model": "TP-Link Deco Mesh System",
+                            "role": "router",
+                            "protocol": "https" if 80 not in open_ports else "http",
+                            "preferredPort": 80 if 80 in open_ports else tls_p,
+                        }
+                    )
                 elif b"omadaeap.net" in cert_der:
-                    info.update({
-                        "vendor": "TP-Link",
-                        "model": "TP-Link Omada EAP Access Point",
-                        "role": "ap",
-                        "protocol": "https",
-                        "preferredPort": tls_p,
-                    })
+                    info.update(
+                        {
+                            "vendor": "TP-Link",
+                            "model": "TP-Link Omada EAP Access Point",
+                            "role": "ap",
+                            "protocol": "https",
+                            "preferredPort": tls_p,
+                        }
+                    )
                 elif b"tplinkwifi.net" in cert_der:
                     info["vendor"] = "TP-Link"
                     info["role"] = "router"
@@ -559,7 +573,9 @@ class ProbesMixin:
                         "Accept-Encoding": "gzip, identity",
                     },
                 )
-                with urllib.request.urlopen(req, timeout=0.95, context=ctx if scheme == "https" else None) as resp:
+                with urllib.request.urlopen(
+                    req, timeout=0.95, context=ctx if scheme == "https" else None
+                ) as resp:
                     payload = json.loads(self._read_http_body(resp, 4096))
                 if payload.get("success") and isinstance(payload.get("data"), dict):
                     data = payload["data"]
@@ -570,21 +586,24 @@ class ProbesMixin:
                         if any(tok in lower_model for tok in ("eap", "access point", "ap "))
                         else "router"
                     )
-                    info.update({
-                        "vendor": "TP-Link",
-                        "model": model,
-                        "role": role,
-                        "protocol": scheme,
-                        "preferredPort": port,
-                        "rebootTime": data.get("rebootTime"),
-                    })
+                    info.update(
+                        {
+                            "vendor": "TP-Link",
+                            "model": model,
+                            "role": role,
+                            "protocol": scheme,
+                            "preferredPort": port,
+                            "rebootTime": data.get("rebootTime"),
+                        }
+                    )
                     break
             except Exception:
                 pass
 
         # 2. Fallback HTTP / HTTPS root page & header inspection for Deco, SHIP 2.0 Smart IoT, Omada EAP, switches, APs
         if any(p in open_ports for p in (80, 443, 8080)) and (
-            not info["model"] or info["model"] in {"TP-Link Deco Mesh System", "TP-Link Omada EAP Access Point"}
+            not info["model"]
+            or info["model"] in {"TP-Link Deco Mesh System", "TP-Link Omada EAP Access Point"}
         ):
             for port in (p for p in (443, 80, 8080) if p in open_ports):
                 scheme = "https" if port in (443, 8443) else "http"
@@ -593,24 +612,31 @@ class ProbesMixin:
                         f"{scheme}://{ip}:{port}/",
                         headers={"User-Agent": "Pulse/2.1", "Accept-Encoding": "gzip, identity"},
                     )
-                    with urllib.request.urlopen(req, timeout=0.95, context=ctx if scheme == "https" else None) as resp:
+                    with urllib.request.urlopen(
+                        req, timeout=0.95, context=ctx if scheme == "https" else None
+                    ) as resp:
                         srv = str(resp.headers.get("Server") or "").strip()
                         body = self._read_http_body(resp, 8192)
                         if "ship 2.0" in srv.lower():
-                            info.update({
-                                "vendor": "TP-Link Tapo / Kasa",
-                                "model": "TP-Link Smart Home / Tapo IoT",
-                                "role": "client",
-                                "protocol": scheme,
-                                "preferredPort": port,
-                            })
+                            info.update(
+                                {
+                                    "vendor": "TP-Link Tapo / Kasa",
+                                    "model": "TP-Link Smart Home / Tapo IoT",
+                                    "role": "client",
+                                    "protocol": scheme,
+                                    "preferredPort": port,
+                                }
+                            )
                             break
                         if "/webpages/index.html" in body:
                             try:
                                 with urllib.request.urlopen(
                                     urllib.request.Request(
                                         f"{scheme}://{ip}:{port}/webpages/index.html",
-                                        headers={"User-Agent": "Pulse/2.1", "Accept-Encoding": "gzip, identity"},
+                                        headers={
+                                            "User-Agent": "Pulse/2.1",
+                                            "Accept-Encoding": "gzip, identity",
+                                        },
                                     ),
                                     timeout=0.95,
                                     context=ctx if scheme == "https" else None,
@@ -622,13 +648,15 @@ class ProbesMixin:
                         title = title_m.group(1).strip() if title_m else ""
                         combined = f"{srv} {title} {body[:2000]}".lower()
                         if "omadaeap" in combined or ("tp-link httpd" in srv.lower() and "eap" in combined):
-                            info.update({
-                                "vendor": "TP-Link",
-                                "model": "TP-Link Omada EAP Access Point",
-                                "role": "ap",
-                                "protocol": scheme,
-                                "preferredPort": port,
-                            })
+                            info.update(
+                                {
+                                    "vendor": "TP-Link",
+                                    "model": "TP-Link Omada EAP Access Point",
+                                    "role": "ap",
+                                    "protocol": scheme,
+                                    "preferredPort": port,
+                                }
+                            )
                             break
                         if "tp-link" in combined or "$.su." in combined or "/webpages/index.html" in body:
                             if info["model"]:
@@ -652,36 +680,64 @@ class ProbesMixin:
                                     lreq = urllib.request.Request(
                                         f"{scheme}://{ip}:{port}/cgi-bin/luci/;stok=/login?form=auth",
                                         data=b"operation=read",
-                                        headers={"Content-Type": "application/x-www-form-urlencoded", "User-Agent": "Pulse/2.1"},
+                                        headers={
+                                            "Content-Type": "application/x-www-form-urlencoded",
+                                            "User-Agent": "Pulse/2.1",
+                                        },
                                     )
-                                    with urllib.request.urlopen(lreq, timeout=0.7, context=ctx if scheme == "https" else None) as lr:
+                                    with urllib.request.urlopen(
+                                        lreq, timeout=0.7, context=ctx if scheme == "https" else None
+                                    ) as lr:
                                         ltxt = lr.read(1024).decode("utf-8", "ignore")
                                         if '"error_code":0' in ltxt.replace(" ", ""):
                                             is_deco = True
                                 except Exception:
                                     pass
-                                info["model"] = "TP-Link Deco Mesh System" if (is_deco or "tplinkdeco" in cert_der.decode("latin1", "ignore")) else "TP-Link SuperUI Router / AP"
+                                info["model"] = (
+                                    "TP-Link Deco Mesh System"
+                                    if (is_deco or "tplinkdeco" in cert_der.decode("latin1", "ignore"))
+                                    else "TP-Link SuperUI Router / AP"
+                                )
                                 info["role"] = "router"
                             else:
                                 info["model"] = title or srv or "TP-Link Device"
                                 info["role"] = "ap"
                             break
-                        if any(k in combined for k in ("omada", "unifi", "ubnt", "mikrotik", "routeros", "cisco", "ruijie", "aruba", "netgear")):
+                        if any(
+                            k in combined
+                            for k in (
+                                "omada",
+                                "unifi",
+                                "ubnt",
+                                "mikrotik",
+                                "routeros",
+                                "cisco",
+                                "ruijie",
+                                "aruba",
+                                "netgear",
+                            )
+                        ):
                             info["vendor"] = srv or title or "Network Infrastructure"
                             info["model"] = title or srv
                             info["protocol"] = scheme
                             info["preferredPort"] = port
-                            info["role"] = "switch" if "switch" in combined else ("router" if "router" in combined else "ap")
+                            info["role"] = (
+                                "switch"
+                                if "switch" in combined
+                                else ("router" if "router" in combined else "ap")
+                            )
                             break
                 except Exception:
                     continue
 
         if 20001 in open_ports and not info["model"]:
-            info.update({
-                "vendor": "TP-Link",
-                "model": "TP-Link Deco Mesh System",
-                "role": "router",
-            })
+            info.update(
+                {
+                    "vendor": "TP-Link",
+                    "model": "TP-Link Deco Mesh System",
+                    "role": "router",
+                }
+            )
 
         # 3. Lightweight SNMP check (catches managed switches & enterprise routers when SNMP enabled)
         snmp_data = self._snmp_get_oids(
@@ -704,10 +760,19 @@ class ProbesMixin:
             if not info["role"]:
                 if any(tok in descr_l for tok in ("switch", "catalyst", "jetstream", "procurve", "arubaos")):
                     info["role"] = "switch"
-                elif any(tok in descr_l for tok in ("router", "routeros", "ios", "edgeos", "tp-link", "openwrt")):
+                elif any(
+                    tok in descr_l for tok in ("router", "routeros", "ios", "edgeos", "tp-link", "openwrt")
+                ):
                     info["role"] = "router"
             if not info["vendor"]:
-                for tok, vname in (("cisco", "Cisco"), ("tp-link", "TP-Link"), ("mikrotik", "MikroTik"), ("ubiquiti", "Ubiquiti"), ("aruba", "Aruba"), ("ruijie", "Ruijie")):
+                for tok, vname in (
+                    ("cisco", "Cisco"),
+                    ("tp-link", "TP-Link"),
+                    ("mikrotik", "MikroTik"),
+                    ("ubiquiti", "Ubiquiti"),
+                    ("aruba", "Aruba"),
+                    ("ruijie", "Ruijie"),
+                ):
                     if tok in descr_l:
                         info["vendor"] = vname
                         break
@@ -739,7 +804,11 @@ class ProbesMixin:
         primary_port = int(device.get("port") or 80)
         dev_type = str(device.get("type") or "ap").lower()
         candidate_ports = []
-        default_order = (22, 443, 80, 8080) if dev_type in {"switch", "server"} and primary_port == 22 else (primary_port, 80, 443, 8080, 22)
+        default_order = (
+            (22, 443, 80, 8080)
+            if dev_type in {"switch", "server"} and primary_port == 22
+            else (primary_port, 80, 443, 8080, 22)
+        )
         for p in (primary_port, *default_order):
             if p not in candidate_ports:
                 candidate_ports.append(p)
@@ -774,11 +843,7 @@ class ProbesMixin:
         if not tcp_alive and not icmp_alive:
             arp_alive = self._is_arp_neighbor_alive(ip, expected_mac=str(device.get("mac") or ""))
         alive = tcp_alive or icmp_alive or arp_alive
-        latency = (
-            icmp_latency
-            if icmp_alive and icmp_latency is not None
-            else best_latency
-        )
+        latency = icmp_latency if icmp_alive and icmp_latency is not None else best_latency
 
         # Enrich with cached or live hardware identity when management ports respond or MAC changed
         cached_fp = self._get_cached_fingerprints().get(ip, {})
@@ -869,7 +934,8 @@ class ProbesMixin:
             **device,
             "subnet": subnet,
             "hardwareModel": hw_model,
-            "httpProtocol": cached_fp.get("protocol") or ("https" if 443 in open_ports and 80 not in open_ports else "http"),
+            "httpProtocol": cached_fp.get("protocol")
+            or ("https" if 443 in open_ports and 80 not in open_ports else "http"),
             "snmpSysName": (cached_fp.get("snmp") or {}).get("sysName", ""),
             "alive": alive,
             "directlyReachable": tcp_alive or icmp_alive,
@@ -914,9 +980,7 @@ class ProbesMixin:
         self._evaluate_device(result)
         return result
 
-    def _build_single_device_diagnosis(
-        self, dev: dict, peer_devices: list[dict]
-    ) -> None:
+    def _build_single_device_diagnosis(self, dev: dict, peer_devices: list[dict]) -> None:
         """Compute zero-guessing root-cause diagnosis & step-by-step fix instructions for IT team."""
         self = cast("Monitor", self)
         ip = dev.get("ip", "")
@@ -924,24 +988,20 @@ class ProbesMixin:
         mac = dev.get("mac") or "Unknown MAC"
         dev_type = str(dev.get("type") or "ap").lower()
         subnet = dev.get("subnet") or "192.168.0.0/24"
-        state = dev.get("connectivityState", "DEVICE_DOWN" if not dev.get("alive") else "ONLINE_WITH_INTERNET")
+        state = dev.get(
+            "connectivityState", "DEVICE_DOWN" if not dev.get("alive") else "ONLINE_WITH_INTERNET"
+        )
 
-        same_subnet_peers = [
-            p for p in peer_devices
-            if p.get("ip") != ip and p.get("subnet") == subnet
-        ]
+        same_subnet_peers = [p for p in peer_devices if p.get("ip") != ip and p.get("subnet") == subnet]
         online_subnet_peers = [p for p in same_subnet_peers if p.get("alive")]
         switches_in_subnet = [
-            p for p in peer_devices
+            p
+            for p in peer_devices
             if str(p.get("type", "")).lower() == "switch" and p.get("subnet") == subnet
         ]
-        all_switches = [
-            p for p in peer_devices if str(p.get("type", "")).lower() == "switch"
-        ]
+        all_switches = [p for p in peer_devices if str(p.get("type", "")).lower() == "switch"]
         nearest_switch = (
-            switches_in_subnet[0]
-            if switches_in_subnet
-            else (all_switches[0] if all_switches else None)
+            switches_in_subnet[0] if switches_in_subnet else (all_switches[0] if all_switches else None)
         )
         switch_label = (
             f"{nearest_switch['name']} ({nearest_switch['ip']})"
@@ -953,7 +1013,9 @@ class ProbesMixin:
         if state == "ARP_OBSERVED":
             dev["diagnosisTitle"] = "ARP entry observed"
             dev["likelyFault"] = ""
-            dev["diagnosisSummary"] = f"The ARP cache contains {ip}. The device did not answer TCP or ICMP probes."
+            dev["diagnosisSummary"] = (
+                f"The ARP cache contains {ip}. The device did not answer TCP or ICMP probes."
+            )
             dev["fixSteps"] = []
         elif state == "DEVICE_DOWN":
             if same_subnet_peers and len(online_subnet_peers) == 0 and len(same_subnet_peers) >= 2:
@@ -971,9 +1033,7 @@ class ProbesMixin:
             elif dev_type == "switch":
                 dev["diagnosisTitle"] = f"Network Switch Not Responding ({ip})"
                 dev["likelyFault"] = "Switch Powered Off or Unplugged Cable"
-                dev["diagnosisSummary"] = (
-                    f"{name} ({ip}, MAC {mac}) did not reply on the local network."
-                )
+                dev["diagnosisSummary"] = f"{name} ({ip}, MAC {mac}) did not reply on the local network."
                 dev["fixSteps"] = [
                     f"Check the power plug and status lights on {name} ({ip}).",
                     f"Check the main cable connecting {ip} to Main Router ({gateway_ip}).",
@@ -989,9 +1049,7 @@ class ProbesMixin:
                 unit_label = "Router" if dev_type in {"router", "gateway"} else "Device"
                 dev["diagnosisTitle"] = f"{unit_label} Not Responding ({ip})"
                 dev["likelyFault"] = "Power Off, Unplugged Cable, or Frozen Device"
-                dev["diagnosisSummary"] = (
-                    f"{sibling_note} Only {name} ({ip}, MAC {mac}) is unreachable."
-                )
+                dev["diagnosisSummary"] = f"{sibling_note} Only {name} ({ip}, MAC {mac}) is unreachable."
                 dev["fixSteps"] = [
                     f"Check the network cable and power light on {name} ({ip}, MAC {mac}) connected via {switch_label}.",
                     f"Look at the wall or ceiling plug for {ip} to make sure the cable did not come loose.",
@@ -1000,7 +1058,9 @@ class ProbesMixin:
         elif state == "ONLINE_WAN_UNKNOWN":
             dev["diagnosisTitle"] = "Device reachable on LAN"
             dev["likelyFault"] = ""
-            dev["diagnosisSummary"] = f"{name} ({ip}) answered a local probe. The monitor is waiting for a WAN check."
+            dev["diagnosisSummary"] = (
+                f"{name} ({ip}) answered a local probe. The monitor is waiting for a WAN check."
+            )
             dev["fixSteps"] = []
         elif state == "ONLINE_NO_INTERNET":
             dev["diagnosisTitle"] = f"Connected to Office Network — No Internet ({ip})"
@@ -1109,7 +1169,9 @@ class ProbesMixin:
         if is_primary and self.isp_state.get("wanGatewayIp") == host:
             external = [p for p in self.isp_state.get("probes", []) if p.get("id") != "gateway"]
             if external:
-                state["wanInternetStatus"] = "CONNECTED" if any(p.get("alive") for p in external) else "DISCONNECTED"
+                state["wanInternetStatus"] = (
+                    "CONNECTED" if any(p.get("alive") for p in external) else "DISCONNECTED"
+                )
         state["lastSeen"] = utc_now() if alive else None
         state["lastChecked"] = utc_now()
         state["clientCount"] = None
@@ -1189,10 +1251,44 @@ class ProbesMixin:
             if snmp_data:
                 state["snmp"] = snmp_data
                 state["telemetryAvailable"] = True
-                if snmp_data.get("sysDescr") and not cfg.get("model") and (not is_primary or not state["model"]):
+                if (
+                    snmp_data.get("sysDescr")
+                    and not cfg.get("model")
+                    and (not is_primary or not state["model"])
+                ):
                     state["model"] = snmp_data["sysDescr"][:90]
 
         stok = str(cfg.get("stok") or "")
+        if (
+            not stok
+            and open_ports
+            and str(cfg.get("password") or "").strip()
+            and cfg.get("autoLogin", True) is not False
+            and not getattr(self, "_skip_live_probe_in_test", False)
+            and state.get("vendor") == "TP-Link"
+        ):
+            enc_ctrl = TPLinkEncryptedControl.for_router(
+                {**cfg, "ip": host, "port": admin_port, "useHttps": admin_scheme == "https"}
+            )
+            if enc_ctrl is not None and enc_ctrl.stok:
+                state["authenticated"] = True
+                enc_clients = enc_ctrl.clients()
+                if enc_clients is not None:
+                    state["clientCount"] = len(enc_clients)
+                    if is_primary:
+                        state.update(routerClients=enc_clients, routerClientSource="router")
+                    dhcp_hosts_enc = {
+                        c["ip"]: c["name"][:80]
+                        for c in enc_clients
+                        if c.get("ip") and c.get("name") and c["name"] != c["ip"]
+                    }
+                    dhcp_macs_enc = {
+                        c["ip"]: normalize_mac(c["mac"])
+                        for c in enc_clients
+                        if c.get("ip") and c.get("mac")
+                    }
+                    if dhcp_hosts_enc and hasattr(self, "_save_cached_hostnames"):
+                        self._save_cached_hostnames(dhcp_hosts_enc, dhcp_macs_enc)
         if open_ports and stok and (scheme != "https" or admin_scheme == "https"):
             encoded_stok = urllib.parse.quote(stok, safe="")
             ports_payload = self._luci_post(
@@ -1212,17 +1308,29 @@ class ProbesMixin:
                     link = str(item.get("link_status", item.get("status", ""))).lower()
                     connected = link in {"up", "connected", "1", "on", "true"}
                     disconnected = link in {"down", "disconnected", "0", "off", "false"}
-                    port_state.update({
-                        "speed": speed,
-                        "speedText": f"{speed} Mbps" if speed else "Unavailable",
-                        "duplex": str(item.get("duplex") or "Unknown"),
-                        "linkStatus": "connected" if connected else "disconnected" if disconnected else "unknown",
-                        "status": (
-                            "optimal"
-                            if connected and speed and speed >= 1000
-                            else ("warning" if connected and speed else "disconnected" if disconnected else "unknown")
-                        ),
-                    })
+                    port_state.update(
+                        {
+                            "speed": speed,
+                            "speedText": f"{speed} Mbps" if speed else "Unavailable",
+                            "duplex": str(item.get("duplex") or "Unknown"),
+                            "linkStatus": "connected"
+                            if connected
+                            else "disconnected"
+                            if disconnected
+                            else "unknown",
+                            "status": (
+                                "optimal"
+                                if connected and speed and speed >= 1000
+                                else (
+                                    "warning"
+                                    if connected and speed
+                                    else "disconnected"
+                                    if disconnected
+                                    else "unknown"
+                                )
+                            ),
+                        }
+                    )
                 state["telemetryAvailable"] = True
 
             perf_payload = self._luci_post(
@@ -1266,19 +1374,32 @@ class ProbesMixin:
             if isinstance(dhcp_payload, dict) and isinstance(dhcp_payload.get("data"), list):
                 state["clientCount"] = len(dhcp_payload["data"])
                 dhcp_hosts: dict[str, str] = {}
+                dhcp_macs: dict[str, str] = {}
                 for cl in dhcp_payload["data"]:
                     if not isinstance(cl, dict):
                         continue
                     cip = str(cl.get("ipaddr") or cl.get("ip") or "").strip()
                     cname = str(cl.get("hostname") or cl.get("name") or "").strip()
+                    cmac = str(cl.get("macaddr") or cl.get("mac") or "").strip()
+                    if cip and cmac:
+                        try:
+                            dhcp_macs[cip] = normalize_mac(cmac)
+                        except ValueError:
+                            pass
                     if cip and cname and cname.lower() not in {"*", "unknown", "—", "--"}:
                         dhcp_hosts[cip] = cname[:80]
                 if dhcp_hosts and hasattr(self, "_save_cached_hostnames"):
-                    self._save_cached_hostnames(dhcp_hosts)
+                    self._save_cached_hostnames(dhcp_hosts, dhcp_macs)
             if is_primary:
-                control = RouterGameControl({
-                    **cfg, "ip": host, "port": admin_port, "useHttps": admin_scheme == "https",
-                }, self._luci_post)
+                control = RouterGameControl(
+                    {
+                        **cfg,
+                        "ip": host,
+                        "port": admin_port,
+                        "useHttps": admin_scheme == "https",
+                    },
+                    self._luci_post,
+                )
                 clients = control.clients()
                 if clients is not None:
                     state.update(routerClients=clients, routerClientSource="router", authenticated=True)
@@ -1294,7 +1415,9 @@ class ProbesMixin:
                 ap_label = str(state.get("model") or cfg.get("name") or host).strip()
                 for form_path in ("/admin/wireless?form=client", "/admin/client?form=client_list"):
                     wl_payload = self._luci_post(
-                        host, admin_port, admin_scheme,
+                        host,
+                        admin_port,
+                        admin_scheme,
                         f"/cgi-bin/luci/;stok={encoded_stok}{form_path}",
                         timeout=1.5,
                     )
@@ -1304,13 +1427,19 @@ class ProbesMixin:
                     for cl in rows_wl:
                         if not isinstance(cl, dict):
                             continue
-                        raw_mac = str(cl.get("mac") or cl.get("macaddr") or "").strip().lower().replace("-", ":")
+                        raw_mac = (
+                            str(cl.get("mac") or cl.get("macaddr") or "").strip().lower().replace("-", ":")
+                        )
                         if len(raw_mac) != 17 or raw_mac.count(":") != 5:
                             continue
                         band = str(cl.get("wire_type") or cl.get("band") or cl.get("type") or "").strip()
                         rssi_raw = cl.get("signal") or cl.get("rssi")
                         try:
-                            rssi_val = int(rssi_raw) if rssi_raw is not None and str(rssi_raw).lstrip("-").isdigit() else None
+                            rssi_val = (
+                                int(rssi_raw)
+                                if rssi_raw is not None and str(rssi_raw).lstrip("-").isdigit()
+                                else None
+                            )
                         except (TypeError, ValueError):
                             rssi_val = None
                         ap_clients[raw_mac] = {
@@ -1504,22 +1633,29 @@ class ProbesMixin:
             t_host = meta["host"]
             t_ip = meta["ip"]
             t_port = meta["port"]
-            probes.append({
-                "id": t_id,
-                "name": t_name,
-                "host": t_host,
-                "ip": t_ip,
-                "latencyMs": latency,
-                "packetLoss": 0 if alive else 100,
-                "alive": alive,
-                "method": method,
-                "color": next((t["color"] for t in ISP_TARGETS if t["id"] == t_id), "#3b82f6"),
-            })
+            probes.append(
+                {
+                    "id": t_id,
+                    "name": t_name,
+                    "host": t_host,
+                    "ip": t_ip,
+                    "latencyMs": latency,
+                    "packetLoss": 0 if alive else 100,
+                    "alive": alive,
+                    "method": method,
+                    "color": next((t["color"] for t in ISP_TARGETS if t["id"] == t_id), "#3b82f6"),
+                }
+            )
             stats = graph["stats"][t_id]
             prev_status = stats.get("lastStatus")
             curr_status = "UP" if alive else "DOWN"
             previous_ms = stats.get("currentMs")
-            if t_id != "gateway" and latency is not None and previous_ms is not None and stats.get("probeMethod") == method:
+            if (
+                t_id != "gateway"
+                and latency is not None
+                and previous_ms is not None
+                and stats.get("probeMethod") == method
+            ):
                 latency_changes.append(abs(latency - previous_ms))
             stats["currentMs"] = latency
             stats["lossPct"] = 0 if alive else 100
@@ -1530,32 +1666,32 @@ class ProbesMixin:
                 if alive
                 else f"No response from {t_host} ({t_ip}:{t_port}) over ICMP or TCP"
             )
-            stats["heartbeats"].append({
-                "time": now,
-                "dateTime": now_full,
-                "sampleEpoch": sample_epoch,
-                "ms": latency,
-                "status": "online" if alive else "offline",
-                "message": hb_msg,
-            })
+            stats["heartbeats"].append(
+                {
+                    "time": now,
+                    "dateTime": now_full,
+                    "sampleEpoch": sample_epoch,
+                    "ms": latency,
+                    "status": "online" if alive else "offline",
+                    "message": hb_msg,
+                }
+            )
             del stats["heartbeats"][:-60]
             self._record_ping_sample(t_id, alive, latency, timestamp=sample_epoch)
             heartbeats = stats["heartbeats"]
             values = [entry["ms"] for entry in heartbeats if entry["ms"] is not None]
-            up_ratio = (
-                sum(entry["status"] != "offline" for entry in heartbeats)
-                / len(heartbeats)
-                * 100
-            )
+            up_ratio = sum(entry["status"] != "offline" for entry in heartbeats) / len(heartbeats) * 100
             db_uptime = self._get_ping_uptime_stats(t_id)
             stats["uptimePct"] = round(up_ratio, 2)
             stats.update(db_uptime)
             if values:
-                stats.update({
-                    "avgMs": round(sum(values) / len(values), 1),
-                    "minMs": min(values),
-                    "maxMs": max(values),
-                })
+                stats.update(
+                    {
+                        "avgMs": round(sum(values) / len(values), 1),
+                        "minMs": min(values),
+                        "maxMs": max(values),
+                    }
+                )
             else:
                 stats.update(avgMs=None, minMs=None, maxMs=None)
 
@@ -1569,7 +1705,9 @@ class ProbesMixin:
             )
             if should_log:
                 if prev_status == "DOWN" and curr_status == "UP":
-                    log_msg = f"Connection RESTORED to {t_name} ({t_ip}) — Responded in {latency} ms ({method})"
+                    log_msg = (
+                        f"Connection RESTORED to {t_name} ({t_ip}) — Responded in {latency} ms ({method})"
+                    )
                 elif not alive:
                     log_msg = f"Connection LOST to {t_name} ({t_ip}:{t_port}) — Probe timed out"
                 elif latency is not None and latency > 120:
@@ -1613,18 +1751,12 @@ class ProbesMixin:
 
         wan = [probe for probe in probes if probe["id"] != "gateway"]
         wan_alive = any(probe["alive"] for probe in wan)
-        latencies = [
-            probe["latencyMs"]
-            for probe in wan
-            if probe["alive"] and probe["latencyMs"] is not None
-        ]
+        latencies = [probe["latencyMs"] for probe in wan if probe["alive"] and probe["latencyMs"] is not None]
         latency = round(sum(latencies) / len(latencies), 1) if latencies else None
         jitter = round(sum(latency_changes) / len(latency_changes), 1) if latency_changes else None
         dns_started = time.perf_counter()
         try:
-            socket.getaddrinfo(
-                self.config["isp"].get("dnsTestDomain", "google.com"), 443
-            )
+            socket.getaddrinfo(self.config["isp"].get("dnsTestDomain", "google.com"), 443)
             dns_ms = round((time.perf_counter() - dns_started) * 1000, 1)
         except OSError:
             dns_ms = None
@@ -1645,7 +1777,9 @@ class ProbesMixin:
                 ),
             )
         )
-        overall = "EXCELLENT" if score >= 90 else "GOOD" if score >= 70 else "DEGRADED" if wan_alive else "OUTAGE"
+        overall = (
+            "EXCELLENT" if score >= 90 else "GOOD" if score >= 70 else "DEGRADED" if wan_alive else "OUTAGE"
+        )
         gw_latency = graph["stats"]["gateway"]["currentMs"]
         gw_alive = any(p["id"] == "gateway" and p["alive"] for p in probes)
 
@@ -1666,9 +1800,7 @@ class ProbesMixin:
         state_update = {
             "overallHealth": overall,
             "healthScore": score,
-            "status": (
-                "online" if score >= 70 else "warning" if wan_alive else "offline"
-            ),
+            "status": ("online" if score >= 70 else "warning" if wan_alive else "offline"),
             "wanGatewayLatencyMs": gw_latency,
             "wanGatewayReachable": gw_alive,
             "wanGatewayIp": router_ip,
@@ -1743,7 +1875,9 @@ class ProbesMixin:
         if not gw_alive:
             issues.append(f"Main Router ({gateway_ip}) did not answer the monitor")
             bottleneck = "Gateway reachability"
-            solutions.append(f"Check whether {gateway_ip} permits ICMP or responds on its configured management port.")
+            solutions.append(
+                f"Check whether {gateway_ip} permits ICMP or responds on its configured management port."
+            )
         elif gw_latency is not None and gw_latency > 25:
             issues.append(f"Slow local connection to Main Router ({gw_latency} ms)")
             bottleneck = f"Busy Office Wi-Fi or Cable Before Router ({gateway_ip})"
@@ -1833,9 +1967,7 @@ class ProbesMixin:
 
         try:
             with self._connect() as db:
-                row = db.execute(
-                    "SELECT value FROM monitor_metadata WHERE key='last_speed_test'"
-                ).fetchone()
+                row = db.execute("SELECT value FROM monitor_metadata WHERE key='last_speed_test'").fetchone()
                 if row and row["value"]:
                     saved_st = json.loads(row["value"])
                     if isinstance(saved_st, dict) and saved_st.get("downloadMbps"):

@@ -3,15 +3,15 @@
 import re
 
 from django.contrib import admin
-from django.contrib.auth.views import LoginView, LogoutView
+from django.contrib.auth.views import LogoutView
 from django.contrib.staticfiles.views import serve as serve_static
 from django.http import HttpResponseRedirect, JsonResponse
 from django.urls import path, re_path
 from django.views.decorators.http import require_safe
 
+from . import device_pages
 from .http_handler import RESOURCE_ROUTES, RequestHandler
 from .staff import StaffLoginView
-from . import device_pages
 
 
 def not_found(request, exception=None):
@@ -19,7 +19,9 @@ def not_found(request, exception=None):
 
 
 def server_error(request):
-    return JsonResponse({"error": "Internal server error — check the server terminal log for details."}, status=500)
+    return JsonResponse(
+        {"error": "Internal server error — check the server terminal log for details."}, status=500
+    )
 
 
 @require_safe
@@ -38,7 +40,10 @@ urlpatterns = [
     re_path(r"^devices/?$", device_pages.inventory),
     path("devices/form/", device_pages.device_form),
     re_path(r"^$", RequestHandler.as_view(http_method_names=["get"]), name="dashboard"),
-    re_path(r"^(?P<section>overview|triage|topology|internet|router|alerts|ping|nmap|toolkit|gaming|facebook)/?$", workspace),
+    re_path(
+        r"^(?P<section>overview|triage|topology|internet|router|alerts|ping|nmap|toolkit|gaming|facebook)/?$",
+        workspace,
+    ),
 ]
 
 

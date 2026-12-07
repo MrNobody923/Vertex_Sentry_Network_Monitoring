@@ -1,4 +1,7 @@
-// Pulse Network Monitor — Mobile & Online Game Detector + Real-Time Toast Notifications
+/**
+ * Vertex Sentry — game-detector.js
+ * Real-time game and launcher session monitor, packet capture controls, and device rules.
+ */
 
 let gameActivityFilter = 'active';
 let gameActivitySearch = '';
@@ -86,15 +89,15 @@ function gameDesktopAlertPermission() {
     ? 'unsupported' : Notification.permission;
 }
 
-function updateGameNotifyButton() {
-  const btn = document.getElementById('btnGameNotify');
-  const status = document.getElementById('gameNotifyStatus');
+function renderNotificationControl(buttonId, statusId, alertName) {
+  const btn = document.getElementById(buttonId);
+  const status = document.getElementById(statusId);
   if (!btn || !status) return;
   const permission = gameDesktopAlertPermission();
   const help = {
     insecure: 'Open Vertex Sentry on localhost or through HTTPS for desktop alerts.',
     unsupported: 'This browser does not support desktop alerts here. In-app alerts are available.',
-    denied: 'Allow Notifications in this site’s browser settings to receive new game alerts.',
+    denied: `Allow Notifications in this site’s browser settings to receive ${alertName} alerts.`,
   };
   btn.disabled = gameNotificationBusy || permission === 'granted' || Boolean(help[permission]);
   btn.textContent = gameNotificationBusy ? 'Requesting permission…'
@@ -103,6 +106,11 @@ function updateGameNotifyButton() {
     : help[permission] ? 'Desktop alerts unavailable' : 'Enable desktop alerts';
   const message = help[permission] || gameNotificationMessage;
   if (status.textContent !== message) status.textContent = message;
+}
+
+function updateNotificationControls() {
+  renderNotificationControl('btnGameNotify', 'gameNotifyStatus', 'new game');
+  renderNotificationControl('btnFacebookNotify', 'facebookNotifyStatus', 'Facebook');
 }
 
 function sendGameDesktopNotification(title, body, tag, targetWorkspace = 'gaming') {
@@ -150,8 +158,7 @@ async function notifyGameOnDesktop(detection) {
   if (delivery === 'failed') {
     shownGameNotificationIds.delete(key);
     gameNotificationMessage = 'The browser could not show a game alert. Check your browser’s Windows notification settings.';
-    updateGameNotifyButton();
-    if (typeof updateFacebookNotifyButton === 'function') updateFacebookNotifyButton();
+    updateNotificationControls();
   }
 }
 
@@ -160,7 +167,7 @@ async function requestGameNotificationPermission() {
   if (gameNotificationBusy || initial !== 'default') return;
   gameNotificationBusy = true;
   gameNotificationMessage = '';
-  updateGameNotifyButton();
+  updateNotificationControls();
   try {
     const permission = await Notification.requestPermission();
     if (permission === 'granted') {
@@ -172,20 +179,11 @@ async function requestGameNotificationPermission() {
     gameNotificationMessage = 'The browser could not request notification permission. Check this site’s browser settings.';
   } finally {
     gameNotificationBusy = false;
-    updateGameNotifyButton();
-    if (typeof updateFacebookNotifyButton === 'function') updateFacebookNotifyButton();
+    updateNotificationControls();
   }
 }
 
-window.addEventListener('focus', updateGameNotifyButton);
-
-function formatGameTerminalTime(isoStr) {
-  if (!isoStr) return '--:--:--';
-  const d = new Date(isoStr);
-  if (Number.isNaN(d.getTime())) return String(isoStr).slice(0, 8);
-  const p = n => String(n).padStart(2, '0');
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-}
+window.addEventListener('focus', updateNotificationControls);
 
 function ensureGameTerminalScrollListener(el) {
   if (!el || el.dataset.scrollBound === '1') return;
@@ -216,6 +214,29 @@ function gameSessionStatus(item) {
   return 'Network activity';
 }
 
+function resolveGameDeviceMac(ip, fallbackMac = '') {
+  const clean = m => {
+    const s = String(m || '').trim().toLowerCase().replace(/-/g, ':');
+    return s && !s.startsWith('02:00:') && s !== '00:00:00:00:00:00' ? s : '';
+  };
+  const direct = clean(fallbackMac);
+  if (direct) return direct;
+  if (!ip || ip === '*') return '';
+  for (const inv of appState.networkInventory || []) {
+    if (inv && inv.ip === ip) {
+      const m = clean(inv.observedMac || inv.mac);
+      if (m) return m;
+    }
+  }
+  for (const dev of appState.devices || []) {
+    if (dev && dev.ip === ip) {
+      const m = clean(dev.mac);
+      if (m) return m;
+    }
+  }
+  return '';
+}
+
 function renderActiveGamesLivePanel(activeLogs) {
   const panel = document.getElementById('activeGamesLivePanel');
   if (!panel) return;
@@ -234,7 +255,9 @@ function renderActiveGamesLivePanel(activeLogs) {
       <div class="game-panel-rows">
         ${activeLogs
           .map(
-            item => `
+            item => {
+              const itemMac = resolveGameDeviceMac(item.ip, item.mac);
+              return `
           <div class="game-panel-row">
             <div class="game-row-info">
               <div class="game-row-title">
@@ -242,11 +265,11 @@ function renderActiveGamesLivePanel(activeLogs) {
                 <span class="status-pill warning">${gameSessionStatus(item)}</span>
               </div>
               <div class="game-row-sub">
-                <strong>${esc(item.deviceName)}</strong> (<span class="mono">${esc(item.ip)}</span>${item.deviceType ? ` · ${esc(item.deviceType)}` : ''}) · Via <strong>${esc(item.connectedTo || 'Connection unknown')}</strong>
+                <strong>${esc(item.deviceName)}</strong> (<span class="mono">${esc(item.ip)}</span>${itemMac ? ` · <span class="mono">${esc(itemMac)}</span>` : ''}${item.deviceType ? ` · ${esc(item.deviceType)}` : ''}) · Via <strong>${esc(item.connectedTo || 'Connection unknown')}</strong>
               </div>
               ${item.player ? `<div class="game-row-sub">Windows account <strong>${esc(item.player)}</strong></div>` : ''}
               <div class="game-row-indicator">
-                Signal: <span class="mono">${esc(item.matchedIndicator || '—')}</span> · ${esc(item.detectionMethod || 'Network Detection')} · Last active: <strong>${esc(formatGameTerminalTime(item.timestamp))}</strong>
+                Signal: <span class="mono">${esc(item.matchedIndicator || '—')}</span> · ${esc(item.detectionMethod || 'Network Detection')} · Last active: <strong>${esc(formatTerminalTime(item.timestamp, 8))}</strong>
               </div>
             </div>
             <div class="game-row-actions">
@@ -257,7 +280,8 @@ function renderActiveGamesLivePanel(activeLogs) {
               <button type="button" class="btn btn-secondary btn-sm" onclick="dismissGameSession(${inlineString(item.id)})">Dismiss</button>
             </div>
           </div>
-        `
+        `;
+            }
           )
           .join('')}
       </div>
@@ -315,33 +339,43 @@ function renderGameCoverage() {
       </table>
     </div>` : '';
 
-  if (!document.getElementById('gameCoverageDevices').open) return;
+  renderDeviceVisibility('game');
+}
+
+function renderDeviceVisibility(section) {
+  if (!document.getElementById(section + 'CoverageDevices')?.open) return;
+  const activity = getGameActivityData();
+  const {endpointIps = [], recentDnsIps = []} = activity.coverage || {};
   const devices = new Map();
-  const add = (ip, name, evidence) => {
+  const add = (ip, name, evidence, mac = '') => {
     if (!ip) return;
-    if (!devices.has(ip)) devices.set(ip, {ip, name: name || ip, signals: new Set()});
+    const resolvedMac = resolveGameDeviceMac(ip, mac);
+    if (!devices.has(ip)) devices.set(ip, {ip, mac: resolvedMac, name: name || ip, signals: new Set()});
+    else if (!devices.get(ip).mac && resolvedMac) devices.get(ip).mac = resolvedMac;
     if (evidence) devices.get(ip).signals.add(evidence);
   };
   for (const device of appState.networkInventory || []) {
-    if (device.isOnline && !device.archived) add(device.ip, device.suggestedName || device.name);
+    if (device.isOnline && !device.archived) add(device.ip, device.suggestedName || device.name, '', device.observedMac || device.mac);
   }
   for (const device of appState.devices || []) {
-    if (!device.archived && device.alive === true) add(device.ip, device.name);
+    if (!device.archived && device.alive === true) add(device.ip, device.name, '', device.mac);
   }
   for (const ip of endpointIps) add(ip, '', 'Managed Windows endpoint');
   for (const ip of recentDnsIps) add(ip, '', 'Recent DNS query');
   for (const log of activity.logs || []) {
-    if (log.isActive && !log.hintType && !log.portHint) add(log.ip, log.deviceName, 'Live game signal');
+    if (!log.isActive || log.isDismissed || log.hintType || log.portHint) continue;
+    if (isFacebookDetection(log.gameId)) add(log.ip, log.deviceName, 'Facebook activity observed', log.mac);
+    else if (section === 'game') add(log.ip, log.deviceName, 'Live game signal', log.mac);
   }
-  const query = document.getElementById('gameCoverageSearch').value.trim().toLowerCase();
+  const query = document.getElementById(section + 'CoverageSearch').value.trim().toLowerCase();
   const filtered = [...devices.values()]
-    .filter(device => device.ip.includes(query) || device.name.toLowerCase().includes(query))
+    .filter(device => device.ip.includes(query) || (device.mac && device.mac.includes(query)) || device.name.toLowerCase().includes(query))
     .sort((a, b) => b.signals.size - a.signals.size || a.name.localeCompare(b.name));
-  document.getElementById('gameCoverageDeviceRows').innerHTML = filtered.length ? `
+  document.getElementById(section + 'CoverageDeviceRows').innerHTML = filtered.length ? `
     <div class="device-list-table-wrap">
       <table class="device-list-table">
-        <thead><tr><th scope="col">Device</th><th scope="col">IP</th><th scope="col">Detection evidence</th></tr></thead>
-        <tbody>${filtered.map(row => `<tr><td>${esc(row.name)}</td><td class="mono">${esc(row.ip)}</td>
+        <thead><tr><th scope="col">Device</th><th scope="col">IP &amp; MAC</th><th scope="col">Detection evidence</th></tr></thead>
+        <tbody>${filtered.map(row => `<tr><td>${esc(row.name)}</td><td class="mono">${esc(row.ip)}${row.mac ? ` · ${esc(row.mac)}` : ''}</td>
           <td>${esc([...row.signals].join(' · ') || 'No recent detection evidence')}</td></tr>`).join('')}</tbody>
       </table>
     </div>` : '<p class="game-deck-meta">No matching devices.</p>';
@@ -439,11 +473,11 @@ function renderGamingSection() {
     headBadge.className = `status-pill ${activeCount > 0 ? 'warning' : 'online'}`;
   }
 
-  updateGameNotifyButton();
+  updateNotificationControls();
   renderGameBlocksPanel(blocks);
 
   const matchesSearch = item => !gameActivitySearch || [
-    item.gameName, item.player, item.deviceName, item.ip, item.vendor,
+    item.gameName, item.player, item.deviceName, item.ip, resolveGameDeviceMac(item.ip, item.mac), item.vendor,
     item.connectedTo, item.zoneLabel, item.matchedIndicator, item.detectionMethod
   ].some(value => value && value.toLowerCase().includes(gameActivitySearch));
   renderActiveGamesLivePanel((gameActivityFilter === 'open' ? openGames : activeUnblockedLogs).filter(matchesSearch));
@@ -481,7 +515,7 @@ function renderGamingSection() {
   const ruleSig = blocks.map(b => `${b.id}:${b.ip}:${b.gameId}:${b.controlStatus}:${b.expiresAt}`).join(',');
   const signature =
     `${gameActivityFilter}|${gameActivitySearch}|${onlineCount}|${prevMode}|${ruleSig}|` +
-    ordered.map(x => `${x.id}:${x.timestamp}:${x.isActive}:${x.isBlocked}:${x.isDismissed}`).join(',');
+    ordered.map(x => `${x.id}:${x.timestamp}:${x.isActive}:${x.isBlocked}:${x.isDismissed}:${resolveGameDeviceMac(x.ip, x.mac)}`).join(',');
   if (signature === lastGameTerminalSignature) {
     return;
   }
@@ -523,8 +557,10 @@ function renderGamingSection() {
         || (item.portHint ? 'Port hint' : '');
       const pillCls = isBlocked ? 'critical' : item.isActive || pendingRestore ? 'warning' : hint ? 'new' : 'online';
       const sevLabel = pendingRestore ? 'Restore Pending' : isBlocked ? 'Restricted' : hint || (item.isActive ? gameSessionStatus(item) : item.isDismissed ? 'Dismissed' : 'Ended');
-      const ts = formatGameTerminalTime(item.timestamp);
-      const devType = item.deviceType ? ` · ${item.deviceType}` : '';
+      const ts = formatTerminalTime(item.timestamp, 8);
+      const itemMac = resolveGameDeviceMac(item.ip, item.mac || activeRuleMatch?.mac);
+      const macPart = itemMac ? ` · ${itemMac}` : '';
+      const devType = item.deviceType && !item.deviceType.startsWith('MAC ') ? ` · ${item.deviceType}` : '';
       const actionsHtml = activeRuleMatch
         ? `<button type="button" class="btn btn-secondary btn-xs game-btn-restore" onclick="unblockGameRule(${inlineString(
             activeRuleMatch.id
@@ -551,7 +587,7 @@ function renderGamingSection() {
             <div class="game-title-method">${esc(item.detectionMethod || 'Network Detection')}</div>
           </div>
           <div class="game-col-device">
-            <div class="game-device-main">${esc(item.deviceName)} <span class="mono" style="font-weight:500;">(${esc(item.ip)}${esc(devType)})</span></div>
+            <div class="game-device-main">${esc(item.deviceName)} <span class="mono" style="font-weight:500;">(${esc(item.ip)}${esc(macPart)}${esc(devType)})</span></div>
             ${item.player ? `<div class="game-device-sub">Windows account ${esc(item.player)}</div>` : ''}
             <div class="game-device-sub">${esc(item.connectedTo || 'Connection unknown')} · Signal: <code>${esc(item.matchedIndicator || '—')}</code></div>
           </div>
@@ -673,8 +709,9 @@ function renderGameSensorBanner(data, onlineCount) {
       badge.textContent = `Sensor Live · ${cCount} DNS Clients`;
     }
     if (line) {
+      const lastClientMac = resolveGameDeviceMac(s.lastDnsClientIp || '');
       const lastDom = s.lastDnsDomain
-        ? ` · Latest: <code>${esc(s.lastDnsClientIp || '')}</code> → <code>${esc(s.lastDnsDomain)}</code>`
+        ? ` · Latest: <code>${esc(s.lastDnsClientIp || '')}${lastClientMac ? ` · ${esc(lastClientMac)}` : ''}</code> → <code>${esc(s.lastDnsDomain)}</code>`
         : '';
       line.innerHTML = `DNS <code>${esc(hostIp)}:${dnsPort}</code> · ${qTotal.toLocaleString()} queries · ${bTotal} blocked · ${failed} upstream failures${lastDom}`;
     }
@@ -745,7 +782,7 @@ function showGameDetectedToast(detection) {
       </div>
       <div class="game-toast-title">${esc(detection.gameName)}</div>
       <div class="game-toast-meta">
-        <div><strong>Device:</strong> ${esc(detection.deviceName)} <span class="mono">(${esc(detection.ip)})</span></div>
+        <div><strong>Device:</strong> ${esc(detection.deviceName)} <span class="mono">(${esc(detection.ip)}${resolveGameDeviceMac(detection.ip, detection.mac) ? ` · ${esc(resolveGameDeviceMac(detection.ip, detection.mac))}` : ''})</span></div>
         ${detection.player ? `<div><strong>Windows account</strong> ${esc(detection.player)}</div>` : ''}
         <div><strong>Via:</strong> ${esc(detection.connectedTo)}</div>
         <div class="dev-row-sub">${esc(detection.matchedIndicator || '')} · ${esc(detection.detectionMethod || '')}</div>
@@ -870,8 +907,8 @@ function shutOffGameSession(sessionId, ip, gameId, scope = 'device_throttle', to
   document.getElementById('gameControlTitle').textContent = bandwidth ? 'Limit Device Bandwidth' : 'Block Device Access';
   const device = (getGameActivityData().logs || []).find(item => item.id === sessionId);
   document.getElementById('gameControlDevice').textContent = [
-    device?.deviceName, ip, device?.mac
-  ].filter(Boolean).join(' ? ');
+    device?.deviceName, ip, resolveGameDeviceMac(ip, device?.mac)
+  ].filter(Boolean).join(' · ');
   document.getElementById('gameControlError').textContent = '';
   rates.hidden = !bandwidth;
   for (const input of rates.querySelectorAll('input')) input.disabled = !bandwidth;
@@ -896,7 +933,7 @@ async function submitGameDeviceControl(event) {
     body.uploadKbps = document.getElementById('gameControlUpload').value;
   }
   submit.disabled = true;
-  feedback.textContent = 'Checking the router?';
+  feedback.textContent = 'Applying restriction on router…';
   try {
     const result = await apiJson('/api/gaming/block', {method: 'POST', body: JSON.stringify(body)});
     applyGameActivitySnapshot(result.gameActivity);
@@ -1197,7 +1234,17 @@ function applyGameActivitySnapshot(activity) {
   notifyUnseenActiveGames(activity);
 }
 
-function applyLiveGameDetection(detection, updated = false) {
+function countActiveSessions(logs) {
+  const counts = {games: 0, facebook: 0};
+  for (const item of logs) {
+    if (!item?.isActive || item.isBlocked || item.isDismissed || item.hintType || item.portHint) continue;
+    if (isFacebookDetection(item.gameId)) counts.facebook++;
+    else counts.games++;
+  }
+  return counts;
+}
+
+function applyLiveGameDetection(detection) {
   if (!detection?.id || detection.hintType || detection.portHint) return;
   gameActivityRevision += 1;
   const activity = getGameActivityData();
@@ -1206,8 +1253,7 @@ function applyLiveGameDetection(detection, updated = false) {
   if (previous && Date.parse(previous.timestamp) > Date.parse(detection.timestamp)) return;
   const nextLogs = [detection, ...logs.filter(item => item.id !== detection.id)];
   const isFbDet = isFacebookDetection(detection.gameId);
-  const nextActiveGameCount = nextLogs.filter(item => item && !isFacebookDetection(item.gameId) && item.isActive && !item.isBlocked && !item.isDismissed && !item.hintType && !item.portHint).length;
-  const nextActiveFbCount = nextLogs.filter(item => item && isFacebookDetection(item.gameId) && item.isActive && !item.isBlocked && !item.isDismissed && !item.hintType && !item.portHint).length;
+  const activeCounts = countActiveSessions(nextLogs);
   const nextOnlineDevices = Array.isArray(activity.onlineDevices)
     ? activity.onlineDevices.map(dev => {
         if (dev.ip !== detection.ip) return dev;
@@ -1236,16 +1282,16 @@ function applyLiveGameDetection(detection, updated = false) {
     onlineDevices: nextOnlineDevices,
     facebookSummary: {
       ...(activity.facebookSummary || {}),
-      activeCount: nextActiveFbCount,
+      activeCount: activeCounts.facebook,
       totalCount: prevFbTotal + (isFbDet && isNewNonHint ? 1 : 0)
     },
     summary: {
       ...activity.summary,
-      activeCount: nextActiveGameCount,
+      activeCount: activeCounts.games,
       totalCount: prevGameTotal + (!isFbDet && isNewNonHint ? 1 : 0)
     }
   };
-  if (!updated && !seenActiveSessionIds.has(detection.id)) showGameDetectedToast(detection);
+  if (!seenActiveSessionIds.has(detection.id)) showGameDetectedToast(detection);
 }
 
 function applyEndedGameSessions(sessionIds) {
@@ -1254,8 +1300,7 @@ function applyEndedGameSessions(sessionIds) {
   const ended = new Set(sessionIds);
   gameActivityRevision += 1;
   const nextLogs = (activity.logs || []).map(item => ended.has(item.id) ? {...item, isActive: false} : item);
-  const nextActiveGameCount = nextLogs.filter(item => item && !isFacebookDetection(item.gameId) && item.isActive && !item.isBlocked && !item.isDismissed && !item.hintType && !item.portHint).length;
-  const nextActiveFbCount = nextLogs.filter(item => item && isFacebookDetection(item.gameId) && item.isActive && !item.isBlocked && !item.isDismissed && !item.hintType && !item.portHint).length;
+  const activeCounts = countActiveSessions(nextLogs);
   const nextOnlineDevices = Array.isArray(activity.onlineDevices)
     ? activity.onlineDevices.map(dev => ({
         ...dev,
@@ -1268,17 +1313,18 @@ function applyEndedGameSessions(sessionIds) {
     onlineDevices: nextOnlineDevices,
     facebookSummary: {
       ...(activity.facebookSummary || {}),
-      activeCount: nextActiveFbCount
+      activeCount: activeCounts.facebook
     },
     summary: {
       ...activity.summary,
-      activeCount: nextActiveGameCount
+      activeCount: activeCounts.games
     }
   };
 }
 
 async function refreshGameActivityAuto(force = false) {
   if (gameAutoPollInFlight) return;
+  if (!force && gameEventStreamConnected && typeof realtimeTransport !== 'undefined' && realtimeTransport === 'ws') return;
   const gSection = document.getElementById('gamingSection');
   const fSection = document.getElementById('facebookSection');
   const isViewingActivity = Boolean(

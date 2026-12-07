@@ -1,4 +1,7 @@
-// Pulse Network Monitor — Designated Nmap Port Scanner & Security Risk Auditor Module
+/**
+ * Vertex Sentry — nmap-scanner.js
+ * TCP service exposure scanner, risk classification, and single-port banner inspector.
+ */
 
 let lastNmapReport = null;
 let currentNmapPortFilter = 'open';

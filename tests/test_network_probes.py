@@ -1,6 +1,7 @@
 import ipaddress
 import subprocess
 from unittest.mock import MagicMock, patch
+
 import monitor as monitor_module
 from tests.support import MonitorTestCase
 
@@ -12,7 +13,9 @@ class NetworkProbesTests(MonitorTestCase):
             patch.object(self.monitor, "_probe_icmp", return_value=(False, None)),
             patch.object(self.monitor, "_luci_post") as request,
         ):
-            result = self.monitor._probe_single_router({"ip": "192.168.0.1", "stok": "sample"}, is_primary=True)
+            result = self.monitor._probe_single_router(
+                {"ip": "192.168.0.1", "stok": "sample"}, is_primary=True
+            )
         self.assertTrue(result["reachable"])
         self.assertEqual(result["openPorts"], [])
         self.assertFalse(result["model"])
@@ -22,13 +25,19 @@ class NetworkProbesTests(MonitorTestCase):
         def reply(host, port, scheme, path, **kwargs):
             responses = {
                 "form=router": [{"speed": "2.5 Gbps", "link_status": "up"}],
-                "form=client_list": {"list": [
-                    {"ipaddr": "192.168.0.20", "macaddr": "02-AA-BB-CC-DD-EE", "hostname": "Office PC"},
-                    {"ipaddr": "192.168.0.30", "macaddr": "FF-FF-FF-FF-FF-FF"},
-                ]},
+                "form=client_list": {
+                    "list": [
+                        {"ipaddr": "192.168.0.20", "macaddr": "02-AA-BB-CC-DD-EE", "hostname": "Office PC"},
+                        {"ipaddr": "192.168.0.30", "macaddr": "FF-FF-FF-FF-FF-FF"},
+                    ]
+                },
                 "form=setting": {"enable": True, "mode": "deny"},
             }
-            return {"success": True, "data": responses[path.split("?")[-1]]} if path.split("?")[-1] in responses else None
+            return (
+                {"success": True, "data": responses[path.split("?")[-1]]}
+                if path.split("?")[-1] in responses
+                else None
+            )
 
         with (
             patch.object(self.monitor, "_probe_tcp_socket", return_value=(True, True, 1.0)),
@@ -36,10 +45,15 @@ class NetworkProbesTests(MonitorTestCase):
             patch.object(self.monitor, "_snmp_get_oids", return_value={}),
             patch.object(self.monitor, "_luci_post", side_effect=reply),
         ):
-            router = self.monitor._probe_single_router({"ip": "192.168.0.1", "stok": "fixture"}, is_primary=True)
-        self.assertEqual(router["routerClients"], [
-            {"ip": "192.168.0.20", "mac": "02:aa:bb:cc:dd:ee", "name": "Office PC"},
-        ])
+            router = self.monitor._probe_single_router(
+                {"ip": "192.168.0.1", "stok": "fixture"}, is_primary=True
+            )
+        self.assertEqual(
+            router["routerClients"],
+            [
+                {"ip": "192.168.0.20", "mac": "02:aa:bb:cc:dd:ee", "name": "Office PC"},
+            ],
+        )
         self.assertTrue(router["authenticated"])
         self.assertTrue(router["denyListEnabled"])
         self.assertEqual(router["ports"][0]["speed"], 2500)
@@ -88,9 +102,16 @@ class NetworkProbesTests(MonitorTestCase):
     def test_snmp_read_returns_only_requested_device_information(self):
         ip = "192.168.25.11"
         self.monitor.add_device({"name": "Office switch", "ip": ip, "type": "switch"})
-        with patch.object(self.monitor, "_snmp_get_oids", return_value={
-            "name": "Office switch", "uptime": "24321", "interfaceCount": "16", "other": "discard",
-        }) as snmp:
+        with patch.object(
+            self.monitor,
+            "_snmp_get_oids",
+            return_value={
+                "name": "Office switch",
+                "uptime": "24321",
+                "interfaceCount": "16",
+                "other": "discard",
+            },
+        ) as snmp:
             with self.assertRaises(LookupError):
                 self.monitor.read_device_snmp("192.168.25.99", "read-only")
             with self.assertRaises(ValueError):
@@ -99,7 +120,9 @@ class NetworkProbesTests(MonitorTestCase):
             result = self.monitor.read_device_snmp(ip, "read-only")
         self.assertEqual(snmp.call_args.kwargs["community"], "read-only")
         self.assertEqual(result["status"], "reply")
-        self.assertEqual(result["values"], {"name": "Office switch", "uptimeSeconds": 243.21, "interfaceCount": 16})
+        self.assertEqual(
+            result["values"], {"name": "Office switch", "uptimeSeconds": 243.21, "interfaceCount": 16}
+        )
 
     def test_snmp_v1_falls_back_on_timeout_and_checks_request_id(self):
         oid = ".1.3.6.1.2.1.1.3.0"
@@ -109,9 +132,14 @@ class NetworkProbesTests(MonitorTestCase):
         binding = tlv(0x30, tlv(0x30, oid_tlv + tlv(0x43, b"\x30\x39")))
         request_fields = tlv(0x02, b"\x40\x00\x00\x01") + b"\x02\x01\x00\x02\x01\x00"
         response = tlv(0x30, envelope + tlv(0xA2, request_fields + binding))
-        self.assertIsNone(self.monitor._decode_snmp_value(
-            response, envelope, request_fields.replace(b"\x40", b"\x41"), oid_tlv,
-        ))
+        self.assertIsNone(
+            self.monitor._decode_snmp_value(
+                response,
+                envelope,
+                request_fields.replace(b"\x40", b"\x41"),
+                oid_tlv,
+            )
+        )
         with (
             patch("pulse_monitor.probes.secrets.randbits", return_value=1),
             patch("pulse_monitor.probes.socket.socket") as socket,
@@ -133,7 +161,13 @@ class NetworkProbesTests(MonitorTestCase):
                 return {"uptime": measurement["uptime"]}
             if "name" not in oids:
                 return {}
-            return {"name": "Port 12", "state": "1", "highSpeed": "2500", "discontinuity": "0", "inErrors": measurement["inErrors"]}
+            return {
+                "name": "Port 12",
+                "state": "1",
+                "highSpeed": "2500",
+                "discontinuity": "0",
+                "inErrors": measurement["inErrors"],
+            }
 
         with patch.object(self.monitor, "_snmp_get_oids", side_effect=snmp):
             first = self.monitor.sample_switch_ports(device["id"], body)
@@ -160,7 +194,11 @@ class NetworkProbesTests(MonitorTestCase):
             return {**device, "connectivityState": states[device["ip"]]}
 
         with (
-            patch.object(self.monitor, "get_devices", return_value=[{**core, "archived": False}, {**client, "archived": False}]),
+            patch.object(
+                self.monitor,
+                "get_devices",
+                return_value=[{**core, "archived": False}, {**client, "archived": False}],
+            ),
             patch.object(self.monitor, "probe_device", side_effect=probe),
             patch.object(self.monitor, "enrich_fleet_diagnostics"),
             patch("pulse_monitor.engine.time.monotonic") as clock,
@@ -205,7 +243,9 @@ Trace complete.
  1  192.168.55.1  2.1 ms  2.2 ms  2.3 ms
  2  198.51.100.2  4.1 ms  4.2 ms  4.3 ms
 """
-        outputs = [subprocess.CompletedProcess([], 0, stdout, "") for stdout in (loopback, partial, completed)]
+        outputs = [
+            subprocess.CompletedProcess([], 0, stdout, "") for stdout in (loopback, partial, completed)
+        ]
         with patch.object(monitor_module.subprocess, "run", side_effect=outputs):
             local = self.monitor.traceroute("127.0.0.1", 1)
             incomplete = self.monitor.traceroute("example.test", 4)
@@ -260,22 +300,32 @@ Trace complete.
         self.monitor.config["devices"] = [
             d for d in self.monitor.config["devices"] if d.get("ip") != "192.168.0.56"
         ]
-        self.monitor.add_device({
-            "name": "TP-Link BE3600 Router · .0.56",
-            "ip": "192.168.0.56",
-            "type": "router",
-            "port": 80,
-        })
+        self.monitor.add_device(
+            {
+                "name": "TP-Link BE3600 Router · .0.56",
+                "ip": "192.168.0.56",
+                "type": "router",
+                "port": 80,
+            }
+        )
 
         def fake_luci(host, port, scheme, path, timeout=2.0):
             if "locale?form=lang" in path:
-                return {"success": True, "data": {"model": "BE3600 Dual-Band Wi-Fi 7 Router" if host == "192.168.0.1" else "AX3000 4-Stream Wi-Fi 6 Router"}}
+                return {
+                    "success": True,
+                    "data": {
+                        "model": "BE3600 Dual-Band Wi-Fi 7 Router"
+                        if host == "192.168.0.1"
+                        else "AX3000 4-Stream Wi-Fi 6 Router"
+                    },
+                }
             return None
 
-        with patch.object(self.monitor, "_probe_tcp_socket", return_value=(True, True, 3.5)), patch.object(
-            self.monitor, "_probe_icmp", return_value=(True, 2.2)
-        ), patch.object(self.monitor, "_luci_post", side_effect=fake_luci), patch.object(
-            self.monitor, "_snmp_get_oids", return_value={}
+        with (
+            patch.object(self.monitor, "_probe_tcp_socket", return_value=(True, True, 3.5)),
+            patch.object(self.monitor, "_probe_icmp", return_value=(True, 2.2)),
+            patch.object(self.monitor, "_luci_post", side_effect=fake_luci),
+            patch.object(self.monitor, "_snmp_get_oids", return_value={}),
         ):
             fleet = self.monitor.probe_routers_fleet()
 
@@ -288,10 +338,13 @@ Trace complete.
         self.assertIn("routers", self.monitor.snapshot())
 
         # Docker bridged container environment override resolves subnet cleanly on Linux
-        with patch.object(monitor_module.os, "name", "posix"), patch.dict(
-            monitor_module.os.environ,
-            {"PULSE_LAN_SUBNETS": "192.168.0.0/22", "PULSE_ROUTER_IP": "192.168.0.1"},
-            clear=False,
+        with (
+            patch.object(monitor_module.os, "name", "posix"),
+            patch.dict(
+                monitor_module.os.environ,
+                {"PULSE_LAN_SUBNETS": "192.168.0.0/22", "PULSE_ROUTER_IP": "192.168.0.1"},
+                clear=False,
+            ),
         ):
             nets = self.monitor._local_lan_networks()
         self.assertEqual(nets, [ipaddress.ip_network("192.168.0.0/22")])
@@ -304,8 +357,9 @@ Trace complete.
             stdout="\nPinging 192.168.0.212 with 32 bytes of data:\nReply from 192.168.0.24: Destination host unreachable.\n\nPackets: Sent = 1, Received = 1, Lost = 0 (0% loss),\n",
             stderr="",
         )
-        with patch("pulse_monitor.probes.os.name", "nt"), patch(
-            "pulse_monitor.probes.subprocess.run", return_value=unreachable_proc
+        with (
+            patch("pulse_monitor.probes.os.name", "nt"),
+            patch("pulse_monitor.probes.subprocess.run", return_value=unreachable_proc),
         ):
             alive, latency = monitor_module.Monitor._probe_icmp("192.168.0.212", 1000)
         self.assertFalse(alive)
@@ -316,8 +370,9 @@ Trace complete.
             stdout="\nPinging 192.168.1.195 with 32 bytes of data:\nReply from 192.168.1.195: bytes=32 time=7ms TTL=128\n",
             stderr="",
         )
-        with patch("pulse_monitor.probes.os.name", "nt"), patch(
-            "pulse_monitor.probes.subprocess.run", return_value=reachable_proc
+        with (
+            patch("pulse_monitor.probes.os.name", "nt"),
+            patch("pulse_monitor.probes.subprocess.run", return_value=reachable_proc),
         ):
             alive_ok, latency_ok = monitor_module.Monitor._probe_icmp("192.168.1.195", 1000)
         self.assertTrue(alive_ok)

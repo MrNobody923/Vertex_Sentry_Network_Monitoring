@@ -1,4 +1,7 @@
-// Pulse Network Monitor — Interactive Company Network Map, Cables & Problem Tracker
+/**
+ * Vertex Sentry — topology.js
+ * Interactive network topology canvas, link editor, and ICMP path simulation.
+ */
 
 let topoToolMode = 'select'; // 'select' | 'link' | 'pdu'
 let topoSelectedNodeId = null;
@@ -100,6 +103,7 @@ function getTopologyData() {
 }
 
 function setTopoToolMode(mode) {
+  const prevMode = topoToolMode;
   topoToolMode = mode || 'select';
   topoCableSourceId = null;
   topoPduSourceId = null;
@@ -107,8 +111,52 @@ function setTopoToolMode(mode) {
   document.querySelectorAll('[data-topo-tool]').forEach(btn => {
     btn.classList.toggle('active', btn.getAttribute('data-topo-tool') === topoToolMode);
   });
+  const vp = document.getElementById('topoViewport');
+  if (vp && vp.classList) {
+    vp.classList.toggle('pdu-mode-active', topoToolMode === 'pdu');
+  }
   updateTopoModeBanner();
   renderTopologyCanvas();
+
+  if (topoToolMode === 'pdu') {
+    triggerTopoPduReadyWave();
+    // If the user clicked Test Ping while already in Test Ping mode (or has a node selected with <=2 nodes),
+    // offer/fire an immediate visual ping sweep when clicked a second time!
+    if (prevMode === 'pdu') {
+      runQuickTopologyPingSweep();
+    }
+  }
+}
+
+function triggerTopoPduReadyWave() {
+  const layer = document.getElementById('topoNodesLayer');
+  const stage = document.getElementById('topoStage');
+  if (!layer) return;
+  layer.querySelectorAll('.topo-node').forEach((el, idx) => {
+    setTimeout(() => {
+      el.classList.remove('pdu-ready-wave');
+      void el.offsetWidth;
+      el.classList.add('pdu-ready-wave');
+      const nid = el.getAttribute('data-topo-node-id');
+      const nd = (getTopologyData().nodes || []).find(n => n.id === nid);
+      if (stage && nd) spawnTopoPingRipple(nd.x, nd.y, '');
+    }, idx * 75);
+  });
+}
+
+async function runQuickTopologyPingSweep() {
+  const topo = getTopologyData();
+  const nodes = topo.nodes || [];
+  if (!nodes.length) return;
+  if (topoSelectedNodeId && nodes.some(n => n.id === topoSelectedNodeId)) {
+    await sendTopologyPduPing(topoSelectedNodeId, topoSelectedNodeId);
+    return;
+  }
+  if (nodes.length >= 2) {
+    await sendTopologyPduPing(nodes[0].id, nodes[nodes.length - 1].id);
+  } else {
+    await sendTopologyPduPing(nodes[0].id, nodes[0].id);
+  }
 }
 
 function updateTopoModeBanner(customMsg = '', tone = '') {
@@ -125,9 +173,19 @@ function updateTopoModeBanner(customMsg = '', tone = '') {
       ? 'Cable Mode: Now click the SECOND device to finish connecting the cable.'
       : 'Cable Mode: Click the SOURCE device first, then click a target device to wire them together.';
   } else if (topoToolMode === 'pdu') {
-    txt.textContent = topoPduSourceId
-      ? 'Choose the destination to check whether it responds from the monitor.'
-      : 'Choose two nodes to compare the saved map, or double-click a device to check its connection.';
+    if (topoPduSourceId) {
+      const srcNode = (getTopologyData().nodes || []).find(n => n.id === topoPduSourceId);
+      txt.textContent = srcNode
+        ? `Ping Source: "${srcNode.name}" selected — now click the destination device (or press Esc to cancel).`
+        : 'Choose the destination to check whether it responds from the monitor.';
+    } else {
+      const hasNodes = (getTopologyData().nodes || []).length > 0;
+      txt.innerHTML =
+        'Choose two nodes to trace &amp; ping across the map, or double-click any device to ping it.' +
+        (hasNodes
+          ? ' <button type="button" class="topo-banner-ping-btn" onclick="runQuickTopologyPingSweep()">▶ Run Ping Now</button>'
+          : '');
+    }
   } else {
     txt.textContent =
       'Move Mode: Drag device icons to organize your map, click any device or cable to view details, or pick a tool above.';
@@ -256,12 +314,14 @@ function ensureTopoStageListeners() {
   topoStageListenersBound = true;
 
   stage.addEventListener('pointermove', e => {
-    if (topoToolMode !== 'link' || !topoCableSourceId) return;
+    const activeSrcId =
+      topoToolMode === 'link' ? topoCableSourceId : topoToolMode === 'pdu' ? topoPduSourceId : null;
+    if (!activeSrcId) return;
     const rect = stage.getBoundingClientRect ? stage.getBoundingClientRect() : null;
     if (!rect) return;
     const mx = (e.clientX - rect.left) / topoZoom;
     const my = (e.clientY - rect.top) / topoZoom;
-    updateTopoRubberBandLine(mx, my);
+    updateTopoRubberBandLine(mx, my, activeSrcId, topoToolMode === 'pdu');
   });
 
   if (typeof document.addEventListener === 'function') {
@@ -277,20 +337,20 @@ function ensureTopoStageListeners() {
   }
 }
 
-function updateTopoRubberBandLine(mx, my) {
+function updateTopoRubberBandLine(mx, my, sourceId = topoCableSourceId, isPduAim = false) {
   const svg = document.getElementById('topoSvgLayer');
-  if (!svg || !topoCableSourceId) return;
+  if (!svg || !sourceId) return;
   const topo = getTopologyData();
-  const src = (topo.nodes || []).find(n => n.id === topoCableSourceId);
+  const src = (topo.nodes || []).find(n => n.id === sourceId);
   if (!src) return;
   let rb = document.getElementById('topoRubberBandLine');
   if (!rb && typeof document.createElementNS === 'function' && typeof svg.appendChild === 'function') {
     rb = document.createElementNS('http://www.w3.org/2000/svg', 'line');
     rb.id = 'topoRubberBandLine';
-    rb.setAttribute('class', 'topo-rubberband-line');
     svg.appendChild(rb);
   }
   if (rb && typeof rb.setAttribute === 'function') {
+    rb.setAttribute('class', `topo-rubberband-line${isPduAim ? ' pdu-aim' : ''}`);
     rb.setAttribute('x1', src.x);
     rb.setAttribute('y1', src.y);
     rb.setAttribute('x2', Math.round(mx));
@@ -426,18 +486,26 @@ function renderTopologyCanvas() {
       const brokenBadge =
         cableHealth === 'down' || cableHealth === 'disconnected'
           ? `<g transform="translate(${midX}, ${midY})">
-               <circle r="9" fill="var(--bg-card)" stroke="#f43f5e" stroke-width="1.8"></circle>
-               <path d="M-3.5-3.5L3.5 3.5M3.5-3.5L-3.5 3.5" stroke="#f43f5e" stroke-width="2" stroke-linecap="round"></path>
+               <g class="topo-broken-badge">
+                 <circle r="9" fill="var(--bg-card)" stroke="#f43f5e" stroke-width="1.8"></circle>
+                 <path d="M-3.5-3.5L3.5 3.5M3.5-3.5L-3.5 3.5" stroke="#f43f5e" stroke-width="2" stroke-linecap="round"></path>
+               </g>
              </g>`
+          : '';
+      const idleFlowLine =
+        cableHealth === 'online'
+          ? `<line class="topo-link-flow ${esc(ln.cableType)} ${dimmed ? 'dimmed' : ''}" x1="${s.x}" y1="${s.y}" x2="${d.x}" y2="${d.y}"></line>`
           : '';
 
       const portLabel = [ln.sourcePort, ln.targetPort].filter(Boolean).join(' ↔ ');
       return `
-        <g>
+        <g data-topo-link-group="${esc(ln.id)}" data-src="${esc(ln.sourceId)}" data-dst="${esc(ln.targetId)}">
           <line class="topo-link-hit" x1="${s.x}" y1="${s.y}" x2="${d.x}" y2="${d.y}" onclick="selectTopologyLink(${inlineString(ln.id)})"></line>
           <line class="topo-link-line ${esc(ln.cableType)} state-${esc(cableHealth)} ${dimmed ? 'dimmed' : ''}"
+                data-topo-link-line="${esc(ln.id)}"
                 style="${isSelected ? 'stroke-width:4.2;' : ''}"
                 x1="${s.x}" y1="${s.y}" x2="${d.x}" y2="${d.y}"></line>
+          ${idleFlowLine}
           <circle class="${ledCls(ln.sourceState)}" cx="${sxLed.toFixed(1)}" cy="${syLed.toFixed(1)}" r="4.5"></circle>
           <circle class="${ledCls(ln.targetState)}" cx="${dxLed.toFixed(1)}" cy="${dyLed.toFixed(1)}" r="4.5"></circle>
           ${brokenBadge}
@@ -457,7 +525,9 @@ function renderTopologyCanvas() {
       const hs = n.healthState || 'unknown';
       const dimmed = topoProblemsOnly && !n.isProblem;
       const isSelected = topoSelectedNodeId === n.id;
-      const isSrc = topoCableSourceId === n.id || topoPduSourceId === n.id;
+      const isCableSrc = topoCableSourceId === n.id;
+      const isPduSrc = topoPduSourceId === n.id;
+      const isSrc = isCableSrc || isPduSrc;
       const latTxt =
         hs === 'down'
           ? 'OFFLINE · DOWN'
@@ -474,7 +544,7 @@ function renderTopologyCanvas() {
           : 'Map Device';
 
       return `
-        <div class="topo-node state-${esc(hs)} ${isSelected ? 'selected' : ''} ${isSrc ? 'cable-source' : ''} ${dimmed ? 'dimmed' : ''}"
+        <div class="topo-node state-${esc(hs)} ${isSelected ? 'selected' : ''} ${isSrc ? 'cable-source' : ''} ${isPduSrc ? 'pdu-source' : ''} ${dimmed ? 'dimmed' : ''}"
              data-topo-node-id="${esc(n.id)}"
              style="left: ${n.x}px; top: ${n.y}px;">
           <button type="button" class="topo-node-cable-btn" title="Connect cable from ${esc(n.name)}" onclick="startQuickCableFromNode(event, ${inlineString(n.id)})">⚡</button>
@@ -497,6 +567,18 @@ function bindTopoNodeInteractions() {
   if (!layer || !stage) return;
 
   layer.querySelectorAll('.topo-node').forEach(el => {
+    el.addEventListener('dblclick', e => {
+      if (e.target && typeof e.target.closest === 'function' && e.target.closest('.topo-node-cable-btn')) {
+        return;
+      }
+      e.stopPropagation();
+      const nodeId = el.getAttribute('data-topo-node-id');
+      if (!nodeId) return;
+      topoPduSourceId = null;
+      clearTopoRubberBandLine();
+      sendTopologyPduPing(nodeId, nodeId);
+    });
+
     el.addEventListener('pointerdown', e => {
       if (e.button !== 0) return;
       if (e.target && typeof e.target.closest === 'function' && e.target.closest('.topo-node-cable-btn')) {
@@ -628,10 +710,13 @@ function handleTopoNodeClick(nodeId) {
       topoPduSourceId = nodeId;
       updateTopoModeBanner();
       renderTopologyCanvas();
+      const nd = (getTopologyData().nodes || []).find(n => n.id === nodeId);
+      if (nd) spawnTopoPingRipple(nd.x, nd.y, '');
       return;
     }
     const srcId = topoPduSourceId;
     topoPduSourceId = null;
+    clearTopoRubberBandLine();
     sendTopologyPduPing(srcId, nodeId);
     return;
   }
@@ -1380,8 +1465,49 @@ async function clearAllTopology() {
   }
 }
 
+function sleepTopoMs(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function spawnTopoPingRipple(x, y, tone = '') {
+  const stage = document.getElementById('topoStage');
+  if (!stage || typeof document.createElement !== 'function') return;
+  const ring = document.createElement('div');
+  ring.className = `topo-ping-ripple${tone ? ` ${tone}` : ''}`;
+  ring.style.left = `${x}px`;
+  ring.style.top = `${y}px`;
+  stage.appendChild(ring);
+  setTimeout(() => ring.remove(), 1000);
+}
+
+function findTopoLinkLineBetween(aId, bId) {
+  const topo = getTopologyData();
+  const link = (topo.links || []).find(
+    l => (l.sourceId === aId && l.targetId === bId) || (l.sourceId === bId && l.targetId === aId)
+  );
+  if (!link) return null;
+  return document.querySelector(`[data-topo-link-line="${CSS.escape(String(link.id))}"]`);
+}
+
 async function sendTopologyPduPing(sourceId, targetId) {
-  updateTopoModeBanner('Checking reachability from Vertex Sentry…', '');
+  const preNodes = getTopologyData().nodes || [];
+  const preSrc = preNodes.find(n => n.id === sourceId) || preNodes.find(n => n.id === targetId);
+  const preDst = preNodes.find(n => n.id === targetId);
+  if (preSrc) spawnTopoPingRipple(preSrc.x, preSrc.y, '');
+  if (preDst && preDst.id !== preSrc?.id) spawnTopoPingRipple(preDst.x, preDst.y, '');
+
+  const setNodePingClass = (id, cls, add) => {
+    if (!id) return;
+    const el = document.querySelector(`[data-topo-node-id="${CSS.escape(String(id))}"]`);
+    if (el && el.classList) el.classList.toggle(cls, add);
+  };
+  setNodePingClass(sourceId, 'is-pinging', true);
+  setNodePingClass(targetId, 'is-pinging', true);
+
+  updateTopoModeBanner(
+    `Sending ICMP / TCP test ping to ${preDst ? `"${preDst.name}"` : 'device'}…`,
+    ''
+  );
   try {
     const res = await apiJson('/api/topology/pdu-ping', {
       method: 'POST',
@@ -1389,27 +1515,111 @@ async function sendTopologyPduPing(sourceId, targetId) {
     });
     if (res.topology) appState.topology = res.topology;
     renderTopologySection();
-    showTopoProbeResult(targetId, res.reachable);
+    await animateTopologyPduPing(sourceId, targetId, res);
     const links = Math.max(0, (res.pathNodeIds || []).length - 1);
     const mapNote = sourceId === targetId ? '' : links
       ? ` Saved map path has ${links} link(s).` : ' No path is drawn between these devices on the saved map.';
     updateTopoModeBanner(res.message + mapNote, res.reachable ? '' : 'critical');
   } catch (err) {
+    setNodePingClass(sourceId, 'is-pinging', false);
+    setNodePingClass(targetId, 'is-pinging', false);
     updateTopoModeBanner(`Test Ping Error: ${err.message}`, 'critical');
   }
 }
 
-function showTopoProbeResult(targetId, reachable) {
+async function animateTopologyPduPing(sourceId, targetId, res) {
   const stage = document.getElementById('topoStage');
-  const target = (getTopologyData().nodes || []).find(node => node.id === targetId);
-  if (!stage || !target) return;
+  const nodes = getTopologyData().nodes || [];
+  const nodeMap = new Map(nodes.map(n => [n.id, n]));
+  const target = nodeMap.get(targetId);
+  const source = nodeMap.get(sourceId) || target;
+  if (!stage || !target || !source) return;
+
+  const reachable = Boolean(res?.reachable);
+  const latencyLabel = res?.latencyMs != null ? `${res.latencyMs} ms` : 'OK';
+  const rawPath = Array.isArray(res?.pathNodeIds) && res.pathNodeIds.length >= 2
+    ? res.pathNodeIds.map(id => nodeMap.get(id)).filter(Boolean)
+    : source.id !== target.id
+    ? [source, target]
+    : [target];
 
   const pkt = document.createElement('div');
-  pkt.className = `topo-pdu-packet ${reachable ? 'ok' : 'fail'}`;
-  pkt.textContent = reachable ? '✓' : '✕';
-  pkt.style.left = `${target.x}px`;
-  pkt.style.top = `${target.y}px`;
-  stage.appendChild(pkt);
-  setTimeout(() => pkt.remove(), 900);
+  pkt.className = 'topo-pdu-packet';
+  pkt.textContent = '✉️ PING';
+
+  if (rawPath.length === 1) {
+    // Single-node test ping: launch probe from just above the node into the device!
+    const startX = target.x;
+    const startY = Math.max(28, target.y - 68);
+    pkt.style.left = `${startX}px`;
+    pkt.style.top = `${startY}px`;
+    stage.appendChild(pkt);
+    spawnTopoPingRipple(target.x, target.y, '');
+    await sleepTopoMs(30);
+    pkt.style.left = `${target.x}px`;
+    pkt.style.top = `${target.y}px`;
+    await sleepTopoMs(390);
+  } else {
+    // Multi-node hop-by-hop packet glide along the topology cables
+    pkt.style.left = `${rawPath[0].x}px`;
+    pkt.style.top = `${rawPath[0].y}px`;
+    stage.appendChild(pkt);
+    spawnTopoPingRipple(rawPath[0].x, rawPath[0].y, '');
+    await sleepTopoMs(30);
+
+    for (let i = 1; i < rawPath.length; i++) {
+      const prev = rawPath[i - 1];
+      const curr = rawPath[i];
+      const linkLine = findTopoLinkLineBetween(prev.id, curr.id);
+      if (linkLine) linkLine.classList.add('ping-active-hop');
+      pkt.style.left = `${curr.x}px`;
+      pkt.style.top = `${curr.y}px`;
+      await sleepTopoMs(390);
+      if (linkLine) {
+        linkLine.classList.remove('ping-active-hop');
+        linkLine.classList.add(reachable ? 'ping-ok-hop' : 'ping-fail-hop');
+        setTimeout(() => {
+          linkLine.classList.remove('ping-ok-hop', 'ping-fail-hop');
+        }, 950);
+      }
+      if (i < rawPath.length - 1) {
+        spawnTopoPingRipple(curr.x, curr.y, '');
+      }
+    }
+  }
+
+  const dstEl = document.querySelector(`[data-topo-node-id="${CSS.escape(String(target.id))}"]`);
+  if (dstEl && dstEl.classList) {
+    const hitCls = reachable ? 'ping-hit-ok' : 'ping-hit-fail';
+    dstEl.classList.add(hitCls);
+    setTimeout(() => dstEl.classList.remove(hitCls), 900);
+  }
+  spawnTopoPingRipple(target.x, target.y, reachable ? 'ok' : 'fail');
+
+  if (reachable && rawPath.length >= 2) {
+    pkt.className = 'topo-pdu-packet reply';
+    pkt.textContent = `↩ ${latencyLabel}`;
+    for (let i = rawPath.length - 2; i >= 0; i--) {
+      const curr = rawPath[i];
+      pkt.style.left = `${curr.x}px`;
+      pkt.style.top = `${curr.y}px`;
+      await sleepTopoMs(320);
+    }
+    spawnTopoPingRipple(rawPath[0].x, rawPath[0].y, 'ok');
+    pkt.className = 'topo-pdu-packet ok';
+    pkt.textContent = `✓ ${latencyLabel}`;
+    await sleepTopoMs(650);
+  } else {
+    pkt.className = `topo-pdu-packet ${reachable ? 'ok' : 'fail'}`;
+    pkt.textContent = reachable ? `✓ ${latencyLabel}` : '✕ NO REPLY';
+    await sleepTopoMs(850);
+  }
+
+  pkt.style.opacity = '0';
+  await sleepTopoMs(220);
+  pkt.remove();
 }
 
+function showTopoProbeResult(targetId, reachable) {
+  void animateTopologyPduPing(targetId, targetId, { reachable });
+}

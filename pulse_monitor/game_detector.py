@@ -25,32 +25,52 @@ if os.name == "nt":
 from typing import TYPE_CHECKING, cast
 
 from .config import normalize_mac, observed_inventory_mac, utc_now, validate_ip
-from .router_game_control import RouterGameControl
-from .signatures import (
-    ANDROID_GAME_PACKAGES,
-    DNS_CACHE_HINT_METHODS,
+from .facebook_detector import (
     FACEBOOK_IDS,
-    GAME_SIGNATURES,
-    LAUNCHER_IDS,
-    MLBB_WEBSITE_ID,
-    MONITOR_ONLY_IDS,
-    NO_DNS_SINKHOLE_IDS,
-    PORT_HINT_METHODS,
-    RIOT_CLIENT_ID,
-    RIOT_WEBSITE_ID,
-    SCAN_GAME_PORTS,
-    STEAM_CLIENT_ID,
-    WEBSITE_IDS,
+    FacebookActivityDetector,
+    list_facebook_browser_windows as list_facebook_browser_windows,
+    match_facebook_browser_title as match_facebook_browser_title,
+)
+from .router_game_control import RouterGameControl, TPLinkEncryptedControl
+from .signatures import (
     _DOH_CANARY_DOMAINS,
     _GAME_ID_ALIASES,
-    _MESSENGER_SIGNAL_DOMAINS,
     _MOBILE_HINT_TOKENS,
     _NETSTAT_GAME_PORTS,
     _NON_GAMING_TOKENS,
     _PC_HINT_TOKENS,
-    _SHARED_META_SSO_DOMAINS,
-    _WEBSITE_SIGNATURES,
     _WIFI_CAPTIVE_DOMAINS,
+    ANDROID_GAME_PACKAGES,
+    GAME_SIGNATURES,
+    LAUNCHER_IDS,
+    MONITOR_ONLY_IDS,
+    NO_DNS_SINKHOLE_IDS,
+    SCAN_GAME_PORTS,
+    WEBSITE_IDS,
+)
+from .signatures import (
+    _WEBSITE_SIGNATURES as _WEBSITE_SIGNATURES,
+)
+from .signatures import (
+    DNS_CACHE_HINT_METHODS as DNS_CACHE_HINT_METHODS,
+)
+from .signatures import (
+    MLBB_WEBSITE_ID as MLBB_WEBSITE_ID,
+)
+from .signatures import (
+    PORT_HINT_METHODS as PORT_HINT_METHODS,
+)
+from .signatures import (
+    RIOT_CLIENT_ID as RIOT_CLIENT_ID,
+)
+
+EXEMPT_BOSS_MACS: frozenset[str] = frozenset({"7c:c2:c6:4b:ad:27"})
+EXEMPT_BOSS_HOSTNAMES: frozenset[str] = frozenset({"merchant"})
+from .signatures import (
+    RIOT_WEBSITE_ID as RIOT_WEBSITE_ID,
+)
+from .signatures import (
+    STEAM_CLIENT_ID as STEAM_CLIENT_ID,
 )
 from .win32_inspector import (
     ANDROID_APP_DETECTION,
@@ -58,9 +78,7 @@ from .win32_inspector import (
     MANAGED_PROCESS_DETECTION,
     _game_hint_type,
     host_game_processes,
-    list_facebook_browser_windows,
     list_windows_processes,
-    match_facebook_browser_title,
 )
 
 if TYPE_CHECKING:
@@ -121,14 +139,9 @@ class GameDetectorMixin:
                 );
                 """
             )
-            cols = {
-                row["name"]
-                for row in db.execute("PRAGMA table_info(game_activity_logs)").fetchall()
-            }
+            cols = {row["name"] for row in db.execute("PRAGMA table_info(game_activity_logs)").fetchall()}
             if "is_blocked" not in cols:
-                db.execute(
-                    "ALTER TABLE game_activity_logs ADD COLUMN is_blocked INTEGER NOT NULL DEFAULT 0"
-                )
+                db.execute("ALTER TABLE game_activity_logs ADD COLUMN is_blocked INTEGER NOT NULL DEFAULT 0")
             if "is_dismissed" not in cols:
                 db.execute(
                     "ALTER TABLE game_activity_logs ADD COLUMN is_dismissed INTEGER NOT NULL DEFAULT 0"
@@ -138,14 +151,9 @@ class GameDetectorMixin:
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_game_activity_active ON game_activity_logs(ip, game_id, player) WHERE is_active=1"
             )
-            blk_cols = {
-                row["name"]
-                for row in db.execute("PRAGMA table_info(game_block_rules)").fetchall()
-            }
+            blk_cols = {row["name"] for row in db.execute("PRAGMA table_info(game_block_rules)").fetchall()}
             if "cut_wifi" not in blk_cols:
-                db.execute(
-                    "ALTER TABLE game_block_rules ADD COLUMN cut_wifi INTEGER NOT NULL DEFAULT 1"
-                )
+                db.execute("ALTER TABLE game_block_rules ADD COLUMN cut_wifi INTEGER NOT NULL DEFAULT 1")
             if "throttle_routers" not in blk_cols:
                 db.execute("ALTER TABLE game_block_rules ADD COLUMN throttle_routers TEXT")
             if "cut_routers" not in blk_cols:
@@ -338,9 +346,7 @@ class GameDetectorMixin:
                 if payload.get(key) is not None:
                     tel[key] = int(payload[key])
             if isinstance(payload.get("dnsClients"), dict):
-                tel["dnsClients"] = {
-                    str(k): str(v) for k, v in list(payload["dnsClients"].items())[:120]
-                }
+                tel["dnsClients"] = {str(k): str(v) for k, v in list(payload["dnsClients"].items())[:120]}
             if payload.get("lastDnsClientIp"):
                 tel["lastDnsClientIp"] = str(payload["lastDnsClientIp"])[:48]
             if payload.get("lastDnsDomain"):
@@ -351,7 +357,9 @@ class GameDetectorMixin:
                 tel["recentDnsQueries"] = list(payload["recentDnsQueries"])[:250]
             if isinstance(payload.get("dnsClientDomains"), dict):
                 tel["dnsClientDomains"] = {
-                    str(k): list(v)[:20] for k, v in list(payload["dnsClientDomains"].items())[:120] if isinstance(v, list)
+                    str(k): list(v)[:20]
+                    for k, v in list(payload["dnsClientDomains"].items())[:120]
+                    if isinstance(v, list)
                 }
             if isinstance(payload.get("wireshark"), dict):
                 tel["wireshark"] = dict(payload["wireshark"])
@@ -384,7 +392,9 @@ class GameDetectorMixin:
                 ws["enabled"] = bool(payload["enabled"])
             if "selectedInterfaces" in payload:
                 sel = payload["selectedInterfaces"]
-                ws["selectedInterfaces"] = [str(x).strip() for x in sel if str(x).strip()] if isinstance(sel, list) else None
+                ws["selectedInterfaces"] = (
+                    [str(x).strip() for x in sel if str(x).strip()] if isinstance(sel, list) else None
+                )
             gaming["wireshark"] = ws
             self.save_config()
         return {"success": True, "wiresharkStatus": self.get_wireshark_status()}
@@ -417,24 +427,31 @@ class GameDetectorMixin:
         else:
             in_test = getattr(self, "_skip_live_probe_in_test", False)
             bins = find_wireshark_binaries(os.environ.get("PULSE_TSHARK_PATH", ""))
-            ifaces = [] if in_test else list_npcap_interfaces(
-                bins.get("wpcapPath", ""), bins.get("tsharkPath", "")
+            ifaces = (
+                []
+                if in_test
+                else list_npcap_interfaces(bins.get("wpcapPath", ""), bins.get("tsharkPath", ""))
             )
 
         pcap_path = self._data_dir() / "wireshark_live.pcap"
         try:
-            pcap_bytes = int(pcap_path.stat().st_size) if pcap_path.exists() else len(PcapRingRecorder.GLOBAL_HEADER)
+            pcap_bytes = (
+                int(pcap_path.stat().st_size) if pcap_path.exists() else len(PcapRingRecorder.GLOBAL_HEADER)
+            )
         except OSError:
             pcap_bytes = len(PcapRingRecorder.GLOBAL_HEADER)
 
         selected = (
             cfg.get("selectedInterfaces")
             if cfg.get("selectedInterfaces") is not None
-            else list(live_ws.get("selectedInterfaces") or [x["name"] for x in ifaces if x.get("preferred")][:4])
+            else list(
+                live_ws.get("selectedInterfaces") or [x["name"] for x in ifaces if x.get("preferred")][:4]
+            )
         )
-        engine_name = (
-            live_ws.get("engine")
-            or ("tshark" if bins.get("tsharkInstalled") else ("npcap-wpcap" if bins.get("npcapAvailable") else "offline-pcap"))
+        engine_name = live_ws.get("engine") or (
+            "tshark"
+            if bins.get("tsharkInstalled")
+            else ("npcap-wpcap" if bins.get("npcapAvailable") else "offline-pcap")
         )
         return {
             "enabled": bool(cfg.get("enabled", True)),
@@ -486,6 +503,7 @@ class GameDetectorMixin:
     def analyze_wireshark_capture(self, payload: dict) -> dict:
         self = cast("Monitor", self)
         import base64
+
         from .wireshark_capture import dissect_raw_packet, parse_pcap_or_pcapng
 
         if not isinstance(payload, dict):
@@ -520,18 +538,22 @@ class GameDetectorMixin:
             hit_key = (res["ip"], res["gameId"], res.get("matchedIndicator", ""))
             if hit_key not in seen_hits:
                 seen_hits.add(hit_key)
-                hits.append({
-                    "timestamp": datetime.fromtimestamp(ts_epoch, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z"),
-                    "ip": res["ip"],
-                    "remoteIp": res.get("remoteIp", ""),
-                    "gameId": res["gameId"],
-                    "gameName": res["gameName"],
-                    "protocol": res.get("protocol", ""),
-                    "matchedIndicator": res.get("matchedIndicator", ""),
-                    "detectionMethod": f"Wireshark File ({filename})",
-                    "port": res.get("port"),
-                    "domain": res.get("domain", ""),
-                })
+                hits.append(
+                    {
+                        "timestamp": datetime.fromtimestamp(ts_epoch, tz=timezone.utc).strftime(
+                            "%Y-%m-%dT%H:%M:%S.000Z"
+                        ),
+                        "ip": res["ip"],
+                        "remoteIp": res.get("remoteIp", ""),
+                        "gameId": res["gameId"],
+                        "gameName": res["gameName"],
+                        "protocol": res.get("protocol", ""),
+                        "matchedIndicator": res.get("matchedIndicator", ""),
+                        "detectionMethod": f"Wireshark File ({filename})",
+                        "port": res.get("port"),
+                        "domain": res.get("domain", ""),
+                    }
+                )
 
         summary = {
             "filename": filename,
@@ -566,8 +588,7 @@ class GameDetectorMixin:
         local_dns = [] if in_test else self._detect_local_dhcp_dns()
         sensor_online = (time.time() - float(tel.get("lastSeenEpoch") or 0.0)) <= 12.0
         non_self_clients = [
-            ip for ip in dns_clients
-            if ip not in {host_ip, tel.get("hotspotIp"), "127.0.0.1", "::1"}
+            ip for ip in dns_clients if ip not in {host_ip, tel.get("hotspotIp"), "127.0.0.1", "::1"}
         ]
         dns_intercept_ready = sensor_online and bool(non_self_clients)
         bypass_dns = [d for d in local_dns if d != host_ip]
@@ -601,11 +622,16 @@ class GameDetectorMixin:
     def configure_router_game_dns(self) -> dict:
         """Attempt one-click TP-Link LuCI DHCP Primary DNS setup so all Wi-Fi clients route via Pulse DNS."""
         self = cast("Monitor", self)
-        if os.environ.get("PULSE_ALLOW_NETWORK_CHANGES") != "1" and os.environ.get("PULSE_ENABLE_DNS_FORWARDING") != "1":
+        if (
+            os.environ.get("PULSE_ALLOW_NETWORK_CHANGES") != "1"
+            and os.environ.get("PULSE_ENABLE_DNS_FORWARDING") != "1"
+        ):
             raise ValueError("Router DNS changes are disabled in monitoring-only mode")
         with self.lock:
             telemetry = self._gaming_sensor_telemetry
-            sensor_dns_ready = telemetry.get("dnsForwardingEnabled") and time.time() - telemetry["lastSeenEpoch"] <= 12
+            sensor_dns_ready = (
+                telemetry.get("dnsForwardingEnabled") and time.time() - telemetry["lastSeenEpoch"] <= 12
+            )
         if not sensor_dns_ready:
             raise ValueError("The host sensor is not configured to forward DNS")
         host_ip = self._detect_host_lan_ip(self.HOST_DNS_IP)
@@ -615,7 +641,9 @@ class GameDetectorMixin:
             else [dict(self.config.get("router", {}))]
         )
         primary_ip = str(self.config.get("router", {}).get("ip") or "192.168.0.1")
-        cfg = next((c for c in configs if str(c.get("ip") or "") == primary_ip), configs[0] if configs else {})
+        cfg = next(
+            (c for c in configs if str(c.get("ip") or "") == primary_ip), configs[0] if configs else {}
+        )
         stok = str(cfg.get("stok") or "").strip()
         if not stok:
             return {
@@ -709,48 +737,23 @@ class GameDetectorMixin:
             "message": f"Router {primary_ip} rejected automated DHCP write — set Primary DNS = {host_ip} in http://{primary_ip} -> Network -> DHCP Server.",
         }
 
-    _messenger_client_seen: dict[str, float] = {}
-    _messenger_lock = threading.Lock()
-
     @staticmethod
     def is_messenger_domain(domain: object) -> bool:
         """Return True for Facebook Messenger web/app/MQTT/calling hostnames (never flagged as Facebook)."""
-        dom = str(domain or "").strip().lower().rstrip(".")
-        if not dom:
-            return False
-        return any(dom == sig or dom.endswith(f".{sig}") for sig in _MESSENGER_SIGNAL_DOMAINS)
+        return FacebookActivityDetector.is_messenger_domain(domain)
 
     @classmethod
     def reset_messenger_suppression(cls) -> None:
-        with cls._messenger_lock:
-            cls._messenger_client_seen.clear()
+        FacebookActivityDetector.reset_messenger_suppression()
 
     @classmethod
     def should_suppress_for_messenger(
         cls, client_ip: object, domain: object, matched_sig: dict | None, window_sec: float = 12.0
     ) -> bool:
         """Track active Messenger sessions per IP and suppress shared Meta SSO/Graph overlap."""
-        ip_s = str(client_ip or "").strip()
-        dom = str(domain or "").strip().lower().rstrip(".")
-        if not dom:
-            return False
-        now = time.monotonic()
-        if cls.is_messenger_domain(dom):
-            if ip_s:
-                with cls._messenger_lock:
-                    cls._messenger_client_seen[ip_s] = now
-                    if len(cls._messenger_client_seen) > 512:
-                        cutoff = now - max(window_sec, 60.0)
-                        stale = [k for k, ts in cls._messenger_client_seen.items() if ts < cutoff]
-                        for k in stale:
-                            cls._messenger_client_seen.pop(k, None)
-            return True
-        if matched_sig and matched_sig.get("id") in FACEBOOK_IDS and dom in _SHARED_META_SSO_DOMAINS and ip_s:
-            with cls._messenger_lock:
-                seen_at = cls._messenger_client_seen.get(ip_s)
-            if seen_at is not None and (now - seen_at) <= window_sec:
-                return True
-        return False
+        return FacebookActivityDetector.should_suppress_for_messenger(
+            client_ip, domain, matched_sig, ttl_sec=window_sec
+        )
 
     @staticmethod
     def _is_doh_canary_domain(domain: object) -> bool:
@@ -793,7 +796,9 @@ class GameDetectorMixin:
                 ):
                     return g
             for g in GAME_SIGNATURES:
-                if any(GameDetectorMixin._domain_keyword_matches(kw, dom) for kw in g.get("domainKeywords", ())):
+                if any(
+                    GameDetectorMixin._domain_keyword_matches(kw, dom) for kw in g.get("domainKeywords", ())
+                ):
                     return g
         proc = str(process or "").strip().lower()
         if proc:
@@ -829,7 +834,8 @@ class GameDetectorMixin:
         if inv_row and mon_dev and mon_dev.get("mac") and mon_dev["mac"].lower() != inv_row["mac"].lower():
             mon_dev = None
         mac = observed_inventory_mac(
-            str((mon_dev or {}).get("mac") or (inv_row or {}).get("mac") or "").lower(), client_ip,
+            str((mon_dev or {}).get("mac") or (inv_row or {}).get("mac") or "").lower(),
+            client_ip,
         )
         vendor = str((mon_dev or {}).get("vendor") or (inv_row or {}).get("vendor") or "")
         if (not vendor or "unknown" in vendor.lower()) and mac and hasattr(self, "_vendor_for_oui"):
@@ -846,27 +852,40 @@ class GameDetectorMixin:
             and hasattr(self, "_probe_netbios_name")
             and hasattr(self, "_probe_mdns_llmnr_name")
         ):
-            hostname = (
-                self._probe_netbios_name(client_ip, timeout=0.18)
-                or self._probe_mdns_llmnr_name(client_ip, timeout=0.16)
+            hostname = self._probe_netbios_name(client_ip, timeout=0.18) or self._probe_mdns_llmnr_name(
+                client_ip, timeout=0.16
             )
-            if hostname and hasattr(self, "_save_cached_hostnames"):
-                self._save_cached_hostnames({client_ip: hostname})
+            if hostname and mac and hasattr(self, "_save_cached_hostnames"):
+                self._save_cached_hostnames({client_ip: hostname}, {client_ip: mac})
 
         prof = (profiles or {}).get(mac) if mac else None
+        raw_inv_name = str((inv_row or {}).get("suggested_name") or "").strip()
+        trailing_ip_m = re.search(r"\s*\((\d{1,3}(?:\.\d{1,3}){3})\)\s*$", raw_inv_name)
         is_generic_inv_name = bool(
             inv_row
-            and str(inv_row.get("suggested_name") or "").strip().endswith(f"({client_ip})")
+            and (
+                trailing_ip_m is not None
+                or any(
+                    tok in raw_inv_name.lower()
+                    for tok in ("unknown", "wi-fi client", "private wi-fi", "lan host", "lan network device")
+                )
+            )
         )
+        if trailing_ip_m and trailing_ip_m.group(1) != client_ip:
+            raw_inv_name = f"{raw_inv_name[:trailing_ip_m.start()].strip()} ({client_ip})"
         if prof and str(prof.get("customName") or "").strip():
             device_name = str(prof["customName"]).strip()
         elif mon_dev and mon_dev.get("name"):
             device_name = str(mon_dev["name"])
-        elif client_ip == host_ip and is_generic_inv_name and not getattr(self, "_skip_live_probe_in_test", False):
+        elif (
+            client_ip == host_ip
+            and is_generic_inv_name
+            and not getattr(self, "_skip_live_probe_in_test", False)
+        ):
             local_hn = (hostname or socket.gethostname() or "").strip()
             device_name = f"{local_hn} (Host Monitor PC)" if local_hn else f"Host Monitor PC ({client_ip})"
-        elif inv_row and inv_row.get("suggested_name") and "unknown" not in str(inv_row["suggested_name"]).lower():
-            device_name = str(inv_row["suggested_name"])
+        elif raw_inv_name and "unknown" not in raw_inv_name.lower():
+            device_name = raw_inv_name
         elif hostname:
             device_name = (
                 f"{hostname} (Host Monitor PC)"
@@ -896,9 +915,7 @@ class GameDetectorMixin:
         zone_num = octets[2] if len(octets) == 4 else "0"
         zone_prefix = f"{'.'.join(octets[:3])}." if len(octets) == 4 else ""
         subnet_cidr = (
-            self._subnet_for_ip(client_ip)
-            if hasattr(self, "_subnet_for_ip")
-            else f"{zone_prefix}0/24"
+            self._subnet_for_ip(client_ip) if hasattr(self, "_subnet_for_ip") else f"{zone_prefix}0/24"
         )
         zone_label = f"Zone .{zone_num}.x ({subnet_cidr})"
 
@@ -923,9 +940,7 @@ class GameDetectorMixin:
                     peer = node_by_id.get(peer_id)
                     if peer and peer.get("node_type") in {"ap", "switch", "gateway", "router", "firewall"}:
                         connected_to = (
-                            f"{peer['name']} ({peer['ip']})"
-                            if peer.get("ip")
-                            else str(peer["name"])
+                            f"{peer['name']} ({peer['ip']})" if peer.get("ip") else str(peer["name"])
                         )
                         router_ip = str(peer.get("ip") or "")
                         break
@@ -942,9 +957,7 @@ class GameDetectorMixin:
             "zoneLabel": zone_label,
         }
 
-    def _resolve_game_client_context(
-        self, client_ip: str, reporter_ip: str = ""
-    ) -> dict:
+    def _resolve_game_client_context(self, client_ip: str, reporter_ip: str = "") -> dict:
         """Identify what device client_ip is and which AP/router/subnet zone it is connected through."""
         self = cast("Monitor", self)
         with self._connect() as db:
@@ -956,6 +969,40 @@ class GameDetectorMixin:
             topo_links = [dict(r) for r in db.execute("SELECT * FROM topology_links").fetchall()]
 
         inv_row = dict(row) if row is not None else None
+        needs_arp = inv_row is None or str(inv_row.get("mac") or "").startswith("02:00:")
+        if not needs_arp and inv_row and inv_row.get("last_seen"):
+            try:
+                seen_dt = datetime.fromisoformat(str(inv_row["last_seen"]).replace("Z", "+00:00"))
+                needs_arp = (datetime.now(timezone.utc) - seen_dt).total_seconds() > 120
+            except ValueError:
+                pass
+
+        if (
+            needs_arp
+            and os.name == "nt"
+            and "unittest" not in sys.modules
+            and not getattr(self, "_skip_live_probe_in_test", False)
+            and not reporter_ip
+            and hasattr(self, "_win32_send_arp")
+            and hasattr(self, "_known_local_networks")
+        ):
+            try:
+                ip_obj = ipaddress.ip_address(client_ip)
+                known_nets = self._known_local_networks()
+                if known_nets and any(ip_obj in net for net in known_nets):
+                    live_arp_mac = str(self._win32_send_arp(client_ip) or "").strip().lower()
+                    if live_arp_mac and live_arp_mac not in {"ff:ff:ff:ff:ff:ff", "00:00:00:00:00:00"}:
+                        with self._connect() as db:
+                            by_mac = db.execute(
+                                "SELECT * FROM discovered_devices WHERE lower(mac)=? LIMIT 1",
+                                (live_arp_mac,),
+                            ).fetchone()
+                        if by_mac is not None:
+                            inv_row = {**dict(by_mac), "ip": client_ip, "mac": live_arp_mac}
+                        else:
+                            inv_row = {"ip": client_ip, "mac": live_arp_mac, "arp_type": "dynamic", "vendor": ""}
+            except Exception:
+                pass
         mon_devices = self.get_devices()
         mon_by_ip = {str(d.get("ip") or ""): d for d in mon_devices if d.get("ip")}
         cached_hosts = (
@@ -977,20 +1024,26 @@ class GameDetectorMixin:
             profiles=profiles,
         )
 
-    def record_game_detection(self, payload: dict, *, player: str = "", include_activity: bool = True) -> dict:
+    def record_game_detection(
+        self, payload: dict, *, player: str = "", include_activity: bool = True
+    ) -> dict:
         """Record a verified device-level mobile/PC game detection, log event, raise alert, and push SSE."""
         self = cast("Monitor", self)
         if not isinstance(payload, dict):
             raise ValueError("Invalid game detection payload")
-        raw_ip = str(
-            payload.get("ip") or payload.get("clientIp") or payload.get("deviceIp") or ""
-        ).strip()
+        received_at_ms = payload.get("receivedAtMs") or time.time_ns() // 1_000_000
+        raw_ip = str(payload.get("ip") or payload.get("clientIp") or payload.get("deviceIp") or "").strip()
         client_ip = validate_ip(raw_ip)
         method = str(payload.get("detectionMethod") or "Live DNS").strip()[:60]
         hint_type = _game_hint_type(method)
         if hint_type:
-            return {"success": True, "detection": None, "portHint": hint_type == "port", "hintType": hint_type,
-                    **({"gameActivity": self.get_game_activity(60)} if include_activity else {})}
+            return {
+                "success": True,
+                "detection": None,
+                "portHint": hint_type == "port",
+                "hintType": hint_type,
+                **({"gameActivity": self.get_game_activity(60)} if include_activity else {}),
+            }
         reporter_ip = str(payload.get("reporterIp") or payload.get("routerIp") or "").strip()
         game = self._match_game_signature(
             game_id=payload.get("gameId", ""),
@@ -1014,24 +1067,36 @@ class GameDetectorMixin:
                 or process_name.lower() != expected_process.lower()
             ):
                 raise ValueError(f"{game['name']} requires a Windows {expected_process} process report")
-            method = "Managed Windows client process" if method == MANAGED_PROCESS_DETECTION else "Windows client process"
+            method = (
+                "Managed Windows client process"
+                if method == MANAGED_PROCESS_DETECTION
+                else "Windows client process"
+            )
 
         ctx = self._resolve_game_client_context(client_ip, reporter_ip)
         if str(payload.get("deviceName") or "").strip():
             ctx["deviceName"] = str(payload["deviceName"]).strip()[:120]
         if str(payload.get("connectedTo") or "").strip():
             ctx["connectedTo"] = str(payload["connectedTo"]).strip()[:140]
+        if self._is_exempt_boss_device(client_ip, ctx.get("mac", ""), ctx.get("deviceName", "")):
+            return {
+                "success": True,
+                "exempt": True,
+                "detection": None,
+                **({"gameActivity": self.get_game_activity(60)} if include_activity else {}),
+            }
 
-        indicator = f"Process {expected_process}" if expected_process is not None else (
-            str(
-                payload.get("matchedIndicator")
-                or payload.get("domain")
-                or payload.get("process")
-                or ""
-            ).strip()
-            or (f"Port {payload['port']}" if payload.get("port") else "")
-            or next(iter(game["domains"]), game["name"])
-        )[:120]
+        indicator = (
+            f"Process {expected_process}"
+            if expected_process is not None
+            else (
+                str(
+                    payload.get("matchedIndicator") or payload.get("domain") or payload.get("process") or ""
+                ).strip()
+                or (f"Port {payload['port']}" if payload.get("port") else "")
+                or next(iter(game["domains"]), game["name"])
+            )[:120]
+        )
         self.expire_stale_game_sessions()
         now = utc_now()
         policy = self.get_gaming_policy()
@@ -1058,6 +1123,12 @@ class GameDetectorMixin:
             }
 
         existing_row = None
+        reactivated_row = False
+        session_stale_sec = (
+            max(int(policy["staleSessionSeconds"]), 300)
+            if game["id"] in FACEBOOK_IDS
+            else int(policy["staleSessionSeconds"])
+        )
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
@@ -1071,12 +1142,44 @@ class GameDetectorMixin:
                 try:
                     prev_dt = datetime.fromisoformat(str(row["timestamp"]).replace("Z", "+00:00"))
                     now_dt = datetime.now(timezone.utc)
-                    if (now_dt - prev_dt).total_seconds() < policy["staleSessionSeconds"]:
+                    if (now_dt - prev_dt).total_seconds() < session_stale_sec:
                         existing_row = dict(row)
                 except ValueError:
                     pass
 
-            if existing_row and method == ANDROID_APP_DETECTION and existing_row["detection_method"] != method:
+            # Session continuity for Facebook App/Website: seamlessly resume a recently ended
+            # (non-dismissed, non-blocked) session within 15 minutes instead of churning new rows.
+            if (
+                existing_row is None
+                and game["id"] in FACEBOOK_IDS
+                and method != ANDROID_APP_DETECTION
+            ):
+                recent_ended = db.execute(
+                    """SELECT * FROM game_activity_logs
+                       WHERE ip=? AND game_id=? AND is_active=0 AND is_dismissed=0 AND is_blocked=0
+                         AND (player=? OR player='' OR ?='')
+                       ORDER BY (player=?) DESC, timestamp DESC LIMIT 1""",
+                    (client_ip, game["id"], player, player, player),
+                ).fetchone()
+                if (
+                    recent_ended
+                    and not _game_hint_type(recent_ended["detection_method"])
+                    and recent_ended["detection_method"] != ANDROID_APP_DETECTION
+                ):
+                    try:
+                        ended_dt = datetime.fromisoformat(str(recent_ended["timestamp"]).replace("Z", "+00:00"))
+                        now_dt = datetime.now(timezone.utc)
+                        if (now_dt - ended_dt).total_seconds() <= 900:
+                            existing_row = dict(recent_ended)
+                            reactivated_row = True
+                    except ValueError:
+                        pass
+
+            if (
+                existing_row
+                and method == ANDROID_APP_DETECTION
+                and existing_row["detection_method"] != method
+            ):
                 # Start a new confirmed detection so a preceding network signal cannot consume its alert.
                 db.execute("UPDATE game_activity_logs SET is_active=0 WHERE id=?", (existing_row["id"],))
                 existing_row = None
@@ -1084,20 +1187,25 @@ class GameDetectorMixin:
             if existing_row is not None:
                 session_id = existing_row["id"]
                 if (existing_row["player"] and not player) or (
-                    existing_row["detection_method"] == ANDROID_APP_DETECTION and method != ANDROID_APP_DETECTION
+                    existing_row["detection_method"] == ANDROID_APP_DETECTION
+                    and method != ANDROID_APP_DETECTION
                 ):
                     # Network traffic cannot keep a directly observed app open.
                     db.commit()
                     return {
-                        "success": True, "detection": None,
+                        "success": True,
+                        "detection": None,
                         **({"gameActivity": self.get_game_activity(60)} if include_activity else {}),
                     }
-                if existing_row["detection_method"] == HOST_PROCESS_DETECTION and method != HOST_PROCESS_DETECTION:
+                if (
+                    existing_row["detection_method"] == HOST_PROCESS_DETECTION
+                    and method != HOST_PROCESS_DETECTION
+                ):
                     method = existing_row["detection_method"]
                     indicator = existing_row["matched_indicator"]
                 db.execute(
                     """UPDATE game_activity_logs
-                       SET timestamp=?, player=?, mac=?, device_name=?, vendor=?, device_type=?,
+                       SET is_active=1, timestamp=?, player=?, mac=?, device_name=?, vendor=?, device_type=?,
                            connected_to=?, router_ip=?, zone_label=?, matched_indicator=?, detection_method=?
                        WHERE id=?""",
                     (
@@ -1181,16 +1289,23 @@ class GameDetectorMixin:
         }
 
         is_vip_client = "VIP · Protected" in str(ctx.get("deviceType") or "")
-        if game["id"] not in NO_DNS_SINKHOLE_IDS and not is_vip_client and policy["autoPreventEnabled"] and not payload.get("skipAutoPrevent"):
+        if (
+            game["id"] not in NO_DNS_SINKHOLE_IDS
+            and not is_vip_client
+            and policy["autoPreventEnabled"]
+            and not payload.get("skipAutoPrevent")
+        ):
             prevent_scope = "device_wifi_cut" if policy["autoCutWifi"] else "device_game"
-            blk_res = self.block_game_session({
-                "sessionId": session_id,
-                "ip": client_ip,
-                "gameId": game["id"],
-                "scope": prevent_scope,
-                "cutWifi": policy["autoCutWifi"],
-                "autoPrevented": True,
-            })
+            blk_res = self.block_game_session(
+                {
+                    "sessionId": session_id,
+                    "ip": client_ip,
+                    "gameId": game["id"],
+                    "scope": prevent_scope,
+                    "cutWifi": policy["autoCutWifi"],
+                    "autoPrevented": True,
+                }
+            )
             prevented_entry = {
                 **entry,
                 "isActive": False,
@@ -1206,16 +1321,26 @@ class GameDetectorMixin:
                 "gameActivity": blk_res.get("gameActivity") or self.get_game_activity(60),
             }
 
+        if game["id"] in FACEBOOK_IDS:
+            observed = payload.get("observedAtMs")
+            entry["timing"] = {
+                "observedAtMs": observed
+                if type(observed) is int and 0 < observed <= 253402300799999
+                else None,
+                "receivedAtMs": received_at_ms,
+                "publishedAtMs": time.time_ns() // 1_000_000,
+            }
         if existing_row is None:
             self.broadcast("game_detected", {"detection": entry})
-            evidence = "running" if launcher else "observed" if website else (
-                "opened" if process_name or method == ANDROID_APP_DETECTION else "traffic detected"
+            evidence = (
+                "running"
+                if launcher
+                else "observed"
+                if website
+                else ("opened" if process_name or method == ANDROID_APP_DETECTION else "traffic detected")
             )
             title = f"{game['icon']} {game['name']} {evidence} on {ctx['deviceName']}"
-            msg = (
-                f"{game['name']} {evidence} on {ctx['deviceName']} ({client_ip}). "
-                f"Observed via {indicator}."
-            )
+            msg = f"{game['name']} {evidence} on {ctx['deviceName']} ({client_ip}). Observed via {indicator}."
             self._record_event(
                 "GAME_DETECTED",
                 "INFO",
@@ -1227,28 +1352,48 @@ class GameDetectorMixin:
             )
             alert_key = self._game_alert_key(client_ip, game["id"], player)
             alert = self._make_alert(alert_key, "INFO", title, msg, client_ip, 443)
-            alert.update({
-                "type": "GAME_DETECTED",
-                "category": "gaming",
-                "errorCode": f"GAME_{game['id'].upper()}",
-                "target": f"{ctx['deviceName']} → {ctx['connectedTo']}",
-                "deviceName": ctx["deviceName"],
-                "gameName": game["name"],
-                "connectedTo": ctx["connectedTo"],
-                "likelyFault": f"{game['name']} {evidence} ({method})",
-                "rootCause": f"Observed {indicator} on {ctx['deviceName']} ({ctx['deviceType']}).",
-                "remediation": [
-                    f"Connected access point / router: {ctx['connectedTo']}",
-                    f"Zone: {ctx['zoneLabel']}",
-                    "Informational notification for the observed activity.",
-                ],
-            })
+            alert.update(
+                {
+                    "type": "GAME_DETECTED",
+                    "category": "gaming",
+                    "errorCode": f"GAME_{game['id'].upper()}",
+                    "target": f"{ctx['deviceName']} → {ctx['connectedTo']}",
+                    "deviceName": ctx["deviceName"],
+                    "gameName": game["name"],
+                    "connectedTo": ctx["connectedTo"],
+                    "likelyFault": f"{game['name']} {evidence} ({method})",
+                    "rootCause": f"Observed {indicator} on {ctx['deviceName']} ({ctx['deviceType']}).",
+                    "remediation": [
+                        f"Connected access point / router: {ctx['connectedTo']}",
+                        f"Zone: {ctx['zoneLabel']}",
+                        "Informational notification for the observed activity.",
+                    ],
+                }
+            )
             with self.lock:
                 self.active_alerts[alert_key] = alert
             self.save_alert(alert)
             self.broadcast("new_alert", alert)
 
         elif not dismissed:
+            if reactivated_row:
+                alert_key = self._game_alert_key(client_ip, game["id"], player)
+                title = f"{game['icon']} {game['name']} observed on {ctx['deviceName']}"
+                msg = f"{game['name']} active on {ctx['deviceName']} ({client_ip}). Observed via {indicator}."
+                alert = self._make_alert(alert_key, "INFO", title, msg, client_ip, 443)
+                alert.update(
+                    {
+                        "type": "GAME_DETECTED",
+                        "category": "gaming",
+                        "errorCode": f"GAME_{game['id'].upper()}",
+                        "target": f"{ctx['deviceName']} → {ctx['connectedTo']}",
+                        "deviceName": ctx["deviceName"],
+                        "gameName": game["name"],
+                        "connectedTo": ctx["connectedTo"],
+                    }
+                )
+                with self.lock:
+                    self.active_alerts[alert_key] = alert
             self.broadcast("game_detected", {"detection": entry, "updated": True})
         return {
             "success": True,
@@ -1279,7 +1424,12 @@ class GameDetectorMixin:
             for r in rows:
                 try:
                     prev_dt = datetime.fromisoformat(str(r["timestamp"]).replace("Z", "+00:00"))
-                    if (now_dt - prev_dt).total_seconds() >= idle_limit:
+                    row_idle_limit = (
+                        max(idle_limit, 300)
+                        if max_idle_seconds is None and r["game_id"] in FACEBOOK_IDS
+                        else idle_limit
+                    )
+                    if (now_dt - prev_dt).total_seconds() >= row_idle_limit:
                         expired_ids.append(r["id"])
                         expired_keys.add(self._game_alert_key(r["ip"], r["game_id"], r["player"]))
                 except ValueError:
@@ -1298,8 +1448,7 @@ class GameDetectorMixin:
                         changed_cfg = True
                 prev_len = len(self.config.get("alerts", []))
                 self.config["alerts"] = [
-                    a for a in self.config.get("alerts", [])
-                    if a.get("key") not in expired_keys
+                    a for a in self.config.get("alerts", []) if a.get("key") not in expired_keys
                 ]
                 if len(self.config["alerts"]) != prev_len:
                     changed_cfg = True
@@ -1310,7 +1459,13 @@ class GameDetectorMixin:
         return len(expired_ids)
 
     def mark_game_session_ended_by_ip_game(
-        self, client_ip: str, game_id: str, *, player: str = "", include_activity: bool = True, detection_method: str = ""
+        self,
+        client_ip: str,
+        game_id: str,
+        *,
+        player: str = "",
+        include_activity: bool = True,
+        detection_method: str = "",
     ) -> dict:
         """Immediately mark active sessions ended when the host sensor detects a game process closed."""
         self = cast("Monitor", self)
@@ -1327,17 +1482,43 @@ class GameDetectorMixin:
             )
             changed = int(cur.rowcount or 0) > 0
         if not changed:
-            return {"success": True, "changed": False, **({"gameActivity": self.get_game_activity(100)} if include_activity else {})}
+            return {
+                "success": True,
+                "changed": False,
+                **({"gameActivity": self.get_game_activity(100)} if include_activity else {}),
+            }
         alert_key = self._game_alert_key(ip, gid, player)
         with self.lock:
             self.active_alerts.pop(alert_key, None)
-            self.config["alerts"] = [
-                a for a in self.config.get("alerts", []) if a.get("key") != alert_key
-            ]
+            self.config["alerts"] = [a for a in self.config.get("alerts", []) if a.get("key") != alert_key]
             self.save_config()
         activity = self.get_game_activity(100)
         self.broadcast("game_detected", {"gameActivity": activity})
         return {"success": True, **({"gameActivity": activity} if include_activity else {})}
+
+    def retract_active_game_session(self, client_ip: str, game_id: str) -> bool:
+        """Delete a tentative active session when a Messenger/Instagram signal arrives milliseconds later."""
+        self = cast("Monitor", self)
+        ip = validate_ip(client_ip)
+        raw_gid = str(game_id or "").strip().lower()
+        gid = _GAME_ID_ALIASES.get(raw_gid, raw_gid)
+        if not gid:
+            return False
+        with self._connect() as db:
+            cur = db.execute(
+                "DELETE FROM game_activity_logs WHERE ip=? AND game_id=? AND is_active=1",
+                (ip, gid),
+            )
+            deleted = int(cur.rowcount or 0) > 0
+        if not deleted:
+            return False
+        alert_key = self._game_alert_key(ip, gid, "")
+        with self.lock:
+            self.active_alerts.pop(alert_key, None)
+            self.config["alerts"] = [a for a in self.config.get("alerts", []) if a.get("key") != alert_key]
+            self.save_config()
+        self.broadcast("game_detected", {"gameActivity": self.get_game_activity(100)})
+        return True
 
     def report_android_game_activity(self, payload: dict) -> dict:
         ip = validate_ip(payload.get("ip"))
@@ -1349,15 +1530,41 @@ class GameDetectorMixin:
             raise ValueError("Unrecognized Android game package")
         if payload.get("ended") is True:
             return self.mark_game_session_ended_by_ip_game(
-                ip, game_id, include_activity=False, detection_method=ANDROID_APP_DETECTION,
+                ip,
+                game_id,
+                include_activity=False,
+                detection_method=ANDROID_APP_DETECTION,
             )
-        return self.record_game_detection({
-            "ip": ip,
-            "gameId": game_id,
-            "matchedIndicator": f"Android app {package}",
-            "detectionMethod": ANDROID_APP_DETECTION,
-            "skipAutoPrevent": True,
-        }, include_activity=False)
+        return self.record_game_detection(
+            {
+                "ip": ip,
+                "gameId": game_id,
+                "matchedIndicator": f"Android app {package}",
+                "detectionMethod": ANDROID_APP_DETECTION,
+                "observedAtMs": payload.get("observedAtMs"),
+                "receivedAtMs": payload.get("receivedAtMs"),
+                "skipAutoPrevent": True,
+            },
+            include_activity=False,
+        )
+
+    def _is_exempt_boss_device(self, client_ip: str, mac: str, device_name: str = "") -> bool:
+        """Return True if device belongs to an exempted executive/VIP profile (skipped from detections & blocks)."""
+        self = cast("Monitor", self)
+        clean_mac = str(mac or "").strip().lower().replace("-", ":")
+        if clean_mac in EXEMPT_BOSS_MACS:
+            return True
+        name_head = str(device_name or "").strip().split("(")[0].strip().lower()
+        if name_head in EXEMPT_BOSS_HOSTNAMES:
+            return True
+        if client_ip == "192.168.0.225" and clean_mac in {"", "7c:c2:c6:4b:ad:27"}:
+            return True
+        if clean_mac and hasattr(self, "get_device_profiles"):
+            prof = (self.get_device_profiles() or {}).get(clean_mac)
+            if prof and str(prof.get("role") or "").strip().lower() == "vip":
+                if "exempt_detection" in str(prof.get("notes") or "").lower():
+                    return True
+        return False
 
     def _reporting_host_ip(self) -> str:
         tel = self._gaming_sensor_telemetry
@@ -1371,10 +1578,7 @@ class GameDetectorMixin:
         infra_types = {"router", "gateway", "ap", "switch", "firewall"}
         mon_devices = self.get_devices()
         mon_by_ip = {str(d.get("ip") or ""): d for d in mon_devices if d.get("ip")}
-        infra_ips = {
-            ip for ip, d in mon_by_ip.items()
-            if str(d.get("type") or "").lower() in infra_types
-        }
+        infra_ips = {ip for ip, d in mon_by_ip.items() if str(d.get("type") or "").lower() in infra_types}
         gw_ip = str(self.config.get("router", {}).get("ip") or "192.168.0.1")
         if gw_ip:
             infra_ips.add(gw_ip)
@@ -1404,12 +1608,7 @@ class GameDetectorMixin:
 
         def _add_candidate(ip_val: str) -> None:
             ip_s = str(ip_val or "").strip()
-            if (
-                not ip_s
-                or ip_s in seen_ips
-                or ip_s in infra_ips
-                or ip_s.startswith("127.")
-            ):
+            if not ip_s or ip_s in seen_ips or ip_s in infra_ips or ip_s.startswith("127."):
                 return
             seen_ips.add(ip_s)
             candidate_ips.append(ip_s)
@@ -1479,18 +1678,20 @@ class GameDetectorMixin:
                 else None
             )
 
-            online_devices.append({
-                "ip": ip,
-                "mac": ctx["mac"],
-                "deviceName": ctx["deviceName"],
-                "vendor": ctx["vendor"],
-                "deviceType": ctx["deviceType"],
-                "isMobile": ctx["isMobile"],
-                "connectedTo": ctx["connectedTo"],
-                "zoneLabel": ctx["zoneLabel"],
-                "activeGames": dev_active,
-                "blockRule": block_rule,
-            })
+            online_devices.append(
+                {
+                    "ip": ip,
+                    "mac": ctx["mac"],
+                    "deviceName": ctx["deviceName"],
+                    "vendor": ctx["vendor"],
+                    "deviceType": ctx["deviceType"],
+                    "isMobile": ctx["isMobile"],
+                    "connectedTo": ctx["connectedTo"],
+                    "zoneLabel": ctx["zoneLabel"],
+                    "activeGames": dev_active,
+                    "blockRule": block_rule,
+                }
+            )
 
         online_devices.sort(
             key=lambda d: (
@@ -1550,45 +1751,93 @@ class GameDetectorMixin:
                    ) WHERE is_active=0 OR is_dismissed=1 ORDER BY timestamp DESC""",
                 (limit,),
             ).fetchall()
+            inv_mac_rows = db.execute(
+                "SELECT ip, mac, arp_type, suggested_name, vendor FROM discovered_devices WHERE ip != '' ORDER BY is_online DESC, last_seen DESC"
+            ).fetchall()
+
+        profiles = self.get_device_profiles() if hasattr(self, "get_device_profiles") else {}
+        ip_to_mac: dict[str, str] = {}
+        mac_to_name: dict[str, str] = {}
+        mac_to_vendor: dict[str, str] = {}
+        for inv_r in inv_mac_rows:
+            inv_ip = str(inv_r["ip"] or "").strip()
+            real_m = observed_inventory_mac(str(inv_r["mac"] or "").lower(), inv_ip) if inv_ip else ""
+            if inv_ip and inv_ip not in ip_to_mac and real_m:
+                ip_to_mac[inv_ip] = real_m
+            if real_m and real_m not in mac_to_name:
+                sname = str(inv_r["suggested_name"] or "").strip()
+                if sname and "unknown" not in sname.lower():
+                    mac_to_name[real_m] = sname
+                vname = str(inv_r["vendor"] or "").strip()
+                if vname and "unknown" not in vname.lower():
+                    mac_to_vendor[real_m] = vname
 
         logs = []
         for r in rows:
             hint_type = _game_hint_type(r["detection_method"])
-            logs.append({
-                "id": r["id"],
-                "timestamp": r["timestamp"],
-                "ip": r["ip"],
-                "player": r["player"],
-                "mac": r["mac"],
-                "deviceName": r["device_name"],
-                "vendor": r["vendor"],
-                "deviceType": r["device_type"],
-                "gameId": r["game_id"],
-                "gameName": r["game_name"],
-                "gameCategory": r["game_category"],
-                "gameIcon": r["game_icon"],
-                "connectedTo": r["connected_to"],
-                "routerIp": r["router_ip"],
-                "zoneLabel": r["zone_label"],
-                "matchedIndicator": r["matched_indicator"],
-                "detectionMethod": r["detection_method"],
-                "isActive": bool(r["is_active"] and not r["is_dismissed"] and not hint_type),
-                "portHint": hint_type == "port",
-                "hintType": hint_type,
-                "isDismissed": bool(r["is_dismissed"]),
-                "isBlocked": bool(r["is_blocked"]) if "is_blocked" in r.keys() else False,
-            })
+            row_ip = str(r["ip"] or "").strip()
+            row_mac = str(r["mac"] or "").strip().lower()
+            if row_mac.startswith("02:00:"):
+                row_mac = ""
+            if not row_mac and row_ip:
+                row_mac = ip_to_mac.get(row_ip, "")
+            row_name = str(r["device_name"] or "").strip()
+            row_vendor = str(r["vendor"] or "").strip()
+            prof = (profiles or {}).get(row_mac) if row_mac else None
+            if prof and str(prof.get("customName") or "").strip():
+                row_name = str(prof["customName"]).strip()
+            elif row_mac and row_mac in mac_to_name:
+                row_name = mac_to_name[row_mac]
+            if row_mac and row_mac in mac_to_vendor and (not row_vendor or "unknown" in row_vendor.lower()):
+                row_vendor = mac_to_vendor[row_mac]
+            if row_name and row_ip:
+                m_ip = re.search(r"\s*\((\d{1,3}(?:\.\d{1,3}){3})\)\s*$", row_name)
+                if m_ip and m_ip.group(1) != row_ip:
+                    row_name = f"{row_name[:m_ip.start()].strip()} ({row_ip})"
+            if self._is_exempt_boss_device(row_ip, row_mac, row_name):
+                continue
+            logs.append(
+                {
+                    "id": r["id"],
+                    "timestamp": r["timestamp"],
+                    "ip": r["ip"],
+                    "player": r["player"],
+                    "mac": row_mac,
+                    "deviceName": row_name,
+                    "vendor": row_vendor,
+                    "deviceType": r["device_type"],
+                    "gameId": r["game_id"],
+                    "gameName": r["game_name"],
+                    "gameCategory": r["game_category"],
+                    "gameIcon": r["game_icon"],
+                    "connectedTo": r["connected_to"],
+                    "routerIp": r["router_ip"],
+                    "zoneLabel": r["zone_label"],
+                    "matchedIndicator": r["matched_indicator"],
+                    "detectionMethod": r["detection_method"],
+                    "isActive": bool(r["is_active"] and not r["is_dismissed"] and not hint_type),
+                    "portHint": hint_type == "port",
+                    "hintType": hint_type,
+                    "isDismissed": bool(r["is_dismissed"]),
+                    "isBlocked": bool(r["is_blocked"]) if "is_blocked" in r.keys() else False,
+                }
+            )
             if hint_type == "lan_discovery":
-                logs[-1].update(mac="", deviceName="Unverified device", vendor="", deviceType="",
-                                connectedTo="", routerIp="")
+                logs[-1].update(
+                    mac="",
+                    deviceName="Unverified device",
+                    vendor="",
+                    deviceType="",
+                    connectedTo="",
+                    routerIp="",
+                )
         blocks = self.get_game_blocks()
         active_logs = [x for x in logs if x["isActive"]]
-        game_only_logs = [x for x in logs if x["gameId"] not in FACEBOOK_IDS]
-        fb_only_logs = [x for x in logs if x["gameId"] in FACEBOOK_IDS]
-        active_game_logs = [x for x in active_logs if x["gameId"] not in FACEBOOK_IDS]
-        active_fb_logs = [x for x in active_logs if x["gameId"] in FACEBOOK_IDS]
+        game_only_logs = FacebookActivityDetector.exclude_logs(logs)
+        active_game_logs = FacebookActivityDetector.exclude_logs(active_logs)
         online_devices = self._build_online_game_devices(
-            active_logs, [rule for rule in blocks if not rule["controlStatus"] or rule["controlStatus"] == "active"]
+            active_logs,
+            [rule for rule in blocks if not rule["controlStatus"] or rule["controlStatus"] == "active"],
         )
         game_counts: dict[str, int] = {}
         zone_counts: dict[str, int] = {}
@@ -1599,18 +1848,10 @@ class GameDetectorMixin:
             if item["connectedTo"]:
                 zone_counts[item["connectedTo"]] = zone_counts.get(item["connectedTo"], 0) + 1
 
-        fb_zone_counts: dict[str, int] = {}
-        for item in fb_only_logs:
-            if item["hintType"]:
-                continue
-            if item["connectedTo"]:
-                fb_zone_counts[item["connectedTo"]] = fb_zone_counts.get(item["connectedTo"], 0) + 1
-
         top_game = max(game_counts, key=game_counts.__getitem__) if game_counts else "None yet"
         top_zone = max(zone_counts, key=zone_counts.__getitem__) if zone_counts else "No traffic yet"
-        fb_top_zone = max(fb_zone_counts, key=fb_zone_counts.__getitem__) if fb_zone_counts else "No traffic yet"
-        game_blocks = [b for b in blocks if b.get("gameId") not in FACEBOOK_IDS]
-        fb_blocks = [b for b in blocks if b.get("gameId") in FACEBOOK_IDS]
+        game_blocks = [b for b in blocks if not FacebookActivityDetector.is_facebook_id(b.get("gameId"))]
+        facebook_summary = FacebookActivityDetector.build_summary(logs, blocks)
         catalog = [
             {
                 "id": g["id"],
@@ -1634,14 +1875,7 @@ class GameDetectorMixin:
             "sensorStatus": sensor_status,
             "coverage": self._get_game_coverage(sensor_status),
             "wiresharkStatus": self.get_wireshark_status(),
-            "facebookSummary": {
-                "activeCount": len(active_fb_logs),
-                "appActiveCount": sum(1 for x in active_fb_logs if x["gameId"] == "facebook_app"),
-                "webActiveCount": sum(1 for x in active_fb_logs if x["gameId"] == "facebook_web"),
-                "blockedCount": len(fb_blocks),
-                "totalCount": sum(not item["hintType"] for item in fb_only_logs),
-                "topZone": fb_top_zone,
-            },
+            "facebookSummary": facebook_summary,
             "summary": {
                 "activeCount": len(active_game_logs),
                 "blockedCount": len(game_blocks),
@@ -1747,7 +1981,11 @@ class GameDetectorMixin:
         """Best-effort TP-Link LuCI QoS bandwidth throttle (1 KB/s) or MAC access-control block/unblock."""
         self = cast("Monitor", self)
         clean_mac = str(mac or "").strip().upper().replace("-", ":")
-        if ip == "*" or not re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", clean_mac) or getattr(self, "_skip_live_probe_in_test", False):
+        if (
+            ip == "*"
+            or not re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", clean_mac)
+            or getattr(self, "_skip_live_probe_in_test", False)
+        ):
             return []
 
         configs = (
@@ -1757,13 +1995,14 @@ class GameDetectorMixin:
         )
         primary_ip = str(self.config.get("router", {}).get("ip") or "192.168.0.1")
         targets = [
-            cfg for cfg in configs
-            if str(cfg.get("stok") or "").strip()
-            and str(cfg.get("ip") or "") in {router_ip, primary_ip}
+            cfg
+            for cfg in configs
+            if str(cfg.get("stok") or "").strip() and str(cfg.get("ip") or "") in {router_ip, primary_ip}
         ]
         if router_targets is not None:
             targets = [
-                cfg for cfg in configs
+                cfg
+                for cfg in configs
                 if cfg.get("ip") in router_targets and str(cfg.get("stok") or "").strip()
             ]
         elif mode == "throttle" and block:
@@ -1786,51 +2025,59 @@ class GameDetectorMixin:
                 endpoints = (
                     (
                         f"/cgi-bin/luci/;stok={encoded_stok}/admin/qos?form=device_list",
-                        urllib.parse.urlencode({
-                            "operation": "update" if block else "remove",
-                            "key": mac_dash,
-                            "mac": mac_dash,
-                            "ip": ip,
-                            "name": str(device_name or ip)[:32],
-                            "enable": "on" if block else "off",
-                            "up_band": "1" if block else "0",
-                            "down_band": "1" if block else "0",
-                            "up_unit": "KB/s",
-                            "down_unit": "KB/s",
-                        }).encode("utf-8"),
+                        urllib.parse.urlencode(
+                            {
+                                "operation": "update" if block else "remove",
+                                "key": mac_dash,
+                                "mac": mac_dash,
+                                "ip": ip,
+                                "name": str(device_name or ip)[:32],
+                                "enable": "on" if block else "off",
+                                "up_band": "1" if block else "0",
+                                "down_band": "1" if block else "0",
+                                "up_unit": "KB/s",
+                                "down_unit": "KB/s",
+                            }
+                        ).encode("utf-8"),
                     ),
                     (
                         f"/cgi-bin/luci/;stok={encoded_stok}/admin/qos?form=device_list",
-                        urllib.parse.urlencode({
-                            "operation": "insert" if block else "remove",
-                            "mac": mac_dash,
-                            "ip": ip,
-                            "name": str(device_name or ip)[:32],
-                            "enable": "on" if block else "off",
-                            "up_band": "1" if block else "0",
-                            "down_band": "1" if block else "0",
-                            "up_unit": "KB/s",
-                            "down_unit": "KB/s",
-                        }).encode("utf-8"),
+                        urllib.parse.urlencode(
+                            {
+                                "operation": "insert" if block else "remove",
+                                "mac": mac_dash,
+                                "ip": ip,
+                                "name": str(device_name or ip)[:32],
+                                "enable": "on" if block else "off",
+                                "up_band": "1" if block else "0",
+                                "down_band": "1" if block else "0",
+                                "up_unit": "KB/s",
+                                "down_unit": "KB/s",
+                            }
+                        ).encode("utf-8"),
                     ),
                 )
             else:
                 endpoints = (
                     (
                         f"/cgi-bin/luci/;stok={encoded_stok}/admin/access_control?form=black_devices",
-                        urllib.parse.urlencode({
-                            "operation": "insert" if block else "remove",
-                            "key": clean_mac,
-                            "name": str(device_name or ip)[:32],
-                            "mac": mac_dash,
-                        }).encode("utf-8"),
+                        urllib.parse.urlencode(
+                            {
+                                "operation": "insert" if block else "remove",
+                                "key": clean_mac,
+                                "name": str(device_name or ip)[:32],
+                                "mac": mac_dash,
+                            }
+                        ).encode("utf-8"),
                     ),
                     (
                         f"/cgi-bin/luci/;stok={encoded_stok}/admin/client?form=client_list",
-                        urllib.parse.urlencode({
-                            "operation": "block" if block else "unblock",
-                            "mac": mac_dash,
-                        }).encode("utf-8"),
+                        urllib.parse.urlencode(
+                            {
+                                "operation": "block" if block else "unblock",
+                                "mac": mac_dash,
+                            }
+                        ).encode("utf-8"),
                     ),
                 )
             for ep_path, body in endpoints:
@@ -1860,8 +2107,12 @@ class GameDetectorMixin:
     def block_game_session(self, payload: dict) -> dict:
         if not isinstance(payload, dict):
             raise ValueError("Invalid block request payload")
-        router_only = payload.get("routerOnly") is True or os.environ.get("PULSE_ALLOW_NETWORK_CHANGES") != "1"
-        if router_only and (payload.get("scope") not in ("device_throttle", "device_wifi_cut") or payload.get("autoPrevented")):
+        router_only = (
+            payload.get("routerOnly") is True or os.environ.get("PULSE_ALLOW_NETWORK_CHANGES") != "1"
+        )
+        if router_only and (
+            payload.get("scope") not in ("device_throttle", "device_wifi_cut") or payload.get("autoPrevented")
+        ):
             raise ValueError("Select a per-device throttle or disconnect from a current game detection")
         with self._game_restriction_lock:
             return self._block_game_session(payload, router_only=router_only)
@@ -1869,30 +2120,48 @@ class GameDetectorMixin:
     def _validate_device_control_target(self, ip: str, mac: str, observed_mac: str) -> None:
         self = cast("Monitor", self)
         if not mac or mac != observed_mac:
-            raise ValueError("The selected detection needs a confirmed device MAC. Refresh LAN inventory and wait for a new detection.")
+            raise ValueError(
+                "The selected detection needs a confirmed device MAC. Refresh LAN inventory and wait for a new detection."
+            )
         profiles = self.get_device_profiles() if hasattr(self, "get_device_profiles") else {}
         prof = profiles.get(str(mac).lower())
-        if prof and str(prof.get("role") or "").strip().lower() == "vip":
-            label = prof.get("customName") or ip
-            raise ValueError(f"VIP / Reserved device '{label}' ({ip}) is protected from bandwidth limits and access blocks.")
+        if str(mac).lower() in EXEMPT_BOSS_MACS or (
+            prof and str(prof.get("role") or "").strip().lower() == "vip"
+        ):
+            label = (prof or {}).get("customName") or ("Merchant" if str(mac).lower() in EXEMPT_BOSS_MACS else ip)
+            raise ValueError(
+                f"VIP / Reserved device '{label}' ({ip}) is protected from bandwidth limits and access blocks."
+            )
         infrastructure = set(self._known_local_gateways())
         infrastructure.update(
-            d["ip"] for d in self.get_devices()
+            d["ip"]
+            for d in self.get_devices()
             if str(d.get("type") or "").lower() in {"ap", "gateway", "router", "switch", "firewall"}
         )
         infrastructure.update(str(cfg.get("ip") or "") for cfg in self._resolve_router_configs())
         sensor = self._get_gaming_sensor_status()
-        infrastructure.update(ip for ip in (sensor.get("dnsHost"), sensor.get("hotspotIp")) if isinstance(ip, str))
+        infrastructure.update(
+            ip for ip in (sensor.get("dnsHost"), sensor.get("hotspotIp")) if isinstance(ip, str)
+        )
         if ip in infrastructure or not self._is_real_lan_client_ip(ip):
             raise ValueError("Device controls require an individual client on a monitored LAN.")
 
-    def _manual_game_router(self, ip: str) -> RouterGameControl | None:
+    def _manual_game_router(self, ip: str) -> RouterGameControl | TPLinkEncryptedControl | None:
         self = cast("Monitor", self)
+        self._last_router_control_error = ""
         if getattr(self, "_skip_live_probe_in_test", False):
             return None
         for cfg in self._resolve_router_configs():
-            if cfg.get("ip") == ip and str(cfg.get("stok") or "").strip():
+            if cfg.get("ip") != ip:
+                continue
+            if str(cfg.get("stok") or "").strip():
                 return RouterGameControl(cfg, self._luci_post)
+            if str(cfg.get("password") or "").strip() and cfg.get("autoLogin", True) is not False:
+                enc = TPLinkEncryptedControl.for_router(cfg)
+                if enc is not None:
+                    if enc.stok:
+                        return enc
+                    self._last_router_control_error = enc.last_error
         return None
 
     @staticmethod
@@ -1912,13 +2181,27 @@ class GameDetectorMixin:
             if not local_ip or local_ip == ip:
                 raise ValueError("Device access controls require a client other than the monitoring PC.")
             gateway = str(self.config["router"]["ip"])
-            if self.router_state.get("ip") != gateway or self.router_state.get("routerClientSource") != "router":
-                return {"success": False, "error": "Connect the main router admin session and refresh its client list."}
-            client = next((row for row in self.router_state.get("routerClients", [])
-                           if row["ip"] == ip and row["mac"] == mac), None)
+            if (
+                self.router_state.get("ip") != gateway
+                or self.router_state.get("routerClientSource") != "router"
+            ):
+                return {
+                    "success": False,
+                    "error": "Connect the main router admin session and refresh its client list.",
+                }
+            client = next(
+                (
+                    row
+                    for row in self.router_state.get("routerClients", [])
+                    if row["ip"] == ip and row["mac"] == mac
+                ),
+                None,
+            )
             if client is None:
                 raise ValueError("The client is no longer in the main router's client list.")
-            return self._apply_manual_game_control(payload, ip, mac, client["name"], "device_wifi_cut", gateway)
+            return self._apply_manual_game_control(
+                payload, ip, mac, client["name"], "device_wifi_cut", gateway
+            )
 
     def restore_gateway_device(self, rule_id: object) -> dict:
         self = cast("Monitor", self)
@@ -1934,16 +2217,28 @@ class GameDetectorMixin:
             return self._restore_manual_game_control(dict(rule))
 
     def _apply_manual_game_control(
-        self, payload: dict, ip: str, mac: str, name: str, scope: str, gateway: str | None = None,
+        self,
+        payload: dict,
+        ip: str,
+        mac: str,
+        name: str,
+        scope: str,
+        gateway: str | None = None,
     ) -> dict:
         self = cast("Monitor", self)
         mode = "throttle" if scope == "device_throttle" else "cut"
-        duration = self._game_control_number(payload.get("durationMinutes", 15), "Duration in minutes", 1, 240)
+        duration = self._game_control_number(
+            payload.get("durationMinutes", 15), "Duration in minutes", 1, 240
+        )
         limits = None
         if mode == "throttle":
             limits = {
-                "download": self._game_control_number(payload.get("downloadKbps", 512), "Download Kbps", 8, 1_000_000),
-                "upload": self._game_control_number(payload.get("uploadKbps", 256), "Upload Kbps", 8, 1_000_000),
+                "download": self._game_control_number(
+                    payload.get("downloadKbps", 512), "Download Kbps", 8, 1_000_000
+                ),
+                "upload": self._game_control_number(
+                    payload.get("uploadKbps", 256), "Upload Kbps", 8, 1_000_000
+                ),
             }
         with self._connect() as db:
             existing = db.execute(
@@ -1957,15 +2252,31 @@ class GameDetectorMixin:
         wire_mac = mac.upper().replace(":", "-")
         before = router.read(mode, wire_mac) if router and router.has_client(ip, wire_mac) else None
         if router is None or before is None:
-            hint = "Sign in under Router Settings. The main router must confirm this client and expose its bandwidth limit or an enabled deny list."
-            return {"success": False, "scope": scope, "routerEnforced": [],
-                    "enforcementDetails": {"requiresSetup": True, "setupHint": hint, "layers": []}}
+            custom_err = str(getattr(self, "_last_router_control_error", "") or "").strip()
+            hint = (
+                custom_err
+                or "Sign in under Router Settings. The main router must confirm this client and expose its bandwidth limit or an enabled deny list."
+            )
+            return {
+                "success": False,
+                "scope": scope,
+                "routerEnforced": [],
+                "enforcementDetails": {"requiresSetup": True, "setupHint": hint, "layers": []},
+            }
         if before.get("present") or before.get("enable") == "on":
-            raise ValueError("The router already has a restriction on this device. Review it in the router before continuing.")
+            raise ValueError(
+                "The router already has a restriction on this device. Review it in the router before continuing."
+            )
 
         rule_id = f"gblk-{uuid.uuid4().hex[:10]}"
-        plan = {"gateway": gateway, "mode": mode, "mac": wire_mac, "before": before,
-                "name": f"Pulse {rule_id[5:]}", "limitsKbps": limits}
+        plan = {
+            "gateway": gateway,
+            "mode": mode,
+            "mac": wire_mac,
+            "before": before,
+            "name": f"Pulse {rule_id[5:]}",
+            "limitsKbps": limits,
+        }
         label = "Block device access"
         if limits:
             after = {**before, "enable": "on"}
@@ -1978,7 +2289,11 @@ class GameDetectorMixin:
                 after[f"{field}_band"] = str(value)
             plan["after"] = after
             label = f"{limits['download']} Kbps down / {limits['upload']} Kbps up"
-        expires = (datetime.now(timezone.utc) + timedelta(minutes=duration)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        expires = (
+            (datetime.now(timezone.utc) + timedelta(minutes=duration))
+            .isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z")
+        )
         # Journal the original state before changing the router so restart can recover an interrupted write.
         with self._connect() as db:
             db.execute(
@@ -1996,18 +2311,32 @@ class GameDetectorMixin:
                 ("active" if confirmed else "restore_pending", throttle, cut, rule_id),
             )
         self._record_event(
-            "GAME_BLOCKED" if confirmed else "GAME_CONTROL_UNVERIFIED", "WARNING",
+            "GAME_BLOCKED" if confirmed else "GAME_CONTROL_UNVERIFIED",
+            "WARNING",
             label if confirmed else "Device restriction could not be verified",
-            f"Router {gateway}: {label} for {name} ({ip}). " +
-            (f"Restoration due {expires}." if confirmed else "Pulse will verify restoration."),
-            mac=mac, ip=ip, device_name=name,
+            f"Router {gateway}: {label} for {name} ({ip}). "
+            + (f"Restoration due {expires}." if confirmed else "Pulse will verify restoration."),
+            mac=mac,
+            ip=ip,
+            device_name=name,
         )
         activity = self.get_game_activity(100)
         self.broadcast("game_detected", {"gameActivity": activity})
-        return {"success": confirmed, "scope": scope, "ruleId": rule_id, "gameActivity": activity,
-                "routerEnforced": [gateway] if confirmed else [], "expiresAt": expires,
-                "enforcementDetails": {"requiresSetup": not confirmed, "layers": [label] if confirmed else [],
-                                       "setupHint": "The router did not confirm the change. Pulse will retry restoration." if not confirmed else ""}}
+        return {
+            "success": confirmed,
+            "scope": scope,
+            "ruleId": rule_id,
+            "gameActivity": activity,
+            "routerEnforced": [gateway] if confirmed else [],
+            "expiresAt": expires,
+            "enforcementDetails": {
+                "requiresSetup": not confirmed,
+                "layers": [label] if confirmed else [],
+                "setupHint": "The router did not confirm the change. Pulse will retry restoration."
+                if not confirmed
+                else "",
+            },
+        }
 
     def _restore_manual_game_control(self, rule: dict) -> dict:
         self = cast("Monitor", self)
@@ -2018,17 +2347,28 @@ class GameDetectorMixin:
             if restored:
                 db.execute("DELETE FROM game_block_rules WHERE id=?", (rule["id"],))
             else:
-                db.execute("UPDATE game_block_rules SET control_status='restore_pending' WHERE id=?", (rule["id"],))
+                db.execute(
+                    "UPDATE game_block_rules SET control_status='restore_pending' WHERE id=?", (rule["id"],)
+                )
         if restored:
-            self._record_event("GAME_UNBLOCKED", "INFO", "Device access restored",
-                               f"Router {plan['gateway']} confirmed restoration for {rule['device_name']}.",
-                               mac=rule["mac"], ip=rule["ip"], device_name=rule["device_name"])
+            self._record_event(
+                "GAME_UNBLOCKED",
+                "INFO",
+                "Device access restored",
+                f"Router {plan['gateway']} confirmed restoration for {rule['device_name']}.",
+                mac=rule["mac"],
+                ip=rule["ip"],
+                device_name=rule["device_name"],
+            )
         elif rule["control_status"] == "restore_pending":
             return {"success": False, "error": "Router restoration is still unverified. Pulse will retry."}
         activity = self.get_game_activity(100)
         self.broadcast("game_detected", {"gameActivity": activity})
-        return {"success": restored, "gameActivity": activity,
-                **({} if restored else {"error": "The router did not confirm restoration. Pulse will retry."})}
+        return {
+            "success": restored,
+            "gameActivity": activity,
+            **({} if restored else {"error": "The router did not confirm restoration. Pulse will retry."}),
+        }
 
     def _game_control_expiry_loop(self) -> None:
         self = cast("Monitor", self)
@@ -2055,7 +2395,13 @@ class GameDetectorMixin:
         session_id = str(payload.get("sessionId") or "").strip()
         srow = None
         scope = str(payload.get("scope") or "device_throttle").strip().lower()
-        if scope not in {"device_throttle", "device_game", "device_all_games", "device_wifi_cut", "network_game"}:
+        if scope not in {
+            "device_throttle",
+            "device_game",
+            "device_all_games",
+            "device_wifi_cut",
+            "network_game",
+        }:
             scope = "device_throttle"
         cut_wifi = bool(payload.get("cutWifi", False))
 
@@ -2067,19 +2413,30 @@ class GameDetectorMixin:
         if session_id:
             with self._connect() as db:
                 srow = db.execute(
-                    "SELECT ip, mac, game_id, timestamp, is_active, is_dismissed, detection_method FROM game_activity_logs WHERE id=?", (session_id,)
+                    "SELECT ip, mac, game_id, timestamp, is_active, is_dismissed, detection_method FROM game_activity_logs WHERE id=?",
+                    (session_id,),
                 ).fetchone()
             if srow is None:
                 raise ValueError("Game activity session not found")
             hint_type = _game_hint_type(srow["detection_method"])
             if hint_type:
-                evidence = {"port": "An open port", "dns_cache": "Cached DNS", "capture_file": "An imported capture"}
+                evidence = {
+                    "port": "An open port",
+                    "dns_cache": "Cached DNS",
+                    "capture_file": "An imported capture",
+                }
                 raise ValueError(f"{evidence[hint_type]} does not qualify for game-session controls.")
             if (raw_ip and raw_ip != srow["ip"]) or (raw_game_id and raw_game_id != srow["game_id"]):
                 raise ValueError("The selected game session belongs to a different device or game")
             if router_only:
-                cutoff = datetime.now(timezone.utc) - timedelta(seconds=self.get_gaming_policy()["staleSessionSeconds"])
-                if not srow["is_active"] or srow["is_dismissed"] or srow["timestamp"] <= cutoff.isoformat().replace("+00:00", "Z"):
+                cutoff = datetime.now(timezone.utc) - timedelta(
+                    seconds=self.get_gaming_policy()["staleSessionSeconds"]
+                )
+                if (
+                    not srow["is_active"]
+                    or srow["is_dismissed"]
+                    or srow["timestamp"] <= cutoff.isoformat().replace("+00:00", "Z")
+                ):
                     raise ValueError("The game detection has expired. Select a current detection.")
             raw_ip = srow["ip"]
             raw_game_id = srow["game_id"]
@@ -2142,7 +2499,9 @@ class GameDetectorMixin:
             if scope == "device_throttle":
                 if existing and existing["throttle_routers"]:
                     if existing["mac"] != mac:
-                        raise ValueError("Restore the previous device limit before applying a new one to this IP.")
+                        raise ValueError(
+                            "Restore the previous device limit before applying a new one to this IP."
+                        )
                     router_applied = json.loads(existing["throttle_routers"])
                 else:
                     router_applied = self._enforce_router_client_block(
@@ -2151,8 +2510,8 @@ class GameDetectorMixin:
                 if not router_applied:
                     hint = (
                         "The device needs a known MAC address. Refresh the LAN inventory and try again."
-                        if not mac else
-                        "The router did not confirm the bandwidth limit. Sign in under Router Settings and check that the router supports per-device bandwidth limits."
+                        if not mac
+                        else "The router did not confirm the bandwidth limit. Sign in under Router Settings and check that the router supports per-device bandwidth limits."
                     )
                     return {
                         "success": False,
@@ -2165,7 +2524,16 @@ class GameDetectorMixin:
                 rule_id = existing["id"]
                 db.execute(
                     "UPDATE game_block_rules SET created_at=?, mac=?, device_name=?, game_name=?, scope=?, cut_wifi=?, throttle_routers=? WHERE id=?",
-                    (now, mac, device_name, game_name, scope, 1 if cut_wifi else 0, throttle_routers, rule_id),
+                    (
+                        now,
+                        mac,
+                        device_name,
+                        game_name,
+                        scope,
+                        1 if cut_wifi else 0,
+                        throttle_routers,
+                        rule_id,
+                    ),
                 )
             else:
                 rule_id = f"gblk-{uuid.uuid4().hex[:10]}"
@@ -2173,7 +2541,18 @@ class GameDetectorMixin:
                     """INSERT INTO game_block_rules
                        (id, created_at, ip, mac, device_name, game_id, game_name, scope, cut_wifi, throttle_routers, active)
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)""",
-                    (rule_id, now, ip, mac, device_name, game_id, game_name, scope, 1 if cut_wifi else 0, throttle_routers),
+                    (
+                        rule_id,
+                        now,
+                        ip,
+                        mac,
+                        device_name,
+                        game_id,
+                        game_name,
+                        scope,
+                        1 if cut_wifi else 0,
+                        throttle_routers,
+                    ),
                 )
 
             if ip == "*":
@@ -2203,7 +2582,8 @@ class GameDetectorMixin:
                 if (ip in (a_ip, "*")) and (game_id in (a_gid, "*")):
                     self.active_alerts.pop(k, None)
             self.config["alerts"] = [
-                a for a in self.config.get("alerts", [])
+                a
+                for a in self.config.get("alerts", [])
                 if not (
                     str(a.get("key") or "").startswith("game-")
                     and ip in (str(a.get("ip") or ""), "*")
@@ -2274,7 +2654,11 @@ class GameDetectorMixin:
             router_note = " DNS filtering applies when the device uses the monitor for DNS."
 
         auto_prevented = bool(payload.get("autoPrevented"))
-        action_prefix = "🛡️ Auto-Prevented" if auto_prevented else ("🐌 Throttled" if scope == "device_throttle" else "🛑 Blocked")
+        action_prefix = (
+            "🛡️ Auto-Prevented"
+            if auto_prevented
+            else ("🐌 Throttled" if scope == "device_throttle" else "🛑 Blocked")
+        )
         self._record_event(
             "GAME_AUTO_PREVENTED" if auto_prevented else "GAME_BLOCKED",
             "WARNING",
@@ -2323,7 +2707,9 @@ class GameDetectorMixin:
         if not rid:
             raise ValueError("Block rule id is required")
         with self._connect() as db:
-            manual = db.execute("SELECT * FROM game_block_rules WHERE id=? AND control_plan IS NOT NULL", (rid,)).fetchone()
+            manual = db.execute(
+                "SELECT * FROM game_block_rules WHERE id=? AND control_plan IS NOT NULL", (rid,)
+            ).fetchone()
         if manual is not None:
             return self._restore_manual_game_control(dict(manual))
         with self._connect() as db:
@@ -2336,8 +2722,13 @@ class GameDetectorMixin:
                 router_records = rule["throttle_routers"] if throttle else rule["cut_routers"]
                 targets = json.loads(router_records) if router_records else None
                 restored = self._enforce_router_client_block(
-                    rule["ip"], rule["mac"], rule["device_name"], "",
-                    block=False, mode="throttle" if throttle else "cut", router_targets=targets,
+                    rule["ip"],
+                    rule["mac"],
+                    rule["device_name"],
+                    "",
+                    block=False,
+                    mode="throttle" if throttle else "cut",
+                    router_targets=targets,
                 )
                 if targets and not set(targets).issubset(restored):
                     return {
@@ -2353,7 +2744,9 @@ class GameDetectorMixin:
                 (rule["ip"], rule["game_id"]),
             )
 
-        if not rule["cut_routers"] and (rule["cut_wifi"] or rule["scope"] in {"device_all_games", "device_wifi_cut"}):
+        if not rule["cut_routers"] and (
+            rule["cut_wifi"] or rule["scope"] in {"device_all_games", "device_wifi_cut"}
+        ):
             self._enforce_router_client_block(
                 rule["ip"], rule.get("mac") or "", rule["device_name"], "", block=False
             )
@@ -2512,13 +2905,17 @@ class GameDetectorMixin:
                         continue
                     if ip not in known_macs and hasattr(self, "_vendor_for_oui"):
                         vendor, _ = self._vendor_for_oui(mac.replace(":", "")[:6])
-                        self._upsert_inventory({
-                            "ip": ip,
-                            "mac": mac,
-                            "vendor": vendor,
-                            "suggestedName": f"{vendor} ({ip})" if vendor and vendor != "Unknown" else f"LAN Device ({ip})",
-                            "arpType": kind,
-                        })
+                        self._upsert_inventory(
+                            {
+                                "ip": ip,
+                                "mac": mac,
+                                "vendor": vendor,
+                                "suggestedName": f"{vendor} ({ip})"
+                                if vendor and vendor != "Unknown"
+                                else f"LAN Device ({ip})",
+                                "arpType": kind,
+                            }
+                        )
                         synced += 1
             except Exception:
                 pass
@@ -2540,10 +2937,15 @@ class GameDetectorMixin:
                     req = urllib.request.Request(
                         f"{scheme}://{host}:{port}/cgi-bin/luci/;stok={enc_stok}{ep}",
                         data=b"operation=read",
-                        headers={"Content-Type": "application/x-www-form-urlencoded", "User-Agent": "Pulse/2.1"},
+                        headers={
+                            "Content-Type": "application/x-www-form-urlencoded",
+                            "User-Agent": "Pulse/2.1",
+                        },
                     )
                     try:
-                        with urllib.request.urlopen(req, timeout=1.3, context=ctx if scheme == "https" else None) as resp:
+                        with urllib.request.urlopen(
+                            req, timeout=1.3, context=ctx if scheme == "https" else None
+                        ) as resp:
                             payload = json.loads(resp.read(128 * 1024).decode("utf-8", "ignore"))
                     except Exception:
                         continue
@@ -2565,13 +2967,15 @@ class GameDetectorMixin:
                             hosts_map[cip] = cname[:80]
                         if cmac and len(cmac) == 17 and hasattr(self, "_vendor_for_oui"):
                             vendor, _ = self._vendor_for_oui(cmac.replace(":", "")[:6])
-                            self._upsert_inventory({
-                                "ip": cip,
-                                "mac": cmac,
-                                "vendor": vendor,
-                                "suggestedName": cname or f"{vendor} ({cip})",
-                                "arpType": "dhcp",
-                            })
+                            self._upsert_inventory(
+                                {
+                                    "ip": cip,
+                                    "mac": cmac,
+                                    "vendor": vendor,
+                                    "suggestedName": cname or f"{vendor} ({cip})",
+                                    "arpType": "dhcp",
+                                }
+                            )
                             synced += 1
                     if hosts_map and hasattr(self, "_save_cached_hostnames"):
                         self._save_cached_hostnames(hosts_map)
@@ -2590,7 +2994,10 @@ class GameDetectorMixin:
         try:
             res = subprocess.run(
                 ["netstat", "-ano", "-p", "TCP"],
-                capture_output=True, text=True, timeout=2.5, creationflags=flags,
+                capture_output=True,
+                text=True,
+                timeout=2.5,
+                creationflags=flags,
             )
             if res.returncode == 0:
                 own_pid = str(os.getpid())
@@ -2608,29 +3015,35 @@ class GameDetectorMixin:
                         r_addr = ipaddress.ip_address(remote_ip)
                     except ValueError:
                         continue
-                    is_public_remote = not (r_addr.is_private or r_addr.is_loopback or r_addr.is_link_local or r_addr.is_multicast)
+                    is_public_remote = not (
+                        r_addr.is_private or r_addr.is_loopback or r_addr.is_link_local or r_addr.is_multicast
+                    )
                     if rport in _NETSTAT_GAME_PORTS and is_public_remote:
                         sig = self._match_game_signature(port=rport)
                         target_ip = host_ip if local_ip in (host_ip, "127.0.0.1") else local_ip
                         if sig and (sig["id"] not in seen_games):
                             seen_games.add(sig["id"])
-                            found.append({
-                                "ip": target_ip,
-                                "gameId": sig["id"],
-                                "port": rport,
-                                "matchedIndicator": f"TCP -> {parts[2]}",
-                                "detectionMethod": "Topology Host Netstat Scan",
-                            })
+                            found.append(
+                                {
+                                    "ip": target_ip,
+                                    "gameId": sig["id"],
+                                    "port": rport,
+                                    "matchedIndicator": f"TCP -> {parts[2]}",
+                                    "detectionMethod": "Topology Host Netstat Scan",
+                                }
+                            )
                     elif lport in _NETSTAT_GAME_PORTS and self._is_real_lan_client_ip(remote_ip):
                         sig = self._match_game_signature(port=lport)
                         if sig:
-                            found.append({
-                                "ip": remote_ip,
-                                "gameId": sig["id"],
-                                "port": lport,
-                                "matchedIndicator": f"Client {remote_ip} -> :{lport}",
-                                "detectionMethod": "Topology Socket Client Scan",
-                            })
+                            found.append(
+                                {
+                                    "ip": remote_ip,
+                                    "gameId": sig["id"],
+                                    "port": lport,
+                                    "matchedIndicator": f"Client {remote_ip} -> :{lport}",
+                                    "detectionMethod": "Topology Socket Client Scan",
+                                }
+                            )
         except Exception:
             pass
 
@@ -2718,11 +3131,16 @@ class GameDetectorMixin:
             dns_clients = list((self._gaming_sensor_telemetry.get("dnsClients") or {}).keys())
         for dc_ip in dns_clients:
             _push_target(dc_ip)
-        host_ip = self.HOST_DNS_IP if getattr(self, "_skip_live_probe_in_test", False) else self._detect_host_lan_ip(self.HOST_DNS_IP)
+        host_ip = (
+            self.HOST_DNS_IP
+            if getattr(self, "_skip_live_probe_in_test", False)
+            else self._detect_host_lan_ip(self.HOST_DNS_IP)
+        )
         _push_target(host_ip)
 
         if client_ips:
             if getattr(self, "_skip_live_probe_in_test", False):
+
                 def _check_host_ports(target_ip: str) -> tuple[str, int | None]:
                     for port in SCAN_GAME_PORTS:
                         is_open, _, _ = self._probe_tcp_socket(target_ip, port, timeout=0.06)
@@ -2787,9 +3205,7 @@ class GameDetectorMixin:
         alert_key = self._game_alert_key(row["ip"], row["game_id"], row["player"])
         with self.lock:
             self.active_alerts.pop(alert_key, None)
-            self.config["alerts"] = [
-                a for a in self.config.get("alerts", []) if a.get("key") != alert_key
-            ]
+            self.config["alerts"] = [a for a in self.config.get("alerts", []) if a.get("key") != alert_key]
             self.save_config()
         activity = self.get_game_activity(100)
         self.broadcast("game_detected", {"gameActivity": activity})
@@ -2804,10 +3220,7 @@ class GameDetectorMixin:
         def _matches_alert_scope(alert_key: str) -> bool:
             if not alert_key.startswith("game-"):
                 return False
-            is_fb_key = any(
-                alert_key.endswith(f"-{fid}") or f"-{fid}-" in alert_key
-                for fid in fb_list
-            )
+            is_fb_key = any(alert_key.endswith(f"-{fid}") or f"-{fid}-" in alert_key for fid in fb_list)
             if clean_scope == "facebook":
                 return is_fb_key
             if clean_scope == "games":
@@ -2892,7 +3305,8 @@ class GameDetectorMixin:
         # DNS and firewall logs carry the client separately from the reporting router.
         match = re.search(
             r'\b(?:src|src_ip|source_ip|client|client_ip|clientip|from)["\s:=]+((?:\d{1,3}\.){3}\d{1,3})\b',
-            text, re.I,
+            text,
+            re.I,
         )
         if not match or match.group(1) == sender_ip:
             return ""
@@ -2900,7 +3314,9 @@ class GameDetectorMixin:
             address = ipaddress.ip_address(match.group(1))
         except ValueError:
             return ""
-        if address.is_private and not (address.is_loopback or address.is_unspecified or address.is_link_local):
+        if address.is_private and not (
+            address.is_loopback or address.is_unspecified or address.is_link_local
+        ):
             return str(address)
         return ""
 
@@ -2960,21 +3376,25 @@ class GameDetectorMixin:
                         pass
                 if sinkhole_rule is None and sig and self._is_real_lan_client_ip(client_addr[0]):
                     try:
-                        self.record_game_detection({
-                            "ip": client_addr[0],
-                            "domain": qname,
-                            "detectionMethod": f"DNS Query (UDP {self.DNS_LISTENER_PORT})",
-                        })
+                        self.record_game_detection(
+                            {
+                                "ip": client_addr[0],
+                                "domain": qname,
+                                "detectionMethod": f"DNS Query (UDP {self.DNS_LISTENER_PORT})",
+                            }
+                        )
                     except Exception:
                         pass
                 return
             if sig and self._is_real_lan_client_ip(client_addr[0]):
                 try:
-                    self.record_game_detection({
-                        "ip": client_addr[0],
-                        "domain": qname,
-                        "detectionMethod": f"DNS Query (UDP {self.DNS_LISTENER_PORT})",
-                    })
+                    self.record_game_detection(
+                        {
+                            "ip": client_addr[0],
+                            "domain": qname,
+                            "detectionMethod": f"DNS Query (UDP {self.DNS_LISTENER_PORT})",
+                        }
+                    )
                 except Exception:
                     pass
             try:
@@ -3006,7 +3426,11 @@ class GameDetectorMixin:
                 except socket.timeout:
                     continue
                 except OSError as exc:
-                    if isinstance(exc, ConnectionResetError) or getattr(exc, "winerror", None) in {10040, 10052, 10054}:
+                    if isinstance(exc, ConnectionResetError) or getattr(exc, "winerror", None) in {
+                        10040,
+                        10052,
+                        10054,
+                    }:
                         continue
                     break
         finally:
@@ -3065,14 +3489,19 @@ class GameDetectorMixin:
                 headers={"Content-Type": "application/x-www-form-urlencoded", "User-Agent": "Pulse/2.1"},
             )
             try:
-                with urllib.request.urlopen(req, timeout=1.5, context=ctx if scheme == "https" else None) as resp:
+                with urllib.request.urlopen(
+                    req, timeout=1.5, context=ctx if scheme == "https" else None
+                ) as resp:
                     payload = json.loads(resp.read(128 * 1024).decode("utf-8", "ignore"))
             except Exception:
                 continue
             rows = payload.get("data") if isinstance(payload, dict) else None
             if not isinstance(rows, list):
                 continue
-            lines = [json.dumps(item, sort_keys=True) if isinstance(item, dict) else str(item) for item in rows[-80:]]
+            lines = [
+                json.dumps(item, sort_keys=True) if isinstance(item, dict) else str(item)
+                for item in rows[-80:]
+            ]
             router_key = (host, port)
             seen = seen_by_router.get(router_key)
             if seen is None:
@@ -3088,13 +3517,16 @@ class GameDetectorMixin:
                     continue
                 client_ip, matched_domain, matched_port = parsed
                 try:
-                    self.record_game_detection({
-                        "ip": client_ip,
-                        "reporterIp": host,
-                        "domain": matched_domain,
-                        "port": matched_port,
-                        "detectionMethod": f"Router Log Poll ({host})",
-                    }, include_activity=False)
+                    self.record_game_detection(
+                        {
+                            "ip": client_ip,
+                            "reporterIp": host,
+                            "domain": matched_domain,
+                            "port": matched_port,
+                            "detectionMethod": f"Router Log Poll ({host})",
+                        },
+                        include_activity=False,
+                    )
                     found += 1
                 except Exception:
                     pass
@@ -3118,7 +3550,11 @@ class GameDetectorMixin:
                 except socket.timeout:
                     continue
                 except OSError as exc:
-                    if isinstance(exc, ConnectionResetError) or getattr(exc, "winerror", None) in {10040, 10052, 10054}:
+                    if isinstance(exc, ConnectionResetError) or getattr(exc, "winerror", None) in {
+                        10040,
+                        10052,
+                        10054,
+                    }:
                         continue
                     break
                 text = data.decode("utf-8", "ignore")
@@ -3128,13 +3564,15 @@ class GameDetectorMixin:
                     continue
                 client_ip, matched_domain, matched_port = parsed
                 try:
-                    self.record_game_detection({
-                        "ip": client_ip,
-                        "reporterIp": sender_ip if self._is_real_lan_client_ip(sender_ip) else "",
-                        "domain": matched_domain,
-                        "port": matched_port,
-                        "detectionMethod": f"Router Syslog (UDP {self.SYSLOG_LISTENER_PORT})",
-                    })
+                    self.record_game_detection(
+                        {
+                            "ip": client_ip,
+                            "reporterIp": sender_ip if self._is_real_lan_client_ip(sender_ip) else "",
+                            "domain": matched_domain,
+                            "port": matched_port,
+                            "detectionMethod": f"Router Syslog (UDP {self.SYSLOG_LISTENER_PORT})",
+                        }
+                    )
                 except Exception:
                     pass
         finally:

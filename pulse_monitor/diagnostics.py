@@ -12,7 +12,6 @@ import ssl
 import struct
 import subprocess
 import time
-
 from typing import TYPE_CHECKING, cast
 
 from .config import runtime_attr, utc_now, validate_device_ip, validate_host, validate_port
@@ -118,12 +117,17 @@ class DiagnosticsMixin:
         if not isinstance(community, str) or not 1 <= len(community) <= 128 or not community.isprintable():
             raise ValueError("Enter a printable SNMP community of 1 to 128 characters")
         ip = self.get_device_connection(value)["ip"]
-        data = self._snmp_get_oids(ip, {
-            "name": ".1.3.6.1.2.1.1.5.0",
-            "description": ".1.3.6.1.2.1.1.1.0",
-            "uptime": ".1.3.6.1.2.1.1.3.0",
-            "interfaceCount": ".1.3.6.1.2.1.2.1.0",
-        }, community=community, timeout=0.55)
+        data = self._snmp_get_oids(
+            ip,
+            {
+                "name": ".1.3.6.1.2.1.1.5.0",
+                "description": ".1.3.6.1.2.1.1.1.0",
+                "uptime": ".1.3.6.1.2.1.1.3.0",
+                "interfaceCount": ".1.3.6.1.2.1.2.1.0",
+            },
+            community=community,
+            timeout=0.55,
+        )
         values: dict[str, str | int | float] = {
             key: data[key][:512] for key in ("name", "description") if data.get(key)
         }
@@ -131,7 +135,12 @@ class DiagnosticsMixin:
         if len(uptime) <= 10 and uptime.isdecimal() and uptime.isascii() and int(uptime) <= 0xFFFFFFFF:
             values["uptimeSeconds"] = int(uptime) / 100
         interface_count = data.get("interfaceCount", "")
-        if len(interface_count) <= 10 and interface_count.isdecimal() and interface_count.isascii() and int(interface_count) <= 0x7FFFFFFF:
+        if (
+            len(interface_count) <= 10
+            and interface_count.isdecimal()
+            and interface_count.isascii()
+            and int(interface_count) <= 0x7FFFFFFF
+        ):
             values["interfaceCount"] = int(interface_count)
         return {"status": "reply" if values else "no_data", "values": values, "checkedAt": utc_now()}
 
@@ -204,15 +213,17 @@ class DiagnosticsMixin:
                 role_type, role = "destination", "Destination"
             else:
                 role_type, role = "transit", "Transit node"
-            hops.append({
-                "hop": hop_num,
-                "ip": hop_ip or "*",
-                "latencyMs": avg,
-                "latencyDisplay": latency_display,
-                "rtts": times,
-                "status": "success" if avg is not None else "timeout",
-                "role": {"type": role_type, "label": role},
-            })
+            hops.append(
+                {
+                    "hop": hop_num,
+                    "ip": hop_ip or "*",
+                    "latencyMs": avg,
+                    "latencyDisplay": latency_display,
+                    "rtts": times,
+                    "status": "success" if avg is not None else "timeout",
+                    "role": {"type": role_type, "label": role},
+                }
+            )
         return {
             "host": destination,
             "destinationIp": destination_ip,
@@ -234,39 +245,41 @@ class DiagnosticsMixin:
             started = time.perf_counter()
             try:
                 if server == "system":
-                    addresses = sorted({
-                        entry[4][0]
-                        for entry in socket.getaddrinfo(domain, None, socket.AF_INET)
-                    })
+                    addresses = sorted(
+                        {entry[4][0] for entry in socket.getaddrinfo(domain, None, socket.AF_INET)}
+                    )
                 else:
                     addresses = self._dns_udp_query(domain, server)
                 elapsed = round((time.perf_counter() - started) * 1000, 1)
-                results.append({
-                    "name": name,
-                    "ip": server,
-                    "desc": desc,
-                    "latencyMs": elapsed,
-                    "addresses": addresses,
-                    "status": "success",
-                })
+                results.append(
+                    {
+                        "name": name,
+                        "ip": server,
+                        "desc": desc,
+                        "latencyMs": elapsed,
+                        "addresses": addresses,
+                        "status": "success",
+                    }
+                )
             except (OSError, ValueError, TimeoutError) as exc:
-                results.append({
-                    "name": name,
-                    "ip": server,
-                    "desc": desc,
-                    "latencyMs": None,
-                    "addresses": [],
-                    "status": "error",
-                    "error": str(exc),
-                })
+                results.append(
+                    {
+                        "name": name,
+                        "ip": server,
+                        "desc": desc,
+                        "latencyMs": None,
+                        "addresses": [],
+                        "status": "error",
+                        "error": str(exc),
+                    }
+                )
         return {"domain": domain, "timestamp": utc_now(), "results": results}
 
     @staticmethod
     def _dns_udp_query(domain: str, server: str) -> list[str]:
         transaction_id = int.from_bytes(os.urandom(2), "big")
         question = b"".join(
-            bytes([len(label)]) + label.encode("ascii")
-            for label in domain.rstrip(".").split(".")
+            bytes([len(label)]) + label.encode("ascii") for label in domain.rstrip(".").split(".")
         )
         packet = (
             struct.pack("!HHHHHH", transaction_id, 0x0100, 1, 0, 0, 0)
@@ -280,9 +293,7 @@ class DiagnosticsMixin:
             response, _ = sock.recvfrom(4096)
         if len(response) < 12:
             raise OSError("Invalid DNS response")
-        response_id, flags, questions, answers, _, _ = struct.unpack(
-            "!HHHHHH", response[:12]
-        )
+        response_id, flags, questions, answers, _, _ = struct.unpack("!HHHHHH", response[:12])
         if response_id != transaction_id or not flags & 0x8000 or flags & 0x000F:
             raise OSError("DNS resolver returned an error")
         offset = 12
@@ -301,9 +312,7 @@ class DiagnosticsMixin:
                 while offset < len(response) and response[offset] != 0:
                     offset += 1 + response[offset]
                 offset += 1
-            record_type, _, _, data_len = struct.unpack(
-                "!HHIH", response[offset : offset + 10]
-            )
+            record_type, _, _, data_len = struct.unpack("!HHIH", response[offset : offset + 10])
             offset += 10
             record = response[offset : offset + data_len]
             offset += data_len
@@ -320,99 +329,127 @@ class DiagnosticsMixin:
         findings = []
         recommendations = []
         if not router["reachable"]:
-            findings.append({
-                "stage": "GATEWAY_ROUTER",
-                "status": "CRITICAL",
-                "title": "Main Router Unreachable",
-                "detail": f"Cannot connect to {router['ip']}:{self.config['router']['port']}.",
-            })
-            recommendations.append(
-                "Check gateway power, cable, IP address, and management port."
+            findings.append(
+                {
+                    "stage": "GATEWAY_ROUTER",
+                    "status": "CRITICAL",
+                    "title": "Main Router Unreachable",
+                    "detail": f"Cannot connect to {router['ip']}:{self.config['router']['port']}.",
+                }
             )
+            recommendations.append("Check gateway power, cable, IP address, and management port.")
         offline = [device for device in results if not device["alive"]]
-        observed = [device for device in results if device["alive"] and device.get("directlyReachable") is False]
+        observed = [
+            device for device in results if device["alive"] and device.get("directlyReachable") is False
+        ]
         degraded = [device for device in results if device.get("connectivityState") == "DEGRADED_LINK"]
         online_count = len(results) - len(offline) - len(observed)
         for device in observed:
-            findings.append({
-                "stage": "COMPANY_DEVICES",
-                "status": "WARNING",
-                "title": f"Direct reachability unverified: {device['name']}",
-                "detail": f"The ARP cache contains {device['ip']}, but TCP and ICMP probes received no response.",
-            })
-        for device in offline:
-            findings.append({
-                "stage": "COMPANY_DEVICES",
-                "status": "CRITICAL" if device.get("critical") else "WARNING",
-                "title": f"Device Offline: {device['name']}",
-                "detail": f"{device['ip']} did not respond to TCP or ICMP probes.",
-            })
-            recommendations.append(
-                f"Check power, cabling, and network configuration for {device['name']}."
+            findings.append(
+                {
+                    "stage": "COMPANY_DEVICES",
+                    "status": "WARNING",
+                    "title": f"Direct reachability unverified: {device['name']}",
+                    "detail": f"The ARP cache contains {device['ip']}, but TCP and ICMP probes received no response.",
+                }
             )
+        for device in offline:
+            findings.append(
+                {
+                    "stage": "COMPANY_DEVICES",
+                    "status": "CRITICAL" if device.get("critical") else "WARNING",
+                    "title": f"Device Offline: {device['name']}",
+                    "detail": f"{device['ip']} did not respond to TCP or ICMP probes.",
+                }
+            )
+            recommendations.append(f"Check power, cabling, and network configuration for {device['name']}.")
         for device in degraded:
             measurements = [
                 f"{device[key]}{unit}"
-                for key, unit in (("avgLatencyMs", " ms average response time"), ("packetLossPct", "% probe loss"))
+                for key, unit in (
+                    ("avgLatencyMs", " ms average response time"),
+                    ("packetLossPct", "% probe loss"),
+                )
                 if device.get(key) is not None
             ]
-            findings.append({
-                "stage": "COMPANY_DEVICES",
-                "status": "WARNING",
-                "title": f"Slow or unstable response: {device['name']}",
-                "detail": f"{device['ip']}: {', '.join(measurements)}." if measurements
-                else f"A link warning was reported for {device['ip']}.",
-            })
+            findings.append(
+                {
+                    "stage": "COMPANY_DEVICES",
+                    "status": "WARNING",
+                    "title": f"Slow or unstable response: {device['name']}",
+                    "detail": f"{device['ip']}: {', '.join(measurements)}."
+                    if measurements
+                    else f"A link warning was reported for {device['ip']}.",
+                }
+            )
         if degraded:
-            recommendations.append("Compare the slow devices with nearby devices and check their Ethernet or Wi-Fi link.")
+            recommendations.append(
+                "Compare the slow devices with nearby devices and check their Ethernet or Wi-Fi link."
+            )
         measured_ports = [
-            port for port in router["ports"] if not port.get("simulation")
-            and port.get("linkStatus") in {"connected", "disconnected"}
+            port
+            for port in router["ports"]
+            if not port.get("simulation") and port.get("linkStatus") in {"connected", "disconnected"}
         ]
         for port in measured_ports:
             wan_down = port.get("isWan") and port["linkStatus"] == "disconnected"
             if wan_down or port.get("status") == "warning":
-                findings.append({
-                    "stage": "ROUTER_PORTS",
-                    "status": "CRITICAL" if wan_down else "WARNING",
-                    "title": f"Router link: {port['name']}",
-                    "detail": "The router reports the WAN link down." if wan_down
-                    else f"The router reports {port.get('speedText', 'unknown speed')} and {port.get('duplex', 'unknown duplex')}.",
-                })
+                findings.append(
+                    {
+                        "stage": "ROUTER_PORTS",
+                        "status": "CRITICAL" if wan_down else "WARNING",
+                        "title": f"Router link: {port['name']}",
+                        "detail": "The router reports the WAN link down."
+                        if wan_down
+                        else f"The router reports {port.get('speedText', 'unknown speed')} and {port.get('duplex', 'unknown duplex')}.",
+                    }
+                )
         if len(measured_ports) < len(router["ports"]):
-            findings.append({
-                "stage": "ROUTER_PORTS",
-                "status": "UNAVAILABLE",
-                "title": "Router port telemetry incomplete",
-                "detail": f"The router reported physical link state for {len(measured_ports)} of {len(router['ports'])} ports.",
-            })
-        if isp["overallHealth"] == "OUTAGE":
-            findings.append({
-                "stage": "ISP_WAN",
-                "status": "CRITICAL",
-                "title": "External Internet Unreachable",
-                "detail": "None of the configured external targets answered ICMP or accepted a TCP connection.",
-            })
-            recommendations.append(
-                "Verify the ISP modem/ONT and contact your ISP if the outage continues."
+            findings.append(
+                {
+                    "stage": "ROUTER_PORTS",
+                    "status": "UNAVAILABLE",
+                    "title": "Router port telemetry incomplete",
+                    "detail": f"The router reported physical link state for {len(measured_ports)} of {len(router['ports'])} ports.",
+                }
             )
+        if isp["overallHealth"] == "OUTAGE":
+            findings.append(
+                {
+                    "stage": "ISP_WAN",
+                    "status": "CRITICAL",
+                    "title": "External Internet Unreachable",
+                    "detail": "None of the configured external targets answered ICMP or accepted a TCP connection.",
+                }
+            )
+            recommendations.append("Verify the ISP modem/ONT and contact your ISP if the outage continues.")
         elif isp["overallHealth"] == "DEGRADED":
-            findings.append({
-                "stage": "ISP_WAN",
-                "status": "WARNING",
-                "title": f"Internet health: {isp['overallHealth']}",
-                "detail": f"Health score {isp['healthScore']}/100."
-                + (f" DNS response {isp['dnsResolutionMs']} ms." if isp.get("dnsResolutionMs") is not None else ""),
-            })
+            findings.append(
+                {
+                    "stage": "ISP_WAN",
+                    "status": "WARNING",
+                    "title": f"Internet health: {isp['overallHealth']}",
+                    "detail": f"Health score {isp['healthScore']}/100."
+                    + (
+                        f" DNS response {isp['dnsResolutionMs']} ms."
+                        if isp.get("dnsResolutionMs") is not None
+                        else ""
+                    ),
+                }
+            )
         if not findings:
-            findings.append({
-                "stage": "NETWORK",
-                "status": "OPTIMAL",
-                "title": "Network probes are healthy",
-                "detail": "The gateway, monitored devices, and external connectivity responded to probes.",
-            })
+            findings.append(
+                {
+                    "stage": "NETWORK",
+                    "status": "OPTIMAL",
+                    "title": "Network probes are healthy",
+                    "detail": "The gateway, monitored devices, and external connectivity responded to probes.",
+                }
+            )
         severities = {item["status"] for item in findings}
-        verdict = "CRITICAL" if "CRITICAL" in severities else "DEGRADED" if "WARNING" in severities else "HEALTHY"
+        verdict = (
+            "CRITICAL" if "CRITICAL" in severities else "DEGRADED" if "WARNING" in severities else "HEALTHY"
+        )
         diag_report = {
             "timestamp": utc_now(),
             "durationMs": round((time.perf_counter() - started) * 1000),
@@ -442,9 +479,7 @@ class DiagnosticsMixin:
             },
             "findings": findings,
             "recommendations": recommendations
-            or [
-                "Continue monitoring; current checks did not detect a connectivity problem."
-            ],
+            or ["Continue monitoring; current checks did not detect a connectivity problem."],
         }
         self._record_event(
             "DIAGNOSTICS_RUN",
@@ -455,4 +490,3 @@ class DiagnosticsMixin:
             device_name="Full Diagnostics",
         )
         return diag_report
-

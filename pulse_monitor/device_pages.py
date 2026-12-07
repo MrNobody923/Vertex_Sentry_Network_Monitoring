@@ -25,26 +25,25 @@ def inventory(request) -> HttpResponse:
 
 @require_http_methods(["GET", "POST"])
 def device_form(request) -> HttpResponse:
-    mon = _active_monitor()
     if request.method == "GET":
-        return HttpResponse(
-            render_page(mon, "/devices", "", str(request.GET.get("filter") or "all"), csrf_token=get_token(request)),
-            content_type="text/html; charset=utf-8",
-        )
+        return inventory(request)
+    mon = _active_monitor()
     data = request.POST
     try:
-        device = mon.add_device({
-            "name": data.get("name", ""),
-            "ip": data.get("ip", ""),
-            "mac": data.get("mac", ""),
-            "type": data.get("type", "ap"),
-            "port": data.get("port", 80),
-            "location": data.get("location", "Office Network"),
-            "critical": data.get("critical") in {"1", "true", "on", "yes"},
-            "manual": True,
-        })
+        device = mon.add_device(
+            {
+                "name": data.get("name", ""),
+                "ip": data.get("ip", ""),
+                "mac": data.get("mac", ""),
+                "type": data.get("type", "ap"),
+                "port": data.get("port", 80),
+                "location": data.get("location", "Office Network"),
+                "critical": data.get("critical") in {"1", "true", "on", "yes"},
+                "manual": True,
+            }
+        )
         notice = f"Added {device['name']} ({device['ip']})."
-    except Exception as exc:
+    except ValueError as exc:
         notice = str(exc)
     query = urllib.parse.urlencode({"notice": notice})
     return HttpResponseRedirect(f"/devices?{query}")

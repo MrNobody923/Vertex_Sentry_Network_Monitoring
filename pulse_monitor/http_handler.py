@@ -16,8 +16,9 @@ import urllib.parse
 from typing import TYPE_CHECKING
 
 from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
-from django.views import View
+from django.middleware.csrf import get_token
 from django.shortcuts import render
+from django.views import View
 
 from .config import API_VERSION, ROOT, utc_now
 from .game_detector import ANDROID_APP_DETECTION, MANAGED_PROCESS_DETECTION
@@ -44,8 +45,25 @@ RESOURCE_ROUTES = (
 )
 
 
-def _safe_key(value: str) -> str:
-    return urllib.parse.unquote(value)
+HISTORY_CSV_FIELDS = (
+    "timestamp",
+    "severity",
+    "category",
+    "eventType",
+    "deviceName",
+    "ip",
+    "mac",
+    "title",
+    "message",
+)
+INVENTORY_CSV_FIELDS = ("mac", "ip", "vendor", "name", "firstSeen", "lastSeen", "authorized")
+
+
+def _csv_cell(value: object) -> object:
+    """Keep spreadsheet applications from interpreting telemetry as a formula."""
+    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
 
 
 class RequestHandler(View):
@@ -75,17 +93,22 @@ class RequestHandler(View):
 
     def http_method_not_allowed(self, request, *args, **kwargs):
         return JsonResponse(
-            {"error": "Method not allowed"}, status=405,
+            {"error": "Method not allowed"},
+            status=405,
             headers={"Allow": super().options(request, *args, **kwargs).headers["Allow"]},
         )
 
-    def _json_body(self, max_bytes: int = MAX_BODY_BYTES) -> dict:
+    def _content_length(self, limit: int, body_name: str) -> int:
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError as exc:
             raise ValueError("Invalid Content-Length header") from exc
-        if length < 0 or length > max_bytes:
-            raise ValueError(f"Request body must be smaller than {max_bytes // (1024 * 1024) or 1} MB")
+        if not 0 <= length <= limit:
+            raise ValueError(f"{body_name} body must be smaller than {limit // (1024 * 1024) or 1} MB")
+        return length
+
+    def _json_body(self, max_bytes: int = MAX_BODY_BYTES) -> dict:
+        length = self._content_length(max_bytes, "Request")
         raw = self.request.read(length) if length else b"{}"
         try:
             body = json.loads(raw.decode("utf-8"))
@@ -105,7 +128,10 @@ class RequestHandler(View):
             except ValueError:
                 pass
             else:
-                if parsed.scheme in {"http", "https"} and parsed.netloc.lower() == self.headers.get("Host", "").lower():
+                if (
+                    parsed.scheme in {"http", "https"}
+                    and parsed.netloc.lower() == self.headers.get("Host", "").lower()
+                ):
                     return True
         self._send_error_json("Cross-origin writes are forbidden", 403)
         return False
@@ -123,7 +149,9 @@ class RequestHandler(View):
 
     def _send_json(self, payload: object, status: int = 200) -> None:
         self.response = JsonResponse(
-            payload, status=status, safe=False,
+            payload,
+            status=status,
+            safe=False,
             content_type="application/json; charset=utf-8",
             json_dumps_params={"ensure_ascii": False, "separators": (",", ":")},
             headers={"Cache-Control": "no-store"},
@@ -131,35 +159,28 @@ class RequestHandler(View):
 
     def _send_static_file(self, rel_path: str, content_type: str) -> bool:
         target = (PUBLIC_DIR / rel_path).resolve()
-        if (
-            not target.is_relative_to(PUBLIC_DIR.resolve())
-            or not target.is_file()
-        ):
+        if not target.is_relative_to(PUBLIC_DIR.resolve()) or not target.is_file():
             return False
-        self.response = HttpResponse(target.read_bytes(), content_type=content_type,
-                                     headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+        self.response = HttpResponse(
+            target.read_bytes(),
+            content_type=content_type,
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
         return True
 
-    def _send_page(
-        self, path: str, message: str = "", filter_by: str = "all"
-    ) -> None:
+    def _send_page(self, path: str, message: str = "", filter_by: str = "all") -> None:
         if path in {"/", "/index.html"}:
             self.response = render(self.request, "index.html")
             return
         mon = _active_monitor()
-        from django.middleware.csrf import get_token
         self.response = HttpResponse(
-            render_page(mon, path, message, filter_by, csrf_token=get_token(self.request)), content_type="text/html; charset=utf-8",
+            render_page(mon, path, message, filter_by, csrf_token=get_token(self.request)),
+            content_type="text/html; charset=utf-8",
             headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
         )
 
     def _form_body(self) -> dict[str, str]:
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-        except ValueError as exc:
-            raise ValueError("Invalid Content-Length header") from exc
-        if length < 0 or length > MAX_BODY_BYTES:
-            raise ValueError("Form body must be smaller than 1 MB")
+        self._content_length(MAX_BODY_BYTES, "Form")
         form = self.request.POST
         if len(form) > 30:
             raise ValueError("Too many form fields")
@@ -174,110 +195,57 @@ class RequestHandler(View):
         query = urllib.parse.parse_qs(parsed.query)
         if message:
             query["message"] = [message]
-        encoded_query = urllib.parse.urlencode(
-            {k: v[-1] for k, v in query.items() if v}
-        )
+        encoded_query = urllib.parse.urlencode({k: v[-1] for k, v in query.items() if v})
         location = parsed.path + ("?" + encoded_query if encoded_query else "")
         self.response = HttpResponse(status=303, headers={"Location": location})
 
     def _send_error_json(self, message: str, status: int) -> None:
         self._send_json({"error": message}, status)
 
-    def _send_history_csv(self, rows: list[dict]) -> None:
+    def _send_csv(self, rows: list[dict], fields: tuple[str, ...], filename: str) -> None:
         output = io.StringIO(newline="")
-        fields = [
-            "timestamp",
-            "severity",
-            "category",
-            "eventType",
-            "deviceName",
-            "ip",
-            "mac",
-            "title",
-            "message",
-        ]
-        writer = csv.DictWriter(output, fieldnames=fields, extrasaction="ignore")
+        writer = csv.DictWriter(output, fieldnames=fields)
         writer.writeheader()
         for row in rows:
-            writer.writerow({
-                field: "'" + value if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")) else value
-                for field, value in row.items()
-            })
-        raw = output.getvalue().encode("utf-8-sig")
+            writer.writerow({field: _csv_cell(row.get(field, "")) for field in fields})
         self.response = HttpResponse(
-            raw,
+            output.getvalue().encode("utf-8-sig"),
             content_type="text/csv; charset=utf-8",
             headers={
-                "Content-Disposition": 'attachment; filename="vertex-sentry-history-logs.csv"',
+                "Content-Disposition": f'attachment; filename="{filename}"',
                 "Cache-Control": "no-store",
             },
-        )
-
-    def _send_csv(self, rows: list[dict]) -> None:
-        output = io.StringIO(newline="")
-        fields = [
-            "mac",
-            "ip",
-            "vendor",
-            "name",
-            "firstSeen",
-            "lastSeen",
-            "authorized",
-        ]
-        writer = csv.DictWriter(output, fieldnames=fields, extrasaction="ignore")
-        writer.writeheader()
-        for row in rows:
-            writer.writerow({
-                field: "'" + value if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")) else value
-                for field, value in row.items()
-            })
-        raw = output.getvalue().encode("utf-8-sig")
-        self.response = HttpResponse(
-            raw, content_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": 'attachment; filename="pulse-network-inventory.csv"'},
         )
 
     def get(self, request) -> None:
         mon = _active_monitor()
         path = urllib.parse.unquote(self.route_path)
         try:
+            query = {
+                key: values[0]
+                for key, values in urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).items()
+            }
             if path in {"/", "/index.html", "/devices", "/events"}:
-                query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-                filter_by = query.get("filter", ["all"])[0]
-                if filter_by not in {
-                    "all",
-                    "connected",
-                    "favorites",
-                    "new",
-                    "down",
-                    "offline",
-                    "disconnected",
-                    "archived",
-                }:
-                    filter_by = "all"
-                self._send_page(path, query.get("message", [""])[0], filter_by)
+                filter_by = query.get("filter", "all")
+                self._send_page(path, query.get("message", ""), filter_by)
             elif path.startswith("/css/") and path.endswith(".css"):
-                if not self._send_static_file(
-                    path.lstrip("/"), "text/css; charset=utf-8"
-                ):
+                if not self._send_static_file(path.lstrip("/"), "text/css; charset=utf-8"):
                     self._send_error_json("Not found", 404)
             elif path.startswith("/js/") and path.endswith(".js"):
-                if not self._send_static_file(
-                    path.lstrip("/"), "application/javascript; charset=utf-8"
-                ):
+                if not self._send_static_file(path.lstrip("/"), "application/javascript; charset=utf-8"):
                     self._send_error_json("Not found", 404)
             elif path == "/manifest.json":
-                if not self._send_static_file(
-                    "manifest.json", "application/manifest+json; charset=utf-8"
-                ):
+                if not self._send_static_file("manifest.json", "application/manifest+json; charset=utf-8"):
                     self._send_error_json("Not found", 404)
             elif path in {"/api/health", "/api/v1/health"}:
-                self._send_json({
-                    "ok": True,
-                    "service": "pulse-network-monitor",
-                    "apiVersion": API_VERSION,
-                    "timestamp": utc_now(),
-                })
+                self._send_json(
+                    {
+                        "ok": True,
+                        "service": "pulse-network-monitor",
+                        "apiVersion": API_VERSION,
+                        "timestamp": utc_now(),
+                    }
+                )
             elif path in {"/api/mobile/summary", "/api/summary", "/api/v1/summary"}:
                 self._send_json(mon.get_mobile_summary())
             elif path in {"/vertex-sentry.png", "/vertex-sentry-192.png", "/favicon.ico"}:
@@ -293,78 +261,73 @@ class RequestHandler(View):
             elif path == "/api/router/duplex":
                 self._send_json(mon.router_state)
             elif path == "/api/routers":
-                self._send_json({
-                    "primaryIp": mon.config["router"].get("ip", "192.168.0.1"),
-                    "routers": mon.get_router_fleet(),
-                })
+                self._send_json(
+                    {
+                        "primaryIp": mon.config["router"].get("ip", "192.168.0.1"),
+                        "routers": mon.get_router_fleet(),
+                    }
+                )
             elif path == "/api/devices":
                 self._send_json(mon.get_devices())
             elif path == "/api/devices/connection":
-                query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-                self._send_device_connection(mon, query.get("ip", [""])[0])
+                self._send_device_connection(mon, query.get("ip", ""))
             elif path == "/api/devices/history":
-                query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                 try:
-                    self._send_json(mon.get_device_history(query.get("deviceId", [""])[0], query.get("mac", [""])[0]))
+                    self._send_json(mon.get_device_history(query.get("deviceId", ""), query.get("mac", "")))
                 except LookupError as exc:
                     self._send_error_json(str(exc), 404)
             elif path == "/api/alerts":
-                self._send_json({
-                    "active": mon.get_active_alerts(),
-                    "history": mon.get_alerts(100),
-                    "stats": mon.get_alert_stats(),
-                })
+                self._send_json(
+                    {
+                        "active": mon.get_active_alerts(),
+                        "history": mon.get_alerts(100),
+                        "stats": mon.get_alert_stats(),
+                    }
+                )
             elif path == "/api/operations":
                 self._send_json(mon.get_operations())
             elif path == "/api/operations/notifications":
                 self._send_json(mon.get_notification_settings())
             elif path == "/api/operations/incident":
-                query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                 try:
-                    self._send_json(mon.get_incident(query.get("key", [""])[0]))
+                    self._send_json(mon.get_incident(query.get("key", "")))
                 except LookupError as exc:
                     self._send_error_json(str(exc), 404)
             elif path == "/api/operations/switch-ports":
-                query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-                self._send_json(mon.get_switch_ports(query.get("deviceId", [""])[0]))
+                self._send_json(mon.get_switch_ports(query.get("deviceId", "")))
             elif path == "/api/network/ping-history":
                 self._send_json(mon.get_isp_state().get("pingGraph", {}))
             elif path == "/api/isp/live":
                 self._send_json(mon.get_live_isp_telemetry())
             elif path == "/api/network/inventory":
-                self._send_json({
-                    "inventory": mon.get_inventory(),
-                    "events": mon.get_events(50),
-                })
+                self._send_json(
+                    {
+                        "inventory": mon.get_inventory(),
+                        "events": mon.get_events(50),
+                    }
+                )
             elif path == "/api/network/inventory/profile":
                 self._send_json({"profiles": mon.get_device_profiles()})
             elif path == "/api/network/events":
-                query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-                limit = int(query.get("limit", ["50"])[0])
+                limit = int(query.get("limit", "50"))
                 self._send_json(mon.get_events(limit))
-            elif path == "/api/network/history":
-                query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-                self._send_json(mon.get_history_logs(
-                    category=query.get("category", ["all"])[0],
-                    severity=query.get("severity", ["all"])[0],
-                    days=int(query.get("days", ["0"])[0] or 0),
-                    search=query.get("q", [""])[0],
-                    limit=int(query.get("limit", ["50"])[0] or 50),
-                    offset=int(query.get("offset", ["0"])[0] or 0),
-                ))
-            elif path == "/api/network/history/export":
-                query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-                data = mon.get_history_logs(
-                    category=query.get("category", ["all"])[0],
-                    severity=query.get("severity", ["all"])[0],
-                    days=int(query.get("days", ["0"])[0] or 0),
-                    search=query.get("q", [""])[0],
-                    limit=500,
-                    offset=0,
+            elif path in {"/api/network/history", "/api/network/history/export"}:
+                export = path.endswith("/export")
+                history = mon.get_history_logs(
+                    category=query.get("category", "all"),
+                    severity=query.get("severity", "all"),
+                    days=int(query.get("days", "0") or 0),
+                    search=query.get("q", ""),
+                    limit=500 if export else int(query.get("limit", "50") or 50),
+                    offset=0 if export else int(query.get("offset", "0") or 0),
                 )
-                self._send_history_csv(data["items"])
+                if export:
+                    self._send_csv(history["items"], HISTORY_CSV_FIELDS, "vertex-sentry-history-logs.csv")
+                else:
+                    self._send_json(history)
             elif path == "/api/network/inventory/export":
-                self._send_csv([{**row, "mac": row["observedMac"]} for row in mon.get_inventory()])
+                rows = [{**row, "mac": row["observedMac"]} for row in mon.get_inventory()]
+                self._send_csv(rows, INVENTORY_CSV_FIELDS, "pulse-network-inventory.csv")
             elif path == "/api/tools/port-scan/catalog":
                 self._send_json(mon.get_portscan_catalog())
             elif path == "/api/topology":
@@ -372,17 +335,23 @@ class RequestHandler(View):
             elif path == "/api/gaming/activity":
                 self._send_json(mon.get_game_activity())
             elif path == "/api/gaming/blocks":
-                self._send_json({
-                    "blocks": mon.get_game_blocks(),
-                    "policy": mon.get_gaming_policy(),
-                })
+                self._send_json(
+                    {
+                        "blocks": mon.get_game_blocks(),
+                        "policy": mon.get_gaming_policy(),
+                    }
+                )
             elif path == "/api/gaming/wireshark/status":
                 self._send_json(mon.get_wireshark_status())
             elif path == "/api/gaming/wireshark/capture.pcap":
                 raw_pcap = mon.get_wireshark_capture_bytes()
                 self.response = HttpResponse(
-                    raw_pcap, content_type="application/vnd.tcpdump.pcap",
-                    headers={"Cache-Control": "no-store", "Content-Disposition": 'attachment; filename="pulse-game-capture.pcap"'},
+                    raw_pcap,
+                    content_type="application/vnd.tcpdump.pcap",
+                    headers={
+                        "Cache-Control": "no-store",
+                        "Content-Disposition": 'attachment; filename="pulse-game-capture.pcap"',
+                    },
                 )
             else:
                 self._send_error_json("Not found", 404)
@@ -411,6 +380,7 @@ class RequestHandler(View):
                 yield b""
                 snapshot = json.dumps(mon.snapshot(), separators=(",", ":"))
                 yield f"event: snapshot\ndata: {snapshot}\n\n"
+                yield b"retry: 500\n\n"
                 # Reconnect periodically so expiry, logout and role changes take effect.
                 deadline = time.monotonic() + 60
                 while time.monotonic() < deadline:
@@ -430,11 +400,13 @@ class RequestHandler(View):
         stream = events()
         next(stream)
         self.response = StreamingHttpResponse(
-            stream, content_type="text/event-stream; charset=utf-8",
+            stream,
+            content_type="text/event-stream; charset=utf-8",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
     def post(self, request) -> None:
+        received_at_ms = time.time_ns() // 1_000_000
         if not self._allow_write_request():
             return
         mon = _active_monitor()
@@ -446,7 +418,11 @@ class RequestHandler(View):
             body = self._json_body(
                 max_bytes=16 * 1024 * 1024 if path == "/api/gaming/wireshark/analyze" else MAX_BODY_BYTES
             )
-            if path == "/api/devices" or path.startswith(("/api/devices/", "/api/network/", "/api/router/", "/api/routers/")):
+            if path in {"/api/gaming/detect", "/api/gaming/android", "/api/gaming/endpoint"}:
+                body["receivedAtMs"] = received_at_ms
+            if path == "/api/devices" or path.startswith(
+                ("/api/devices/", "/api/network/", "/api/router/", "/api/routers/")
+            ):
                 self._handle_network_post(mon, path, body)
             elif path == "/api/alerts/acknowledge-all":
                 now = utc_now()
@@ -490,9 +466,7 @@ class RequestHandler(View):
             elif path == "/api/diagnostics/run":
                 self._send_json(mon.run_diagnostics())
             elif path == "/api/tools/traceroute":
-                self._send_json(
-                    mon.traceroute(body.get("host"), body.get("maxHops", 15))
-                )
+                self._send_json(mon.traceroute(body.get("host"), body.get("maxHops", 15)))
             elif path == "/api/tools/dns-benchmark":
                 self._send_json(mon.dns_benchmark(body.get("domain")))
             elif path == "/api/tools/port-check":
@@ -510,28 +484,30 @@ class RequestHandler(View):
                         "timeout": "Connection timed out",
                         "connection-error": "Connection could not be established",
                     }.get(detail["reason"], f"Nmap reported the port as {detail['state']}")
-                self._send_json({
-                    "host": host,
-                    "ip": resolved_ip,
-                    "port": port,
-                    "open": detail["open"],
-                    "state": detail["state"],
-                    "reason": detail["reason"],
-                    "observedService": detail["observedService"],
-                    "serviceSource": detail["serviceSource"],
-                    "reviewSource": detail["reviewSource"],
-                    "latencyMs": detail["latencyMs"],
-                    "service": detail["service"],
-                    "category": detail["category"],
-                    "riskLevel": detail["riskLevel"],
-                    "atRisk": detail["atRisk"],
-                    "banner": detail["banner"],
-                    "summary": detail["summary"],
-                    "exposureRisk": detail["exposureRisk"],
-                    "remediation": detail["remediation"],
-                    "error": error,
-                    "timestamp": utc_now(),
-                })
+                self._send_json(
+                    {
+                        "host": host,
+                        "ip": resolved_ip,
+                        "port": port,
+                        "open": detail["open"],
+                        "state": detail["state"],
+                        "reason": detail["reason"],
+                        "observedService": detail["observedService"],
+                        "serviceSource": detail["serviceSource"],
+                        "reviewSource": detail["reviewSource"],
+                        "latencyMs": detail["latencyMs"],
+                        "service": detail["service"],
+                        "category": detail["category"],
+                        "riskLevel": detail["riskLevel"],
+                        "atRisk": detail["atRisk"],
+                        "banner": detail["banner"],
+                        "summary": detail["summary"],
+                        "exposureRisk": detail["exposureRisk"],
+                        "remediation": detail["remediation"],
+                        "error": error,
+                        "timestamp": utc_now(),
+                    }
+                )
             elif path == "/api/tools/port-scan":
                 self._send_json(
                     mon.run_port_scan(
@@ -559,26 +535,16 @@ class RequestHandler(View):
             elif path == "/api/topology/clear":
                 self._send_json(mon.clear_topology())
             elif path == "/api/topology/pdu-ping":
-                self._send_json(
-                    mon.ping_topology_pdu(body.get("sourceId"), body.get("targetId"))
-                )
+                self._send_json(mon.ping_topology_pdu(body.get("sourceId"), body.get("targetId")))
             elif path.startswith("/api/gaming/"):
                 self._handle_gaming_post(mon, path, body)
             else:
-                pos_match = re.fullmatch(
-                    r"/api/topology/node/([^/]+)/position", path
-                )
-                match = re.fullmatch(
-                    r"/api/alerts/([^/]+)/(retest|acknowledge|feedback|dismiss)", path
-                )
+                pos_match = re.fullmatch(r"/api/topology/node/([^/]+)/position", path)
+                match = re.fullmatch(r"/api/alerts/([^/]+)/(retest|acknowledge|feedback|dismiss)", path)
                 if pos_match:
-                    self._send_json(
-                        mon.move_topology_node(_safe_key(pos_match.group(1)), body)
-                    )
+                    self._send_json(mon.move_topology_node(urllib.parse.unquote(pos_match.group(1)), body))
                 elif match:
-                    self._alert_action(
-                        mon, _safe_key(match.group(1)), match.group(2), body
-                    )
+                    self._alert_action(mon, urllib.parse.unquote(match.group(1)), match.group(2), body)
                 else:
                     self._send_error_json("Not found", 404)
         except (ValueError, RuntimeError) as exc:
@@ -609,7 +575,9 @@ class RequestHandler(View):
             self._send_device_connection(mon, body.get("ip"), check_now=True)
         elif path == "/api/devices/upstream":
             try:
-                mon.set_device_upstream(str(body.get("deviceId") or ""), str(body.get("upstreamDeviceId") or ""))
+                mon.set_device_upstream(
+                    str(body.get("deviceId") or ""), str(body.get("upstreamDeviceId") or "")
+                )
             except LookupError as exc:
                 self._send_error_json(str(exc), 404)
             else:
@@ -624,12 +592,14 @@ class RequestHandler(View):
                     self._send_error_json(str(exc), 404)
         elif path == "/api/devices/probe-all":
             results = mon.probe_all_devices()
-            self._send_json({
-                "success": True,
-                "devices": results,
-                "activeAlerts": mon.get_active_alerts(),
-                "inventory": mon.get_inventory(),
-            })
+            self._send_json(
+                {
+                    "success": True,
+                    "devices": results,
+                    "activeAlerts": mon.get_active_alerts(),
+                    "inventory": mon.get_inventory(),
+                }
+            )
             mon.broadcast(
                 "telemetry",
                 {
@@ -644,13 +614,15 @@ class RequestHandler(View):
         elif path == "/api/network/sync-infrastructure":
             sync_res = mon.sync_infrastructure_devices()
             results = mon.probe_all_devices()
-            self._send_json({
-                "success": True,
-                "sync": sync_res,
-                "devices": results,
-                "inventory": mon.get_inventory(),
-                "activeAlerts": mon.get_active_alerts(),
-            })
+            self._send_json(
+                {
+                    "success": True,
+                    "sync": sync_res,
+                    "devices": results,
+                    "inventory": mon.get_inventory(),
+                    "activeAlerts": mon.get_active_alerts(),
+                }
+            )
             mon.broadcast(
                 "telemetry",
                 {
@@ -663,7 +635,7 @@ class RequestHandler(View):
                 },
             )
         elif re.fullmatch(r"/api/devices/[^/]+/probe", path):
-            device_id = _safe_key(path.split("/")[-2])
+            device_id = urllib.parse.unquote(path.split("/")[-2])
             device = next(
                 (item for item in mon.get_devices() if item["id"] == device_id),
                 None,
@@ -690,7 +662,8 @@ class RequestHandler(View):
             if not self._allow_local_dashboard():
                 return
             result = (
-                mon.block_gateway_device(body) if path.endswith("/block")
+                mon.block_gateway_device(body)
+                if path.endswith("/block")
                 else mon.restore_gateway_device(body.get("ruleId"))
             )
             self._send_json(result)
@@ -742,20 +715,24 @@ class RequestHandler(View):
                 self._send_json({"success": True, "inventory": inventory})
         elif path == "/api/network/inventory/favorite":
             fav = mon.toggle_favorite(str(body.get("asset_key", "")))
-            self._send_json({
-                "success": True,
-                "favorite": fav,
-                "inventory": mon.get_inventory(),
-                "devices": mon._hydrated_devices(),
-            })
+            self._send_json(
+                {
+                    "success": True,
+                    "favorite": fav,
+                    "inventory": mon.get_inventory(),
+                    "devices": mon._hydrated_devices(),
+                }
+            )
         elif path == "/api/network/inventory/archive":
             archived = mon.toggle_archive(str(body.get("asset_key", "")))
-            self._send_json({
-                "success": True,
-                "archived": archived,
-                "inventory": mon.get_inventory(),
-                "devices": mon.get_devices(),
-            })
+            self._send_json(
+                {
+                    "success": True,
+                    "archived": archived,
+                    "inventory": mon.get_inventory(),
+                    "devices": mon.get_devices(),
+                }
+            )
         elif path == "/api/network/inventory/profile":
             res = mon.set_device_profile(str(body.get("mac") or ""), body)
             inventory = mon.get_inventory()
@@ -776,7 +753,9 @@ class RequestHandler(View):
         if path == "/api/gaming/detect":
             if str(body.get("detectionMethod") or "").strip() == ANDROID_APP_DETECTION:
                 raise ValueError("Android app reports use the local Android sensor endpoint")
-            result = mon.record_game_detection(body, include_activity=body.get("includeActivity") is not False)
+            result = mon.record_game_detection(
+                body, include_activity=body.get("includeActivity") is not False
+            )
             self._send_json(result, 201)
         elif path == "/api/gaming/android":
             if self._allow_local_dashboard("Android game reports require a local sensor"):
@@ -792,9 +771,7 @@ class RequestHandler(View):
                 self._send_json(mon.dismiss_game_session(body.get("id", "")))
             else:
                 self._send_json(
-                    mon.mark_game_session_ended_by_ip_game(
-                        body.get("ip", ""), body.get("gameId", "")
-                    )
+                    mon.mark_game_session_ended_by_ip_game(body.get("ip", ""), body.get("gameId", ""))
                 )
         elif path == "/api/gaming/block":
             if not self._allow_local_dashboard():
@@ -837,7 +814,9 @@ class RequestHandler(View):
             return
         player = body.get("player")
         if (
-            not isinstance(player, str) or not player.strip() or len(player) > 128
+            not isinstance(player, str)
+            or not player.strip()
+            or len(player) > 128
             or any(not char.isprintable() for char in player)
         ):
             raise ValueError("A Windows account name is required")
@@ -848,18 +827,27 @@ class RequestHandler(View):
             if signature is None:
                 raise ValueError("Unrecognized game")
             result = mon.mark_game_session_ended_by_ip_game(
-                ip, signature["id"], player=player, include_activity=False,
+                ip,
+                signature["id"],
+                player=player,
+                include_activity=False,
             )
         else:
             process = body.get("process")
             if not isinstance(process, str) or mon._match_game_signature(process=process) is None:
                 raise ValueError("Unrecognized game process")
-            result = mon.record_game_detection({
-                "ip": ip,
-                "process": process,
-                "detectionMethod": MANAGED_PROCESS_DETECTION,
-                "skipAutoPrevent": True,
-            }, player=player, include_activity=False)
+            result = mon.record_game_detection(
+                {
+                    "ip": ip,
+                    "process": process,
+                    "detectionMethod": MANAGED_PROCESS_DETECTION,
+                    "observedAtMs": body.get("observedAtMs"),
+                    "receivedAtMs": body.get("receivedAtMs"),
+                    "skipAutoPrevent": True,
+                },
+                player=player,
+                include_activity=False,
+            )
         mon.note_game_endpoint(ip)
         self._send_json({"success": result["success"]})
 
@@ -878,17 +866,13 @@ class RequestHandler(View):
             elif path == "/actions/favorite":
                 favorite = mon.toggle_favorite(form.get("asset_key", ""))
                 self._redirect(
-                    "Device added to favourites."
-                    if favorite
-                    else "Device removed from favourites.",
+                    "Device added to favourites." if favorite else "Device removed from favourites.",
                     return_to,
                 )
             elif path == "/actions/archive":
                 archived = mon.toggle_archive(form.get("asset_key", ""))
                 self._redirect(
-                    "Device archived."
-                    if archived
-                    else "Device restored from the archive.",
+                    "Device archived." if archived else "Device restored from the archive.",
                     return_to,
                 )
             elif path == "/actions/authorize":
@@ -896,12 +880,14 @@ class RequestHandler(View):
                     raise ValueError("Discovered device not found")
                 self._redirect("Device marked as reviewed.", return_to)
             elif path == "/actions/add-device":
-                mon.add_device({
-                    "name": form.get("name", ""),
-                    "ip": form.get("ip", ""),
-                    "port": form.get("port", 80),
-                    "type": form.get("type", "device"),
-                })
+                mon.add_device(
+                    {
+                        "name": form.get("name", ""),
+                        "ip": form.get("ip", ""),
+                        "port": form.get("port", 80),
+                        "type": form.get("type", "device"),
+                    }
+                )
                 self._redirect("Device added to monitoring.", return_to)
             else:
                 self._send_error_json("Not found", 404)
@@ -920,9 +906,7 @@ class RequestHandler(View):
         if topo_match:
             try:
                 updates = self._json_body()
-                self._send_json(
-                    mon.update_topology_node(_safe_key(topo_match.group(1)), updates)
-                )
+                self._send_json(mon.update_topology_node(urllib.parse.unquote(topo_match.group(1)), updates))
             except ValueError as exc:
                 self._send_error_json(str(exc), 400)
             return
@@ -932,7 +916,7 @@ class RequestHandler(View):
             return
         try:
             updates = self._json_body()
-            updated = mon.update_device(_safe_key(match.group(1)), updates)
+            updated = mon.update_device(urllib.parse.unquote(match.group(1)), updates)
             if updated is None:
                 self._send_error_json("Device not found", 404)
             else:
@@ -952,7 +936,7 @@ class RequestHandler(View):
                 query = urllib.parse.parse_qs(parsed.query)
                 del_mon = query.get("deleteMonitored", ["false"])[0].lower() == "true"
                 self._send_json(
-                    mon.delete_topology_node(_safe_key(topo_node_match.group(1)), del_mon)
+                    mon.delete_topology_node(urllib.parse.unquote(topo_node_match.group(1)), del_mon)
                 )
             except ValueError as exc:
                 self._send_error_json(str(exc), 404)
@@ -960,9 +944,7 @@ class RequestHandler(View):
         topo_link_match = re.fullmatch(r"/api/topology/link/([^/]+)", path)
         if topo_link_match:
             try:
-                self._send_json(
-                    mon.delete_topology_link(_safe_key(topo_link_match.group(1)))
-                )
+                self._send_json(mon.delete_topology_link(urllib.parse.unquote(topo_link_match.group(1))))
             except ValueError as exc:
                 self._send_error_json(str(exc), 404)
             return
@@ -970,7 +952,7 @@ class RequestHandler(View):
         if not match:
             self._send_error_json("Not found", 404)
             return
-        deleted = mon.delete_device(_safe_key(match.group(1)))
+        deleted = mon.delete_device(urllib.parse.unquote(match.group(1)))
         if deleted:
             mon.broadcast(
                 "telemetry",
@@ -995,31 +977,31 @@ class RequestHandler(View):
                 continue
             try:
                 added.append(
-                    mon.add_device({
-                        "name": item.get("suggestedName")
-                        or item.get("name")
-                        or f"Device {item['ip']}",
-                        "ip": item["ip"],
-                        "type": item.get("type") or "device",
-                        "port": item.get("port") or 80,
-                        "location": item.get("location") or "Office",
-                        "critical": bool(item.get("critical", False)),
-                        "mac": item.get("mac", ""),
-                    })
+                    mon.add_device(
+                        {
+                            "name": item.get("suggestedName") or item.get("name") or f"Device {item['ip']}",
+                            "ip": item["ip"],
+                            "type": item.get("type") or "device",
+                            "port": item.get("port") or 80,
+                            "location": item.get("location") or "Office",
+                            "critical": bool(item.get("critical", False)),
+                            "mac": item.get("mac", ""),
+                        }
+                    )
                 )
             except ValueError as exc:
                 errors.append({"ip": item.get("ip"), "error": str(exc)})
         if not added and errors:
-            self._send_json(
-                {"success": False, "count": 0, "devices": [], "errors": errors}, 409
-            )
+            self._send_json({"success": False, "count": 0, "devices": [], "errors": errors}, 409)
             return
-        self._send_json({
-            "success": True,
-            "count": len(added),
-            "devices": added,
-            "errors": errors,
-        })
+        self._send_json(
+            {
+                "success": True,
+                "count": len(added),
+                "devices": added,
+                "errors": errors,
+            }
+        )
 
     def _simulate_port(self, mon: Monitor, body: dict) -> None:
         try:
@@ -1037,23 +1019,24 @@ class RequestHandler(View):
                 raise ValueError("Invalid router port simulation values")
             port = target_router["ports"][index]
             connected = body.get("linkStatus") != "disconnected"
-            port.update({
-                "speed": speed,
-                "speedText": f"{speed} Mbps" if connected else "Unavailable",
-                "duplex": str(body.get("duplex") or "Unknown"),
-                "linkStatus": "connected" if connected else "disconnected",
-                "status": (
-                    "disconnected"
-                    if not connected
-                    else (
-                        "warning"
-                        if speed < 1000
-                        or "half" in str(body.get("duplex", "")).lower()
-                        else "optimal"
-                    )
-                ),
-                "simulation": True,
-            })
+            port.update(
+                {
+                    "speed": speed,
+                    "speedText": f"{speed} Mbps" if connected else "Unavailable",
+                    "duplex": str(body.get("duplex") or "Unknown"),
+                    "linkStatus": "connected" if connected else "disconnected",
+                    "status": (
+                        "disconnected"
+                        if not connected
+                        else (
+                            "warning"
+                            if speed < 1000 or "half" in str(body.get("duplex", "")).lower()
+                            else "optimal"
+                        )
+                    ),
+                    "simulation": True,
+                }
+            )
             if target_router.get("ip") == mon.router_state.get("ip"):
                 mon.router_state["ports"][index] = dict(port)
         mon.evaluate_router_ports(target_router)
@@ -1074,30 +1057,28 @@ class RequestHandler(View):
             "SIMULATION DRILL: This is a test alert and does not indicate a real network issue.",
             "192.168.0.45" if is_outage else "",
         )
-        alert.update({
-            "isDrill": True,
-            "timestamp": now,
-            "firstSeen": now,
-            "notes": [
-                {
-                    "id": "note-0",
-                    "author": "Drill System",
-                    "text": "Simulation initiated to test alert handling.",
-                    "timestamp": now,
-                }
-            ],
-            "remediation": [
-                "Acknowledge this simulation alert or dismiss it when finished."
-            ],
-        })
+        alert.update(
+            {
+                "isDrill": True,
+                "timestamp": now,
+                "firstSeen": now,
+                "notes": [
+                    {
+                        "id": "note-0",
+                        "author": "Drill System",
+                        "text": "Simulation initiated to test alert handling.",
+                        "timestamp": now,
+                    }
+                ],
+                "remediation": ["Acknowledge this simulation alert or dismiss it when finished."],
+            }
+        )
         mon.active_alerts[key] = alert
         mon.save_alert(alert)
         mon.broadcast("new_alert", alert)
         self._send_json({"success": True, "alert": alert})
 
-    def _alert_action(
-        self, mon: Monitor, key: str, action: str, body: dict
-    ) -> None:
+    def _alert_action(self, mon: Monitor, key: str, action: str, body: dict) -> None:
         alert = mon.active_alerts.get(key)
         if alert is None:
             if action == "dismiss":
@@ -1107,9 +1088,7 @@ class RequestHandler(View):
             return
         if action == "acknowledge":
             alert["status"] = "ACKNOWLEDGED"
-            alert["acknowledgedBy"] = str(
-                body.get("technician") or "Network Administrator"
-            )[:120]
+            alert["acknowledgedBy"] = str(body.get("technician") or "Network Administrator")[:120]
             alert["acknowledgedAt"] = utc_now()
             mon.save_alert(alert)
             self._send_json({"success": True, "alert": alert})
@@ -1155,7 +1134,11 @@ class RequestHandler(View):
                     "alive": router_state.get("reachable", False),
                     "latencyMs": None,
                     "method": "Router Port Check",
-                    "status": "UNKNOWN" if port_unknown else "HEALTHY" if resolved_now else str(port_row.get("status") or "UNKNOWN").upper(),
+                    "status": "UNKNOWN"
+                    if port_unknown
+                    else "HEALTHY"
+                    if resolved_now
+                    else str(port_row.get("status") or "UNKNOWN").upper(),
                     "feedback": (
                         "The router did not report the port's current link state."
                         if port_unknown
@@ -1235,11 +1218,13 @@ class RequestHandler(View):
                 alert["lastProbeResult"] = result
                 alert["lastChecked"] = result["testedAt"]
                 mon.save_alert(alert)
-            self._send_json({
-                "success": True,
-                "alert": alert,
-                "probeResult": result,
-                "resolved": resolved_now,
-            })
+            self._send_json(
+                {
+                    "success": True,
+                    "alert": alert,
+                    "probeResult": result,
+                    "resolved": resolved_now,
+                }
+            )
             if not resolved_now:
                 mon.broadcast("alert_updated", alert)

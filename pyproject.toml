@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vertex-sentry"
+version = "2.2.0"
+description = "Local network operations center, fault-isolation monitor, and real-time LAN activity detector."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = [
+    "Django>=5.2.19,<5.3",
+    "uvicorn>=0.34,<1.0",
+    "websockets>=14.0,<16.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "django-stubs>=5.2,<5.3",
+]
+
+[project.scripts]
+vertex-sentry = "server:main"
+vertex-sentry-sensor = "host_game_sensor:main"
+
+[tool.setuptools.packages.find]
+include = ["pulse_monitor*"]
+
+[tool.pyright]
+venvPath = "."
+venv = ".venv"
+pythonVersion = "3.10"
+typeCheckingMode = "basic"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "B", "UP"]
+ignore = ["E501"]

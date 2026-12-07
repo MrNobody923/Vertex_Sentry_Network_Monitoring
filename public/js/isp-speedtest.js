@@ -1,4 +1,7 @@
-// Pulse Network Monitor — Section 3: ISP Health, Live Animated Speedometer & ISP Diagnostics
+/**
+ * Vertex Sentry — isp-speedtest.js
+ * Cloudflare multi-stream bandwidth benchmarks and live WAN interface throughput.
+ */
 
 let speedTestInProgress = false;
 let speedTestRequestPending = false;

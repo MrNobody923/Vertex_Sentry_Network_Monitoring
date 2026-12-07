@@ -8,7 +8,6 @@ game detections to http://127.0.0.1:3000/api/gaming/detect.
 from __future__ import annotations
 
 import argparse
-from collections import deque
 import getpass
 import ipaddress
 import json
@@ -21,26 +20,24 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from collections import deque
 
 from pulse_monitor.config import DATA_DIR, utc_now
-from pulse_monitor.sensor_auth import sensor_token
-from pulse_monitor.game_detector import (
+from pulse_monitor.facebook_detector import (
     FACEBOOK_IDS,
-    GameDetectorMixin,
+    FacebookActivityDetector,
+    list_facebook_browser_windows,
+)
+from pulse_monitor.game_detector import (
+    _NETSTAT_GAME_PORTS,
     MONITOR_ONLY_IDS,
     NO_DNS_SINKHOLE_IDS,
-    _NETSTAT_GAME_PORTS,
+    GameDetectorMixin,
     host_game_processes,
-    list_facebook_browser_windows,
     list_windows_processes,
 )
-from pulse_monitor.wireshark_capture import (
-    WiresharkCaptureEngine,
-    _DPI_STREAM_LOCK,
-    _FB_RESOLVED_FLOW_IPS,
-    _extract_dns_answer_ipv4s,
-)
-
+from pulse_monitor.sensor_auth import sensor_token
+from pulse_monitor.wireshark_capture import WiresharkCaptureEngine
 
 _TRANSIENT_WIN_SOCK_ERRORS = frozenset({10035, 10040, 10052, 10053, 10054})
 
@@ -55,7 +52,9 @@ def _disable_windows_udp_connreset(sock: socket.socket) -> None:
 
 
 def _is_transient_sock_error(exc: OSError) -> bool:
-    if isinstance(exc, (socket.timeout, TimeoutError, ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+    if isinstance(
+        exc, (socket.timeout, TimeoutError, ConnectionResetError, ConnectionAbortedError, BrokenPipeError)
+    ):
         return True
     return getattr(exc, "winerror", None) in _TRANSIENT_WIN_SOCK_ERRORS
 
@@ -150,9 +149,7 @@ def _cap_dns_response_ttl(raw_resp: bytes, max_ttl: int = 12) -> bytes:
     return bytes(out) if changed else raw_resp
 
 
-def _detect_local_lan_ip(
-    upstream_dns: str = "192.168.0.1", fallback: str = ""
-) -> str:
+def _detect_local_lan_ip(upstream_dns: str = "192.168.0.1", fallback: str = "") -> str:
     for probe_target in (upstream_dns or "192.168.0.1", "1.1.1.1"):
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -190,13 +187,12 @@ class HostGameSensor:
         detect_processes: bool = True,
         endpoint_player: str = "",
         endpoint_token: str = "",
+        direct_monitor=None,
     ) -> None:
+        self._direct_monitor = direct_monitor
+        self._last_hb_broadcast_sig: tuple | None = None
         self._auto_dns_host = not dns_host or dns_host.strip().lower() == "auto"
-        self.dns_host = (
-            _detect_local_lan_ip(upstream_dns)
-            if self._auto_dns_host
-            else dns_host.strip()
-        )
+        self.dns_host = _detect_local_lan_ip(upstream_dns) if self._auto_dns_host else dns_host.strip()
         self.hotspot_ip = _detect_hotspot_ip()
         self.dns_port = dns_port
         self.syslog_port = syslog_port
@@ -242,6 +238,8 @@ class HostGameSensor:
         self._stop = threading.Event()
 
     def _is_blocked(self, client_ip: str, game_id: str) -> dict | None:
+        if self._is_exempt_client(client_ip):
+            return None
         with self._lock:
             blocks = list(self._active_blocks)
         for rule in blocks:
@@ -253,6 +251,21 @@ class HostGameSensor:
             ):
                 return rule
         return None
+
+    def _is_exempt_client(self, client_ip: str) -> bool:
+        if not client_ip:
+            return False
+        if self._direct_monitor is not None and hasattr(self._direct_monitor, "_is_exempt_boss_device"):
+            try:
+                ctx = self._direct_monitor._resolve_game_client_context(client_ip)
+                return bool(
+                    self._direct_monitor._is_exempt_boss_device(
+                        client_ip, ctx.get("mac", ""), ctx.get("deviceName", "")
+                    )
+                )
+            except Exception:
+                pass
+        return client_ip == "192.168.0.225"
 
     def _ensure_wireshark_engine(self) -> WiresharkCaptureEngine:
         if self._wireshark_engine is None:
@@ -283,7 +296,45 @@ class HostGameSensor:
         game_id = str(payload.get("gameId") or "").strip()
         if not client_ip or not game_id:
             return
-        if self._should_report(client_ip, game_id, cooldown=3.5):
+        proto = str(payload.get("protocol") or "").upper()
+        # Prevent duplicate DNS race: packets addressed directly to our own Live DNS forwarder
+        # (`dstIp == dns_host` without TZSP `reporterIp`) are already processed by `_process_dns_query`.
+        if (
+            proto == "DNS"
+            and self._dns_forwarding_enabled
+            and not payload.get("reporterIp")
+            and str(payload.get("dstIp") or "") in {self.dns_host, self.hotspot_ip}
+        ):
+            return
+        if game_id in FACEBOOK_IDS:
+            is_self_client = client_ip in {self.dns_host, self.hotspot_ip, "127.0.0.1", "::1"}
+            dom = str(payload.get("domain") or "").strip()
+            # Ignore DNS wire packets from `self.dns_host` (it forwards DNS for LAN clients),
+            # while allowing genuine local QUIC/TLS SNI handshakes on `self.dns_host`!
+            if is_self_client and proto == "DNS":
+                return
+            if dom:
+                if proto in {"QUIC SNI", "TLS SNI"}:
+                    if FacebookActivityDetector.should_suppress_for_messenger(
+                        client_ip, dom, {"id": game_id}, ttl_sec=25.0
+                    ):
+                        return
+                    if dom == "gateway.facebook.com" and is_self_client:
+                        return
+                else:
+                    confirmed, confirmed_dom = FacebookActivityDetector.confirm_live_network_signal(
+                        client_ip, dom, {"id": game_id, "name": payload.get("gameName") or game_id}
+                    )
+                    if confirmed is None:
+                        return
+                    if FacebookActivityDetector.pop_retracted_web_for_app(client_ip):
+                        threading.Thread(
+                            target=self._retract_false_detection, args=(client_ip, "facebook_web"), daemon=True
+                        ).start()
+                    game_id = confirmed["id"]
+                    payload = {**payload, "gameId": game_id, "domain": confirmed_dom}
+        report_cooldown = 15.0 if game_id in FACEBOOK_IDS else 3.5
+        if self._should_report(client_ip, game_id, cooldown=report_cooldown):
             print(
                 f"[host-sensor] {payload.get('detectionMethod', 'Wireshark')} {client_ip} -> "
                 f"{payload.get('matchedIndicator') or game_id}",
@@ -292,6 +343,7 @@ class HostGameSensor:
             self._submit_live_detection(payload)
 
     def _submit_live_detection(self, payload: dict) -> None:
+        payload = {**payload, "observedAtMs": time.time_ns() // 1_000_000}
         if not self._report_slots.acquire(blocking=False):
             return
 
@@ -315,11 +367,15 @@ class HostGameSensor:
         policy = payload.get("policy")
         ws_cfg = payload.get("wireshark")
         with self._lock:
-            if not self._network_changes_enabled or not (isinstance(policy, dict) and policy.get("restrictionsEnabled") is True):
+            if not self._network_changes_enabled or not (
+                isinstance(policy, dict) and policy.get("restrictionsEnabled") is True
+            ):
                 self._active_blocks = []
                 self._prevention_mode = "alert_only"
             elif isinstance(blocks, list):
-                self._active_blocks = [rule for rule in blocks if isinstance(rule, dict) and not rule.get("controlStatus")]
+                self._active_blocks = [
+                    rule for rule in blocks if isinstance(rule, dict) and not rule.get("controlStatus")
+                ]
                 self._prevention_mode = str(policy.get("preventionMode") or "alert_only").strip().lower()
         if isinstance(ws_cfg, dict) and self._wireshark_engine is not None:
             self._wireshark_engine.configure(
@@ -348,6 +404,28 @@ class HostGameSensor:
                 "dnsClientDomains": {k: list(v) for k, v in self._dns_client_domains.items()},
                 "wireshark": ws_status,
             }
+        if self._direct_monitor is not None:
+            try:
+                res = self._direct_monitor.record_gaming_sensor_heartbeat(hb_payload)
+                self._apply_policy_and_blocks(res)
+                sig = (
+                    hb_payload["dnsQueriesTotal"],
+                    len(hb_payload["dnsClients"]),
+                    int((ws_status or {}).get("packetsMatched") or 0),
+                    int((ws_status or {}).get("packetsCaptured") or 0) // 250,
+                )
+                if sig != self._last_hb_broadcast_sig:
+                    self._last_hb_broadcast_sig = sig
+                    self._direct_monitor.broadcast(
+                        "sensor_status",
+                        {
+                            "sensorStatus": self._direct_monitor._get_gaming_sensor_status(),
+                            "wiresharkStatus": self._direct_monitor.get_wireshark_status(),
+                        },
+                    )
+            except Exception:
+                pass
+            return
         body = json.dumps(hb_payload).encode("utf-8")
         req = urllib.request.Request(
             self.heartbeat_url,
@@ -419,11 +497,20 @@ class HostGameSensor:
             return False
 
     def _post_detection(self, payload: dict) -> bool:
+        observed_at = payload.get("observedAtMs") or time.time_ns() // 1_000_000
         if self._endpoint_player:
             payload = {"ip": payload["ip"], "process": payload["process"], "player": self._endpoint_player}
         else:
             payload = {**payload, "includeActivity": False}
-        return self._post_json(self.api_url, payload)
+        body = {**payload, "observedAtMs": observed_at}
+        if self._direct_monitor is not None and not self._endpoint_player:
+            try:
+                self._direct_monitor.record_game_detection(body, include_activity=False)
+                return True
+            except Exception as exc:
+                print(f"[host-sensor] In-process detection warning: {exc}", flush=True)
+                return False
+        return self._post_json(self.api_url, body)
 
     def _authorize_local_request(self, req):
         host = urllib.parse.urlsplit(req.full_url).hostname
@@ -432,11 +519,36 @@ class HostGameSensor:
             if token:
                 req.add_unredirected_header("Authorization", f"Bearer {token}")
 
+    def _retract_false_detection(self, client_ip: str, game_id: str) -> None:
+        with self._lock:
+            self._recent_hits.pop((client_ip, game_id), None)
+        if self._direct_monitor is not None and hasattr(self._direct_monitor, "retract_active_game_session"):
+            try:
+                self._direct_monitor.retract_active_game_session(client_ip, game_id)
+                return
+            except Exception:
+                pass
+        self._post_dismiss(client_ip, game_id)
+
     def _post_dismiss(self, client_ip: str, game_id: str) -> bool:
+        if self._direct_monitor is not None and not self._endpoint_player:
+            try:
+                self._direct_monitor.mark_game_session_ended_by_ip_game(
+                    client_ip, game_id, include_activity=False
+                )
+                return True
+            except Exception:
+                return False
         if self._endpoint_player:
-            return self._post_json(self.api_url, {
-                "ip": client_ip, "gameId": game_id, "player": self._endpoint_player, "ended": True,
-            })
+            return self._post_json(
+                self.api_url,
+                {
+                    "ip": client_ip,
+                    "gameId": game_id,
+                    "player": self._endpoint_player,
+                    "ended": True,
+                },
+            )
         return self._post_json(self.dismiss_url, {"ip": client_ip, "gameId": game_id})
 
     @staticmethod
@@ -448,13 +560,17 @@ class HostGameSensor:
         if self.dns_host and not self._endpoint_player:
             fb_tabs = list_facebook_browser_windows()
             if fb_tabs:
-                current.setdefault((self.dns_host, "facebook_web"), {
-                    "ip": self.dns_host,
-                    "gameId": "facebook_web",
-                    "domain": "www.facebook.com",
-                    "matchedIndicator": f"Browser tab: {fb_tabs[0]}",
-                    "detectionMethod": "Windows Browser Tab",
-                })
+                current.setdefault(
+                    (self.dns_host, "facebook_web"),
+                    {
+                        "ip": self.dns_host,
+                        "gameId": "facebook_web",
+                        "domain": "www.facebook.com",
+                        "matchedIndicator": f"Browser tab: {fb_tabs[0]}",
+                        "detectionMethod": "Windows Browser Tab",
+                    },
+                )
+        observed_at = time.time_ns() // 1_000_000
         last_report = self._last_process_report
         for key in last_report.keys() - current.keys():
             if self._post_dismiss(*key):
@@ -462,7 +578,7 @@ class HostGameSensor:
         for key, payload in current.items():
             now = time.monotonic()
             if key not in last_report or now - last_report[key] >= 6:
-                if self._post_detection(payload):
+                if self._post_detection({**payload, "observedAtMs": observed_at}):
                     last_report[key] = now
 
     def _host_process_loop(self) -> None:
@@ -473,9 +589,13 @@ class HostGameSensor:
                 now = time.monotonic()
                 if self._endpoint_player and now >= next_heartbeat:
                     next_heartbeat = now + 30
-                    self._post_json(self.api_url, {
-                        "ip": self.dns_host, "heartbeat": True,
-                    })
+                    self._post_json(
+                        self.api_url,
+                        {
+                            "ip": self.dns_host,
+                            "heartbeat": True,
+                        },
+                    )
                 self._scan_host_processes(processes)
             self._stop.wait(1)
 
@@ -492,9 +612,7 @@ class HostGameSensor:
         ips = [
             str(d.get("ip") or "").strip()
             for d in devices
-            if isinstance(d, dict)
-            and str(d.get("ip") or "").strip()
-            and not bool(d.get("isMobile"))
+            if isinstance(d, dict) and str(d.get("ip") or "").strip() and not bool(d.get("isMobile"))
         ]
         if not ips:
             return
@@ -535,7 +653,11 @@ class HostGameSensor:
 
     def _enforce_active_blocks(self) -> None:
         with self._lock:
-            blocks = [r for r in self._active_blocks if r.get("scope") != "device_throttle" and not r.get("cutRouters")]
+            blocks = [
+                r
+                for r in self._active_blocks
+                if r.get("scope") != "device_throttle" and not r.get("cutRouters")
+            ]
         if not blocks:
             self._flushed_rule_ids.clear()
             return
@@ -569,7 +691,11 @@ class HostGameSensor:
                     if not proc_name or proc_name.lower() in killed_procs:
                         continue
                     sig = GameDetectorMixin._match_game_signature(process=proc_name)
-                    if sig and sig["id"] not in MONITOR_ONLY_IDS and self._is_blocked(self.dns_host, sig["id"]):
+                    if (
+                        sig
+                        and sig["id"] not in MONITOR_ONLY_IDS
+                        and self._is_blocked(self.dns_host, sig["id"])
+                    ):
                         killed_procs.add(proc_name.lower())
                         subprocess.run(
                             ["taskkill", "/F", "/IM", proc_name],
@@ -630,30 +756,6 @@ class HostGameSensor:
                 continue
             if r_addr.is_private or r_addr.is_loopback or r_addr.is_link_local or r_addr.is_multicast:
                 continue
-            if remote_port in (443, 8443):
-                now_m = time.monotonic()
-                fb_match = None
-                with _DPI_STREAM_LOCK:
-                    fb_entry = _FB_RESOLVED_FLOW_IPS.get((self.dns_host, remote_ip))
-                    if fb_entry is not None and (now_m - fb_entry[0]) <= 300.0:
-                        fb_match = (fb_entry[1], fb_entry[2], fb_entry[3])
-                        _FB_RESOLVED_FLOW_IPS[(self.dns_host, remote_ip)] = (
-                            now_m,
-                            fb_entry[1],
-                            fb_entry[2],
-                            fb_entry[3],
-                            fb_entry[4],
-                        )
-                if fb_match is not None and not self._is_blocked(self.dns_host, fb_match[0]):
-                    if self._should_report(self.dns_host, fb_match[0], cooldown=4.0):
-                        self._post_detection({
-                            "ip": self.dns_host,
-                            "gameId": fb_match[0],
-                            "domain": fb_match[2],
-                            "matchedIndicator": f"Active {proto} ({fb_match[2]})",
-                            "detectionMethod": f"Active {proto} Connection (netstat)",
-                        })
-                continue
             if proto != "TCP" or remote_port not in _NETSTAT_GAME_PORTS:
                 continue
             sig = GameDetectorMixin._match_game_signature(port=remote_port)
@@ -664,13 +766,15 @@ class HostGameSensor:
                     f"[host-sensor] Outbound {parts[1]} -> {parts[2]} [{sig['name']}]",
                     flush=True,
                 )
-                self._post_detection({
-                    "ip": self.dns_host,
-                    "gameId": sig["id"],
-                    "port": remote_port,
-                    "matchedIndicator": f"TCP -> {parts[2]}",
-                    "detectionMethod": "Auto Outbound Game Connection (netstat)",
-                })
+                self._post_detection(
+                    {
+                        "ip": self.dns_host,
+                        "gameId": sig["id"],
+                        "port": remote_port,
+                        "matchedIndicator": f"TCP -> {parts[2]}",
+                        "detectionMethod": "Auto Outbound Game Connection (netstat)",
+                    }
+                )
 
     def _auto_detect_loop(self) -> None:
         last_lan_sweep = float("-inf")
@@ -708,23 +812,57 @@ class HostGameSensor:
             prev_mode = self._prevention_mode
 
         sig = None
+        report_domain = qname
+        is_messenger_q = False
+        is_fb_related_q = False
         if qname:
-            if (self._network_changes_enabled or self._dns_forwarding_enabled) and GameDetectorMixin._is_doh_canary_domain(qname):
+            if (
+                self._network_changes_enabled or self._dns_forwarding_enabled
+            ) and GameDetectorMixin._is_doh_canary_domain(qname):
                 return GameDetectorMixin._build_dns_nxdomain_reply(raw)
 
-            sig = GameDetectorMixin._match_game_signature(domain=qname)
-            if GameDetectorMixin.should_suppress_for_messenger(client_ip, qname, sig):
+            raw_sig = GameDetectorMixin._match_game_signature(domain=qname)
+            is_messenger_q = FacebookActivityDetector.is_messenger_domain(qname)
+            is_fb_related_q = (
+                is_messenger_q
+                or FacebookActivityDetector.is_feed_asset_domain(qname)
+                or (raw_sig is not None and raw_sig["id"] in FACEBOOK_IDS)
+            )
+            is_self_client = client_ip in {self.dns_host, self.hotspot_ip, "127.0.0.1", "::1"}
+            if is_self_client and raw_sig is not None and raw_sig["id"] in FACEBOOK_IDS and sys.platform == "win32":
                 sig = None
+            elif not is_self_client:
+                if is_messenger_q:
+                    retract_gid = FacebookActivityDetector.record_messenger_and_check_retract(client_ip, qname)
+                    if retract_gid:
+                        threading.Thread(
+                            target=self._retract_false_detection, args=(client_ip, retract_gid), daemon=True
+                        ).start()
+                    sig = None
+                else:
+                    sig, report_domain = FacebookActivityDetector.confirm_live_network_signal(
+                        client_ip, qname, raw_sig
+                    )
+                    if sig is not None and FacebookActivityDetector.pop_retracted_web_for_app(client_ip):
+                        threading.Thread(
+                            target=self._retract_false_detection, args=(client_ip, "facebook_web"), daemon=True
+                        ).start()
+            elif GameDetectorMixin.should_suppress_for_messenger(client_ip, qname, raw_sig):
+                sig = None
+            else:
+                sig = raw_sig
             if client_ip not in {self.dns_host, self.hotspot_ip, "127.0.0.1", "::1"}:
                 with self._lock:
                     prev_q = self._recent_dns_queries[-1] if self._recent_dns_queries else None
                     if not prev_q or prev_q.get("ip") != client_ip or prev_q.get("domain") != qname:
-                        self._recent_dns_queries.append({
-                            "timestamp": now_iso,
-                            "ip": client_ip,
-                            "domain": qname,
-                            "gameId": sig["id"] if sig else "",
-                        })
+                        self._recent_dns_queries.append(
+                            {
+                                "timestamp": now_iso,
+                                "ip": client_ip,
+                                "domain": qname,
+                                "gameId": sig["id"] if sig else "",
+                            }
+                        )
                     cdoms = self._dns_client_domains.setdefault(client_ip, [])
                     if qname not in cdoms:
                         cdoms.append(qname)
@@ -734,10 +872,14 @@ class HostGameSensor:
                         oldest_cip = next(iter(self._dns_client_domains))
                         if oldest_cip != client_ip:
                             self._dns_client_domains.pop(oldest_cip, None)
-            action_rule = GameDetectorMixin._should_sinkhole_query(
-                client_ip, qname, sig, blocks
+            is_exempt_c = sig is not None and self._is_exempt_client(client_ip)
+            action_rule = None if is_exempt_c else GameDetectorMixin._should_sinkhole_query(client_ip, qname, sig, blocks)
+            auto_prevent = (
+                not is_exempt_c
+                and sig is not None
+                and sig["id"] not in NO_DNS_SINKHOLE_IDS
+                and prev_mode in {"auto_block_game", "auto_wifi_cut"}
             )
-            auto_prevent = sig is not None and sig["id"] not in NO_DNS_SINKHOLE_IDS and prev_mode in {"auto_block_game", "auto_wifi_cut"}
 
             if action_rule is not None or auto_prevent:
                 with self._lock:
@@ -748,13 +890,15 @@ class HostGameSensor:
                         f"[host-sensor] REALTIME AUTO-PREVENT {client_ip} -> {qname} [{sig['name']}]",
                         flush=True,
                     )
-                    self._submit_live_detection({
-                        "ip": client_ip,
-                        "gameId": sig["id"],
-                        "domain": qname,
-                        "autoPrevented": True,
-                        "detectionMethod": f"Live DNS Auto-Prevent ({self.dns_host}:{self.dns_port})",
-                    })
+                    self._submit_live_detection(
+                        {
+                            "ip": client_ip,
+                            "gameId": sig["id"],
+                            "domain": qname,
+                            "autoPrevented": True,
+                            "detectionMethod": f"Live DNS Auto-Prevent ({self.dns_host}:{self.dns_port})",
+                        }
+                    )
                 elif self._should_report(client_ip, f"blk-{(sig['id'] if sig else 'wifi')}", cooldown=15.0):
                     print(
                         f"[host-sensor] BLOCKED DNS {client_ip} -> {qname} (0.0.0.0 sinkhole)",
@@ -762,21 +906,28 @@ class HostGameSensor:
                     )
                 return sink
 
-            if sig:
-                if self._should_report(client_ip, sig["id"], cooldown=2.5):
+            if sig and not is_exempt_c:
+                dns_cooldown = 15.0 if sig["id"] in FACEBOOK_IDS else 2.5
+                if self._should_report(client_ip, sig["id"], cooldown=dns_cooldown):
                     print(
-                        f"[host-sensor] DNS {client_ip} -> {qname} [{sig['name']}]",
+                        f"[host-sensor] DNS {client_ip} -> {report_domain} [{sig['name']}]",
                         flush=True,
                     )
-                    self._submit_live_detection({
-                        "ip": client_ip,
-                        "gameId": sig["id"],
-                        "domain": qname,
-                        "detectionMethod": f"Live DNS ({self.dns_host}:{self.dns_port})",
-                    })
+                    self._submit_live_detection(
+                        {
+                            "ip": client_ip,
+                            "gameId": sig["id"],
+                            "domain": report_domain,
+                            "detectionMethod": f"Live DNS ({self.dns_host}:{self.dns_port})",
+                        }
+                    )
 
-        # Fast in-memory cache for non-game domains (0.05ms response for Messenger/Meta/Office CDNs)
-        cache_key = _extract_cache_key(raw, qname) if (sig is None and not use_tcp) else None
+        # Fast in-memory cache for non-game domains (never cache Messenger/Facebook signals so suppression stays live)
+        cache_key = (
+            _extract_cache_key(raw, qname)
+            if (sig is None and not is_fb_related_q and not use_tcp)
+            else None
+        )
         if cache_key is not None:
             now_mono = time.monotonic()
             with self._lock:
@@ -788,11 +939,15 @@ class HostGameSensor:
                         return raw[:2] + cached_body
                     self._dns_cache.pop(cache_key, None)
 
-        # Loop-safe upstream forwarding: 8.8.8.8 first for EDNS Client Subnet (local PH Meta/Messenger CDN!)
+        # Loop-safe upstream forwarding: query 8.8.8.8 first for EDNS Client Subnet regional CDN resolution.
         if qname and client_ip not in {self.dns_host, self.hotspot_ip, "127.0.0.1"}:
             with self._lock:
                 self._forwarded_dns_domains[qname.lower()] = time.monotonic()
-        is_local_name = (not qname) or ("." not in qname) or qname.endswith((".local", ".lan", ".home", ".internal", ".arpa"))
+        is_local_name = (
+            (not qname)
+            or ("." not in qname)
+            or qname.endswith((".local", ".lan", ".home", ".internal", ".arpa"))
+        )
         upstreams = (
             (self.upstream_dns, "8.8.8.8", "1.1.1.1")
             if is_local_name
@@ -817,26 +972,17 @@ class HostGameSensor:
                         resp = fwd.recv(4096)
                     if len(resp) < 12 or resp[:2] != raw[:2] or not (resp[2] & 0x80):
                         continue
-                    # RFC 1035 / 7766: If UDP reply is truncated (TC=1, e.g. Messenger HTTPS/SVCB records), fetch full over TCP!
+                    # RFC 1035 / 7766: retry over TCP :53 when the UDP response has TC=1 (truncated RRset).
                     if resp[2] & 0x02:
                         tcp_full = _forward_dns_over_tcp(upstream, raw, timeout=1.2)
                         if tcp_full:
                             resp = tcp_full
                 if sig is not None and sig["id"] not in MONITOR_ONLY_IDS:
-                    if sig["id"] in FACEBOOK_IDS:
-                        _, ans_ips = _extract_dns_answer_ipv4s(resp, is_tcp=False)
-                        if ans_ips:
-                            now_m = time.monotonic()
-                            with _DPI_STREAM_LOCK:
-                                for r_ip in ans_ips:
-                                    _FB_RESOLVED_FLOW_IPS[(client_ip, r_ip)] = (
-                                        now_m,
-                                        sig["id"],
-                                        sig["name"],
-                                        qname.lower(),
-                                        now_m,
-                                    )
                     resp = _cap_dns_response_ttl(resp, max_ttl=12)
+                elif is_messenger_q:
+                    resp = _cap_dns_response_ttl(resp, max_ttl=20)
+                elif is_fb_related_q:
+                    resp = _cap_dns_response_ttl(resp, max_ttl=15)
                 elif cache_key is not None and (resp[3] & 0x0F) == 0 and not (resp[2] & 0x02):
                     with self._lock:
                         if len(self._dns_cache) >= 1024:
@@ -912,9 +1058,14 @@ class HostGameSensor:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind((bind_host, self.dns_port))
             sock.settimeout(1.0)
-            print(f"[host-sensor] Live DNS forwarder listening on {bind_host}:{self.dns_port}/udp -> {self.upstream_dns}:53", flush=True)
+            print(
+                f"[host-sensor] Live DNS forwarder listening on {bind_host}:{self.dns_port}/udp -> {self.upstream_dns}:53",
+                flush=True,
+            )
         except OSError as exc:
-            print(f"[host-sensor] DNS UDP listener bind {bind_host}:{self.dns_port} skipped: {exc}", flush=True)
+            print(
+                f"[host-sensor] DNS UDP listener bind {bind_host}:{self.dns_port} skipped: {exc}", flush=True
+            )
             with self._lock:
                 self._bound_dns_udp_ips.discard(bind_host)
                 self._bound_dns_ips.discard(bind_host)
@@ -945,9 +1096,13 @@ class HostGameSensor:
             sock.bind((bind_host, self.dns_port))
             sock.listen(32)
             sock.settimeout(1.0)
-            print(f"[host-sensor] Live DNS TCP listener active on {bind_host}:{self.dns_port}/tcp", flush=True)
+            print(
+                f"[host-sensor] Live DNS TCP listener active on {bind_host}:{self.dns_port}/tcp", flush=True
+            )
         except OSError as exc:
-            print(f"[host-sensor] DNS TCP listener bind {bind_host}:{self.dns_port} skipped: {exc}", flush=True)
+            print(
+                f"[host-sensor] DNS TCP listener bind {bind_host}:{self.dns_port} skipped: {exc}", flush=True
+            )
             with self._lock:
                 self._bound_dns_tcp_ips.discard(bind_host)
             sock.close()
@@ -997,21 +1152,27 @@ class HostGameSensor:
                 if not client_ip or client_ip.startswith("127."):
                     continue
                 valid_sig = (
-                    (game_id == "minecraft" and (b"MCPE;" in data or (len(data) > 20 and b"\x00\xff\xff\x00\xfe\xfe\xfe\xfe" in data)))
-                    or (game_id == "steam" and len(data) >= 8 and data.startswith((b"\xff\xff\xff\xff", b"\x21\x4c\x5f\xa0")))
+                    game_id == "minecraft"
+                    and (b"MCPE;" in data or (len(data) > 20 and b"\x00\xff\xff\x00\xfe\xfe\xfe\xfe" in data))
+                ) or (
+                    game_id == "steam"
+                    and len(data) >= 8
+                    and data.startswith((b"\xff\xff\xff\xff", b"\x21\x4c\x5f\xa0"))
                 )
                 if valid_sig and self._should_report(client_ip, game_id, cooldown=5.0):
                     print(
                         f"[host-sensor] LAN Broadcast {client_ip}:{port} -> [{label}]",
                         flush=True,
                     )
-                    self._submit_live_detection({
-                        "ip": client_ip,
-                        "gameId": game_id,
-                        "port": port,
-                        "matchedIndicator": f"UDP Broadcast :{port} ({label})",
-                        "detectionMethod": "Real-Time LAN Broadcast Listener",
-                    })
+                    self._submit_live_detection(
+                        {
+                            "ip": client_ip,
+                            "gameId": game_id,
+                            "port": port,
+                            "matchedIndicator": f"UDP Broadcast :{port} ({label})",
+                            "detectionMethod": "Real-Time LAN Broadcast Listener",
+                        }
+                    )
         finally:
             sock.close()
 
@@ -1022,7 +1183,9 @@ class HostGameSensor:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind(("0.0.0.0", self.syslog_port))
             sock.settimeout(1.0)
-            print(f"[host-sensor] Router Syslog listener active on 0.0.0.0:{self.syslog_port}/udp", flush=True)
+            print(
+                f"[host-sensor] Router Syslog listener active on 0.0.0.0:{self.syslog_port}/udp", flush=True
+            )
         except OSError as exc:
             print(f"[host-sensor] Syslog listener bind 0.0.0.0:{self.syslog_port} skipped: {exc}", flush=True)
             sock.close()
@@ -1065,14 +1228,16 @@ class HostGameSensor:
                         f"[host-sensor] Syslog {client_ip} (via {sender_ip}) -> {matched_domain or matched_port} [{sig['name']}]",
                         flush=True,
                     )
-                    self._submit_live_detection({
-                        "ip": client_ip,
-                        "reporterIp": sender_ip,
-                        "gameId": sig["id"],
-                        "domain": matched_domain,
-                        "port": matched_port,
-                        "detectionMethod": f"Router Syslog (UDP {self.syslog_port})",
-                    })
+                    self._submit_live_detection(
+                        {
+                            "ip": client_ip,
+                            "reporterIp": sender_ip,
+                            "gameId": sig["id"],
+                            "domain": matched_domain,
+                            "port": matched_port,
+                            "detectionMethod": f"Router Syslog (UDP {self.syslog_port})",
+                        }
+                    )
         finally:
             sock.close()
 
@@ -1106,10 +1271,14 @@ class HostGameSensor:
             threading.Thread(target=self._sync_blocks_loop, daemon=True),
             threading.Thread(target=self._auto_detect_loop, daemon=True),
             threading.Thread(
-                target=self._run_broadcast_game_listener, args=(19132, "minecraft", "Minecraft LAN"), daemon=True
+                target=self._run_broadcast_game_listener,
+                args=(19132, "minecraft", "Minecraft LAN"),
+                daemon=True,
             ),
             threading.Thread(
-                target=self._run_broadcast_game_listener, args=(27036, "steam", "Steam Discovery"), daemon=True
+                target=self._run_broadcast_game_listener,
+                args=(27036, "steam", "Steam Discovery"),
+                daemon=True,
             ),
         ]
         for t in threads:
@@ -1135,13 +1304,25 @@ class HostGameSensor:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Host DNS & Syslog Game Sensor for Pulse Network Monitor")
-    parser.add_argument("--dns-host", default="auto", help="Host LAN IP to bind UDP/TCP port 53 (default: auto)")
+    parser.add_argument(
+        "--dns-host", default="auto", help="Host LAN IP to bind UDP/TCP port 53 (default: auto)"
+    )
     parser.add_argument("--dns-port", type=int, default=53, help="Host DNS UDP/TCP port (default: 53)")
     parser.add_argument("--syslog-port", type=int, default=514, help="Host Syslog UDP port (default: 514)")
-    parser.add_argument("--upstream-dns", default="192.168.0.1", help="Upstream DNS server (default: 192.168.0.1)")
-    parser.add_argument("--api-url", default="http://127.0.0.1:3000/api/gaming/detect", help="Monitor API endpoint")
-    parser.add_argument("--no-process-detection", action="store_true", help="Use when server.py already runs on this Windows host")
-    parser.add_argument("--process-only", action="store_true", help="Report this Windows sign-in session to a central monitor")
+    parser.add_argument(
+        "--upstream-dns", default="192.168.0.1", help="Upstream DNS server (default: 192.168.0.1)"
+    )
+    parser.add_argument(
+        "--api-url", default="http://127.0.0.1:3000/api/gaming/detect", help="Monitor API endpoint"
+    )
+    parser.add_argument(
+        "--no-process-detection",
+        action="store_true",
+        help="Use when server.py already runs on this Windows host",
+    )
+    parser.add_argument(
+        "--process-only", action="store_true", help="Report this Windows sign-in session to a central monitor"
+    )
     args = parser.parse_args()
 
     if args.process_only:
@@ -1151,7 +1332,11 @@ def main() -> int:
         endpoint = urllib.parse.urlsplit(args.api_url)
         if not token:
             parser.error("Set PULSE_GAME_ENDPOINT_TOKEN to the central monitor's enrollment token")
-        if endpoint.scheme not in {"http", "https"} or not endpoint.hostname or endpoint.path.rstrip("/") != "/api/gaming/endpoint":
+        if (
+            endpoint.scheme not in {"http", "https"}
+            or not endpoint.hostname
+            or endpoint.path.rstrip("/") != "/api/gaming/endpoint"
+        ):
             parser.error("Set --api-url to the central monitor's /api/gaming/endpoint URL")
         account = getpass.getuser()
         domain = os.environ.get("USERDOMAIN")
@@ -1161,7 +1346,10 @@ def main() -> int:
             endpoint_player=f"{domain}\\{account}" if domain else account,
             endpoint_token=token,
         )
-        print(f"[game-endpoint] Watching this Windows sign-in session; reports go to {endpoint.hostname}", flush=True)
+        print(
+            f"[game-endpoint] Watching this Windows sign-in session; reports go to {endpoint.hostname}",
+            flush=True,
+        )
         try:
             sensor._host_process_loop()
         except KeyboardInterrupt:
@@ -1182,4 +1370,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-

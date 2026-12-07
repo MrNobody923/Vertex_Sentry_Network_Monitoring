@@ -11,6 +11,7 @@ if TYPE_CHECKING:
 
 
 REFRESH_SECONDS = 15
+DEVICE_FILTERS = {"all", "connected", "favorites", "new", "down", "offline", "disconnected", "archived"}
 
 PAGE_STYLE = """
 :root{color-scheme:dark;--bg:#0b1120;--panel:#111a2b;--panel2:#0e1728;--line:#223149;--text:#e7edf7;--muted:#91a0b7;--cyan:#32c5dc;--green:#32c48d;--red:#f16b75;--amber:#f2b84b}
@@ -64,7 +65,9 @@ def dashboard_rows(snapshot: dict) -> list[dict]:
     inventory_by_ip: dict[str, dict] = {}
     for item in snapshot["networkInventory"]:
         ip = item.get("ip")
-        if ip and (ip not in inventory_by_ip or (item.get("isOnline") and not inventory_by_ip[ip].get("isOnline"))):
+        if ip and (
+            ip not in inventory_by_ip or (item.get("isOnline") and not inventory_by_ip[ip].get("isOnline"))
+        ):
             inventory_by_ip[ip] = item
     rows = []
     merged_macs = set()
@@ -77,49 +80,54 @@ def dashboard_rows(snapshot: dict) -> list[dict]:
             merged_macs.add(asset["mac"])
         mac = device.get("mac") or asset.get("mac", "")
         asset_key = f"mac:{mac}" if mac else f"ip:{ip}"
-        rows.append({
-            "name": device["name"],
-            "ip": ip,
-            "mac": asset.get("observedMac", asset.get("mac", "")),
-            "vendor": asset.get("vendor", device.get("type", "Monitored device")),
-            "status": device.get("status", "unknown"),
-            "monitored": True,
-            "online": device["directlyReachable"] if isinstance(device.get("directlyReachable"), bool)
-            else device.get("status") in {"online", "warning"},
-            "favorite": bool(device.get("favorite") or asset.get("favorite")),
-            "archived": bool(device.get("archived") or asset.get("archived")),
-            "favorite_key": (
-                (device.get("favoriteKey") if device.get("favorite") else None)
-                or (asset.get("favoriteKey") if asset.get("favorite") else None)
-                or asset_key
-            ),
-            "asset_key": asset_key,
-            "authorized": True,
-            "is_new": False,
-            "first_seen": asset.get("firstSeen", ""),
-            "last_seen": asset.get("lastSeen") or device.get("lastChecked", ""),
-        })
+        rows.append(
+            {
+                "name": device["name"],
+                "ip": ip,
+                "mac": asset.get("observedMac", asset.get("mac", "")),
+                "vendor": asset.get("vendor", device.get("type", "Monitored device")),
+                "status": device.get("status", "unknown"),
+                "monitored": True,
+                "online": device["directlyReachable"]
+                if isinstance(device.get("directlyReachable"), bool)
+                else device.get("status") in {"online", "warning"},
+                "favorite": bool(device.get("favorite") or asset.get("favorite")),
+                "archived": bool(device.get("archived") or asset.get("archived")),
+                "favorite_key": (
+                    (device.get("favoriteKey") if device.get("favorite") else None)
+                    or (asset.get("favoriteKey") if asset.get("favorite") else None)
+                    or asset_key
+                ),
+                "asset_key": asset_key,
+                "authorized": True,
+                "is_new": False,
+                "first_seen": asset.get("firstSeen", ""),
+                "last_seen": asset.get("lastSeen") or device.get("lastChecked", ""),
+            }
+        )
     for asset in snapshot["networkInventory"]:
         if asset.get("mac") in merged_macs:
             continue
         asset_key = f"mac:{asset['mac']}" if asset.get("mac") else f"ip:{asset['ip']}"
-        rows.append({
-            "name": asset.get("name") or asset["ip"],
-            "ip": asset["ip"],
-            "mac": asset.get("observedMac", asset.get("mac", "")),
-            "vendor": asset.get("vendor") or "LAN Client",
-            "status": "online" if asset.get("isOnline") else "offline",
-            "online": bool(asset.get("isOnline")),
-            "monitored": False,
-            "favorite": bool(asset.get("favorite")),
-            "favorite_key": asset.get("favoriteKey") or asset_key,
-            "asset_key": asset_key,
-            "authorized": bool(asset.get("authorized")),
-            "archived": bool(asset.get("archived")),
-            "is_new": not asset.get("authorized") and not asset.get("reviewIgnored"),
-            "first_seen": asset.get("firstSeen", ""),
-            "last_seen": asset.get("lastSeen", ""),
-        })
+        rows.append(
+            {
+                "name": asset.get("name") or asset["ip"],
+                "ip": asset["ip"],
+                "mac": asset.get("observedMac", asset.get("mac", "")),
+                "vendor": asset.get("vendor") or "LAN Client",
+                "status": "online" if asset.get("isOnline") else "offline",
+                "online": bool(asset.get("isOnline")),
+                "monitored": False,
+                "favorite": bool(asset.get("favorite")),
+                "favorite_key": asset.get("favoriteKey") or asset_key,
+                "asset_key": asset_key,
+                "authorized": bool(asset.get("authorized")),
+                "archived": bool(asset.get("archived")),
+                "is_new": not asset.get("authorized") and not asset.get("reviewIgnored"),
+                "first_seen": asset.get("firstSeen", ""),
+                "last_seen": asset.get("lastSeen", ""),
+            }
+        )
     return sorted(
         rows,
         key=lambda row: (
@@ -146,18 +154,12 @@ def render_table(
         rows = [row for row in rows if row["is_new"] and not row["archived"]]
     elif filter_by == "down":
         rows = [
-            row
-            for row in rows
-            if row["monitored"] and row["status"] == "offline" and not row["archived"]
+            row for row in rows if row["monitored"] and row["status"] == "offline" and not row["archived"]
         ]
     elif filter_by == "offline":
         rows = [row for row in rows if row["status"] == "offline" and not row["archived"]]
     elif filter_by == "disconnected":
-        rows = [
-            row
-            for row in rows
-            if not row["monitored"] and not row["online"] and not row["archived"]
-        ]
+        rows = [row for row in rows if not row["monitored"] and not row["online"] and not row["archived"]]
     elif filter_by == "archived":
         rows = [row for row in rows if row["archived"]]
 
@@ -188,11 +190,7 @@ def render_table(
     ]
     for index, row in enumerate(rows, start=1):
         status = row["status"]
-        status_class = (
-            "offline"
-            if status == "offline"
-            else ("online" if status == "online" else "warning")
-        )
+        status_class = "offline" if status == "offline" else ("online" if status == "online" else "warning")
         status_label = {
             "offline": "DOWN" if row["monitored"] else "OFFLINE / DISCONNECTED",
             "online": "CONNECTED",
@@ -205,20 +203,22 @@ def render_table(
         if row["archived"]:
             badges += ' <span class="pill warning">ARCHIVED</span>'
         favorite_class = "star on" if row["favorite"] else "star"
-        csrf_input = f'<input type="hidden" name="csrfmiddlewaretoken" value="{_e(csrf_token)}">' if csrf_token else ""
+        csrf_input = (
+            f'<input type="hidden" name="csrfmiddlewaretoken" value="{_e(csrf_token)}">' if csrf_token else ""
+        )
         output.append(
             "<tr>"
             f'<td class="list-row-num">{index}</td>'
             f'<td><span class="device-name">{_e(row["name"])}</span>'
             f'<span class="sub">{"Monitored equipment" if row["monitored"] else "Discovered LAN / Wi-Fi asset"}</span></td>'
-            f'<td>{_e(row["ip"])}</td><td>{_e(row["mac"] or "—")}</td>'
-            f'<td>{_e(row["vendor"])}</td><td>{badges}</td>'
-            f'<td>{_e(_timestamp(row["last_seen"] or row.get("last_checked")))}</td>'
+            f"<td>{_e(row['ip'])}</td><td>{_e(row['mac'] or '—')}</td>"
+            f"<td>{_e(row['vendor'])}</td><td>{badges}</td>"
+            f"<td>{_e(_timestamp(row['last_seen'] or row.get('last_checked')))}</td>"
             f'<td><form class="inline-form" method="post" action="/actions/favorite">{csrf_input}'
             f'<input type="hidden" name="asset_key" value="{_e(row["favorite_key"])}">'
             f'<input type="hidden" name="return_to" value="{_e(return_to)}">'
             f'<button class="{favorite_class}" title="Toggle favourite" aria-label="Toggle favourite">'
-            f'{"★" if row["favorite"] else "☆"}</button></form></td>'
+            f"{'★' if row['favorite'] else '☆'}</button></form></td>"
         )
         output.append('<td class="actions-cell">')
         if not row["authorized"] and row["mac"]:
@@ -226,7 +226,7 @@ def render_table(
                 f'<form class="inline-form" method="post" action="/actions/authorize">{csrf_input}'
                 f'<input type="hidden" name="mac" value="{_e(row["mac"])}">'
                 f'<input type="hidden" name="return_to" value="{_e(return_to)}">'
-                "<button type=\"submit\">Review</button></form> "
+                '<button type="submit">Review</button></form> '
             )
         else:
             output.append('<span class="muted">—</span> ')
@@ -248,19 +248,19 @@ def render_page(
     filter_by: str = "all",
     csrf_token: str = "",
 ) -> str:
-    csrf_input = f'<input type="hidden" name="csrfmiddlewaretoken" value="{_e(csrf_token)}">' if csrf_token else ""
+    if filter_by not in DEVICE_FILTERS:
+        filter_by = "all"
+    csrf_input = (
+        f'<input type="hidden" name="csrfmiddlewaretoken" value="{_e(csrf_token)}">' if csrf_token else ""
+    )
     snapshot = monitor_instance.snapshot()
     rows = dashboard_rows(snapshot)
     active_rows = [row for row in rows if not row["archived"]]
     archived_rows = [row for row in rows if row["archived"]]
     favorite_count = sum(1 for row in active_rows if row["favorite"])
     connected_count = sum(1 for row in active_rows if row["online"])
-    disconnected_assets = [
-        row for row in active_rows if not row["monitored"] and not row["online"]
-    ]
-    down_count = sum(
-        1 for row in active_rows if row["monitored"] and row["status"] == "offline"
-    )
+    disconnected_assets = [row for row in active_rows if not row["monitored"] and not row["online"]]
+    down_count = sum(1 for row in active_rows if row["monitored"] and row["status"] == "offline")
     offline_count = sum(1 for row in active_rows if row["status"] == "offline")
     new_count = sum(1 for row in active_rows if row["is_new"])
 
@@ -292,7 +292,7 @@ def render_page(
     notice = f'<div class="notice">{_e(message)}</div>' if message else ""
     last_scan = _timestamp(snapshot.get("lastDiscoveryAt"))
     scan_mode = "Daily" if snapshot.get("config", {}).get("backgroundScansEnabled") else "On demand"
-    scan_summary = f'LAN discovery: {scan_mode} · Last completed scan: {_e(last_scan)}'
+    scan_summary = f"LAN discovery: {scan_mode} · Last completed scan: {_e(last_scan)}"
     target_path = "/devices" if path == "/devices" else "/"
     return_to = f"{target_path}?filter={filter_by}"
 
@@ -448,9 +448,7 @@ def render_page(
                     "ip": event.get("ip") or "—",
                     "mac": event.get("mac") or "—",
                     "vendor": event.get("eventType", ""),
-                    "status": (
-                        "warning" if event.get("severity") == "WARNING" else "online"
-                    ),
+                    "status": ("warning" if event.get("severity") == "WARNING" else "online"),
                     "monitored": False,
                     "online": True,
                     "favorite": False,
@@ -471,8 +469,8 @@ def render_page(
                 + "".join(
                     f'<tr><td><span class="device-name">{_e(row["name"])}</span>'
                     f'<span class="sub">{_e(row["message"])}</span></td>'
-                    f'<td>{_e(row["ip"])}</td><td>{_e(row["mac"])}</td>'
-                    f'<td>{_e(row["vendor"])}</td><td>{_e(_timestamp(row["last_seen"]))}</td></tr>'
+                    f"<td>{_e(row['ip'])}</td><td>{_e(row['mac'])}</td>"
+                    f"<td>{_e(row['vendor'])}</td><td>{_e(_timestamp(row['last_seen']))}</td></tr>"
                     for row in event_rows
                 )
                 + "</tbody></table></div>"
@@ -488,7 +486,7 @@ def render_page(
             '<section class="panel"><div class="panel-head"><div><h2>Down monitored devices</h2>'
             '<div class="footnote">Devices appear here after an offline probe result.</div></div>'
             '<a class="button" href="/devices?filter=down">View down devices</a></div>'
-            f'{render_table(rows, "down", return_to, csrf_token)}</section>'
+            f"{render_table(rows, 'down', return_to, csrf_token)}</section>"
         )
         content.append(
             '<section class="panel" id="lan-assets"><div class="panel-head"><div><h2>LAN asset discovery (List View)</h2>'
@@ -506,9 +504,9 @@ def render_page(
         recent_events = snapshot["networkEvents"][:8]
         if recent_events:
             event_markup = "".join(
-                f'<tr><td>{_e(_timestamp(event.get("timestamp")))}</td>'
-                f'<td>{_e(event.get("title"))}</td><td>{_e(event.get("deviceName") or event.get("ip") or "—")}</td>'
-                f'<td>{_e(event.get("severity"))}</td></tr>'
+                f"<tr><td>{_e(_timestamp(event.get('timestamp')))}</td>"
+                f"<td>{_e(event.get('title'))}</td><td>{_e(event.get('deviceName') or event.get('ip') or '—')}</td>"
+                f"<td>{_e(event.get('severity'))}</td></tr>"
                 for event in recent_events
             )
             content.append(
@@ -527,9 +525,8 @@ def render_page(
         f'<style>{PAGE_STYLE}</style></head><body><div class="layout">'
         '<aside class="side"><div class="brand"><img src="/vertex-sentry-192.png" width="36" height="36" alt="">Vertex Sentry</div>'
         '<div class="label">WORKSPACE</div><nav class="nav" aria-label="Main navigation">'
-        f"{nav_html}</nav><div class=\"side-foot\">Python monitoring · refreshing every {REFRESH_SECONDS}s</div></aside>"
+        f'{nav_html}</nav><div class="side-foot">Python monitoring · refreshing every {REFRESH_SECONDS}s</div></aside>'
         '<div class="workspace"><header class="top"><div class="top-title">Network operations</div>'
         '<span class="live">● MONITORING</span></header><main>'
-        f'{"".join(content)}</main></div></div></body></html>'
+        f"{''.join(content)}</main></div></div></body></html>"
     )
-
