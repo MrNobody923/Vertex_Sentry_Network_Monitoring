@@ -956,7 +956,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   const settings = document.getElementById('headerSettings');
   document.addEventListener('click', event => {
-    if (settings && settings.open && (!settings.contains(event.target) || event.target.closest('#btnRouterConfig'))) settings.open = false;
+    if (settings && settings.open && (!settings.contains(event.target) || event.target.closest('#btnRouterConfig, #btnWizard, #btnWallMode'))) settings.open = false;
   });
   document.addEventListener('keydown', event => {
     if (event.defaultPrevented) return;

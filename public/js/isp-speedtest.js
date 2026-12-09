@@ -666,7 +666,7 @@ async function runSpeedTestNow() {
     setActiveSpeedCard(null);
     if (btn) {
       btn.disabled = appState.isp?.speedTestsEnabled !== true || appState.isp?.speedTestRunning === true;
-      btn.textContent = '⚡ Test Internet Speed Now';
+      btn.textContent = 'Test Internet Speed Now';
     }
     renderIspSection();
   }

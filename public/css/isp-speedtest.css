@@ -65,7 +65,7 @@
 }
 
 .score-label {
-  font-size: 0.65rem;
+  font-size: 0.78rem;
   color: var(--text-dim);
   letter-spacing: 0.06em;
   font-weight: 700;
@@ -74,7 +74,7 @@
 .isp-status-badge {
   padding: 4px 12px;
   border-radius: 999px;
-  font-size: 0.76rem;
+  font-size: 0.78rem;
   font-weight: 800;
   background: var(--status-up-bg);
   color: var(--status-up-text);
@@ -229,7 +229,7 @@
 }
 
 .speed-metric-item span {
-  font-size: 0.76rem;
+  font-size: 0.78rem;
   color: var(--text-dim);
 }
 
@@ -254,7 +254,7 @@
 }
 
 .probes-table th {
-  font-size: 0.73rem;
+  font-size: 0.78rem;
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -430,7 +430,7 @@
 }
 
 .kuma-stat-period {
-  font-size: 0.74rem;
+  font-size: 0.78rem;
   color: var(--text-dim);
   margin-top: 1px;
   margin-bottom: 8px;
@@ -465,7 +465,7 @@
 }
 
 .kuma-speed-sub {
-  font-size: 0.7rem;
+  font-size: 0.78rem;
   color: var(--text-dim);
   font-weight: 600;
   margin-top: 4px;
@@ -581,7 +581,7 @@
   border-radius: 999px;
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
-  font-size: 0.76rem;
+  font-size: 0.78rem;
   font-weight: 600;
   color: var(--text-main);
   cursor: pointer;
@@ -640,7 +640,7 @@
   padding-bottom: 6px;
   margin-bottom: 6px;
   border-bottom: 1px solid var(--border-subtle);
-  font-size: 0.74rem;
+  font-size: 0.78rem;
   font-weight: 700;
   color: var(--text-dim);
 }
@@ -699,7 +699,7 @@
 }
 
 .sla-tip-vals small {
-  font-size: 0.68rem;
+  font-size: 0.78rem;
   color: var(--text-dim);
 }
 
@@ -720,7 +720,7 @@
 
 .sla-tip-sub {
   margin-top: 4px;
-  font-size: 0.72rem;
+  font-size: 0.78rem;
   color: var(--text-muted);
 }
 
@@ -751,7 +751,7 @@
 }
 
 .isp-id-item span {
-  font-size: 0.66rem;
+  font-size: 0.78rem;
   font-weight: 800;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -767,7 +767,7 @@
 }
 
 .isp-id-item small {
-  font-size: 0.7rem;
+  font-size: 0.78rem;
   color: var(--text-dim);
 }
 
@@ -797,7 +797,7 @@
 }
 
 .wan-live-head small {
-  font-size: 0.72rem;
+  font-size: 0.78rem;
   color: var(--text-dim);
 }
 
@@ -828,7 +828,7 @@
 }
 
 .wan-live-readouts span {
-  font-size: 0.66rem;
+  font-size: 0.78rem;
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.06em;

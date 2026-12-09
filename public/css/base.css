@@ -271,7 +271,7 @@ code, pre, .mono {
   height: 18px;
   padding: 0 5px;
   border-radius: 5px;
-  font-size: 0.68rem;
+  font-size: 0.78rem;
   font-weight: 600;
   line-height: 1;
   background: var(--chip-bg);
@@ -456,7 +456,7 @@ code, pre, .mono {
   min-height: 36px;
   border-top: 1px solid var(--border-subtle);
   color: var(--text-dim);
-  font-size: 0.76rem;
+  font-size: 0.78rem;
 }
 
 .telemetry-state {
@@ -498,7 +498,7 @@ code, pre, .mono {
   color: var(--text-dim);
   border: 1px solid var(--border-subtle);
   border-radius: 4px;
-  font-size: 0.68rem;
+  font-size: 0.78rem;
 }
 
 .header-settings { position: relative; }
@@ -589,7 +589,7 @@ code, pre, .mono {
 .device-connection-link:hover { text-decoration: underline; }
 .device-connection-data { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
 .device-connection-data div { padding: 9px 11px; border-radius: var(--radius-sm); background: var(--box-inner-bg); }
-.device-connection-data dt { color: var(--text-dim); font-size: 0.75rem; }
+.device-connection-data dt { color: var(--text-dim); font-size: 0.78rem; }
 .device-connection-data dd { margin-top: 2px; font-size: 0.83rem; overflow-wrap: anywhere; }
 .device-connection-feedback { color: var(--text-muted); font-size: 0.82rem; min-height: 2.4em; }
 .device-connection-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
@@ -727,7 +727,7 @@ code, pre, .mono {
 
 .btn-xs {
   padding: 4px 9px;
-  font-size: 0.73rem;
+  font-size: 0.78rem;
   border-radius: 5px;
 }
 
@@ -832,7 +832,7 @@ code, pre, .mono {
   gap: 5px;
   padding: 3px 10px;
   border-radius: 999px;
-  font-size: 0.73rem;
+  font-size: 0.78rem;
   font-weight: 800;
   letter-spacing: 0.03em;
 }
@@ -867,7 +867,7 @@ code, pre, .mono {
   align-items: center;
   padding: 3px 10px;
   border-radius: 999px;
-  font-size: 0.73rem;
+  font-size: 0.78rem;
   font-weight: 700;
   background: var(--status-info-bg);
   color: var(--status-info-text);
@@ -875,7 +875,7 @@ code, pre, .mono {
 }
 
 .alert-live-ticker {
-  font-size: 0.72rem;
+  font-size: 0.78rem;
   font-weight: 700;
   color: var(--accent-green);
   letter-spacing: 0.05em;
@@ -883,7 +883,7 @@ code, pre, .mono {
 
 .mono-chip {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 0.77rem;
+  font-size: 0.78rem;
   padding: 3px 8px;
   border-radius: 6px;
   background: var(--chip-bg);
@@ -999,6 +999,6 @@ code, pre, .mono {
   gap: 12px;
   padding-top: 12px;
   border-top: 1px solid var(--border-subtle);
-  font-size: 0.76rem;
+  font-size: 0.78rem;
   color: var(--text-dim);
 }

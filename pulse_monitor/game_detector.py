@@ -89,6 +89,12 @@ if TYPE_CHECKING:
     from .engine import Monitor
 
 
+# Riot titles that share Riot's login, store and CDN hosts with the generic "Riot Games" signature.
+_RIOT_GENERIC_ID = "riot_games"
+_RIOT_TITLE_IDS = ("wildrift", "tft", "lol", "valorant")
+_RIOT_TITLE_STICKY_SEC = 30 * 60
+
+
 class GameDetectorMixin:
     """Detects mobile/PC game launches from exact client DNS/syslog/port signals without guessing."""
 
@@ -1115,6 +1121,8 @@ class GameDetectorMixin:
         self.expire_stale_game_sessions()
         now = utc_now()
         policy = self.get_gaming_policy()
+        if game["id"] == _RIOT_GENERIC_ID or game["id"] in _RIOT_TITLE_IDS:
+            game = self._settle_riot_title(client_ip, game)
 
         if not monitor_only and self._match_active_block_rule(client_ip, game["id"]) is not None:
             with self._connect() as db:
@@ -1420,6 +1428,88 @@ class GameDetectorMixin:
             "detection": None if dismissed else entry,
             **({"gameActivity": self.get_game_activity(60)} if include_activity else {}),
         }
+
+    def _settle_riot_title(self, client_ip: str, game: dict) -> dict:
+        """Keep one Riot game per device instead of a generic "Riot Games" row beside the real title.
+
+        Riot titles share login, store and CDN hosts (rgpub.io, pvp.net, riotcdn.net). Generic Riot
+        traffic from a device that was identified as playing a specific title (for example Wild Rift)
+        within the last 30 minutes is filed under that title. When a title is identified while the
+        device has an open generic Riot session, that session is renamed in place, so its start time
+        is kept and the Daily report does not count the same minutes twice.
+        """
+        self = cast("Monitor", self)
+        placeholders = ",".join("?" for _ in _RIOT_TITLE_IDS)
+        if game["id"] == _RIOT_GENERIC_ID:
+            with self._connect() as db:
+                row = db.execute(
+                    f"""SELECT game_id, timestamp FROM game_activity_logs
+                        WHERE ip=? AND game_id IN ({placeholders}) AND is_blocked=0 AND is_dismissed=0
+                        ORDER BY timestamp DESC LIMIT 1""",
+                    (client_ip, *_RIOT_TITLE_IDS),
+                ).fetchone()
+            if row is None:
+                return game
+            try:
+                seen = datetime.fromisoformat(str(row["timestamp"]).replace("Z", "+00:00"))
+            except ValueError:
+                return game
+            if (datetime.now(timezone.utc) - seen).total_seconds() > _RIOT_TITLE_STICKY_SEC:
+                return game
+            return self._match_game_signature(game_id=row["game_id"]) or game
+
+        renamed: list[tuple[str, str]] = []
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            title_open = db.execute(
+                "SELECT 1 FROM game_activity_logs WHERE ip=? AND game_id=? AND is_active=1 LIMIT 1",
+                (client_ip, game["id"]),
+            ).fetchone()
+            if title_open is None:
+                generic_rows = db.execute(
+                    """SELECT id, player FROM game_activity_logs
+                       WHERE ip=? AND game_id=? AND is_active=1 AND is_blocked=0 AND is_dismissed=0""",
+                    (client_ip, _RIOT_GENERIC_ID),
+                ).fetchall()
+                for r in generic_rows:
+                    db.execute(
+                        """UPDATE game_activity_logs SET game_id=?, game_name=?, game_category=?, game_icon=?
+                           WHERE id=?""",
+                        (game["id"], game["name"], game["category"], game["icon"], r["id"]),
+                    )
+                    renamed.append(
+                        (
+                            self._game_alert_key(client_ip, _RIOT_GENERIC_ID, r["player"]),
+                            self._game_alert_key(client_ip, game["id"], r["player"]),
+                        )
+                    )
+        if renamed:
+            generic_name = next(
+                (g["name"] for g in GAME_SIGNATURES if g["id"] == _RIOT_GENERIC_ID), "Riot Games"
+            )
+
+            def _retitle(alert: dict, new_key: str) -> dict:
+                updated = {**alert, "key": new_key, "gameName": game["name"]}
+                updated["errorCode"] = f"GAME_{game['id'].upper()}"
+                for field in ("title", "message"):
+                    if isinstance(updated.get(field), str):
+                        updated[field] = updated[field].replace(generic_name, game["name"])
+                return updated
+
+            with self.lock:
+                changed = False
+                for old_key, new_key in renamed:
+                    alert = self.active_alerts.pop(old_key, None)
+                    if alert is not None:
+                        self.active_alerts[new_key] = _retitle(alert, new_key)
+                        changed = True
+                    for i, cfg_alert in enumerate(self.config.get("alerts", [])):
+                        if cfg_alert.get("key") == old_key:
+                            self.config["alerts"][i] = _retitle(cfg_alert, new_key)
+                            changed = True
+                if changed:
+                    self.save_config()
+        return game
 
     @staticmethod
     def _game_alert_key(ip: str, game_id: str, player: str) -> str:

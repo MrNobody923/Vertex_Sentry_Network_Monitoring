@@ -18,14 +18,15 @@
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
 
   <!-- Modular Stylesheets -->
-  <link rel="stylesheet" href="/css/base.css?v=20261202-dynip">
-  <link rel="stylesheet" href="/css/components.css?v=20261120-coverage">
-  <link rel="stylesheet" href="/css/isp-speedtest.css?v=20261118d">
-  <link rel="stylesheet" href="/css/nmap-scanner.css?v=20261120a">
+  <link rel="stylesheet" href="/css/base.css?v=20261209-read">
+  <link rel="stylesheet" href="/css/components.css?v=20261209-read">
+  <link rel="stylesheet" href="/css/isp-speedtest.css?v=20261209-read">
+  <link rel="stylesheet" href="/css/nmap-scanner.css?v=20261209-read">
   <link rel="stylesheet" href="/css/topology.css?v=20261207-anim">
-  <link rel="stylesheet" href="/css/modals.css?v=20261119a">
-  <link rel="stylesheet" href="/css/activity-daily.css?v=20261209-daily">
-  <link rel="stylesheet" href="/css/futuristic.css?v=20261207-noc2">
+  <link rel="stylesheet" href="/css/modals.css?v=20261209-read">
+  <link rel="stylesheet" href="/css/activity-daily.css?v=20261209-read">
+  <link rel="stylesheet" href="/css/futuristic.css?v=20261209-read">
+  <link rel="stylesheet" href="/css/readability.css?v=20261209-qw">
 </head>
 <body>
   <!-- Dynamic Network IP Startup Loading Screen -->
@@ -197,21 +198,24 @@
           </div>
 
           <div class="header-actions">
-            <a class="btn btn-secondary" href="/devices">Device inventory</a>
-            <button type="button" class="btn btn-secondary find-device-btn" onclick="openDeviceLookup()">
-              Find device <kbd aria-hidden="true">Ctrl K</kbd>
+            <button type="button" class="btn btn-secondary find-device-btn" onclick="openDeviceLookup()" aria-label="Find a device (Ctrl K)">
+              <span class="find-device-icon" aria-hidden="true"></span><span class="find-device-text">Find a device…</span> <kbd aria-hidden="true">Ctrl K</kbd>
             </button>
-            <button type="button" class="btn btn-secondary" onclick="runDiagnosticWizard()" id="btnWizard">Health check</button>
-            <button type="button" class="btn btn-secondary" onclick="toggleWallMode()" id="btnWallMode" aria-pressed="false" title="Full-screen display for a wall monitor (Esc to exit)">Wall mode</button>
             <button type="button" class="btn btn-primary" onclick="openModal('addDeviceModal')" id="btnAddDevice">Add device</button>
             <details class="header-settings" id="headerSettings">
               <summary class="btn btn-secondary">Settings</summary>
               <div class="header-settings-panel">
-                {% if user.is_superuser %}<a class="btn btn-secondary" href="/staff-admin/auth/user/">Staff accounts</a>{% endif %}
-                <form action="/logout/" method="post">{% csrf_token %}<button class="btn btn-secondary" type="submit">Sign out ({{ user.username }})</button></form>
+                <div class="header-settings-group">Tools</div>
+                <button type="button" class="btn btn-secondary" onclick="runDiagnosticWizard()" id="btnWizard">Health check</button>
+                <button type="button" class="btn btn-secondary" onclick="toggleWallMode()" id="btnWallMode" aria-pressed="false" title="Full-screen display for a wall monitor (Esc to exit)">Wall mode</button>
+                <a class="btn btn-secondary" href="/devices">Device inventory</a>
+                <div class="header-settings-group">Settings</div>
                 <button type="button" class="btn btn-secondary" onclick="openRouterConfigForSelected()" id="btnRouterConfig">Router settings</button>
                 <button type="button" class="btn btn-secondary" id="btnCvdToggle"><span id="cvdModeLabel">Colors: Auto</span></button>
                 <button type="button" class="btn btn-secondary" id="btnThemeToggle">Switch theme <span id="themeIcon" aria-hidden="true"></span></button>
+                <div class="header-settings-group">Account</div>
+                {% if user.is_superuser %}<a class="btn btn-secondary" href="/staff-admin/auth/user/">Staff accounts</a>{% endif %}
+                <form action="/logout/" method="post">{% csrf_token %}<button class="btn btn-secondary" type="submit">Sign out ({{ user.username }})</button></form>
               </div>
             </details>
           </div>
@@ -405,12 +409,12 @@
 
     <section class="overview-kpi-strip" id="overviewKpiStrip" aria-label="Device summary">
       <a class="kpi-card" href="#devices/all" data-overview-filter="all" onclick="selectSidebarDeviceFilter('all', event)">
-        <span class="kpi-top"><span class="kpi-label">All devices</span><span class="nav-led cyan" aria-hidden="true"></span></span>
+        <span class="kpi-top"><span class="kpi-label">Known devices</span><span class="nav-led cyan" aria-hidden="true"></span></span>
         <strong class="kpi-value" id="ovCardAll">&mdash;</strong>
         <span class="kpi-link">View devices <span aria-hidden="true">&rarr;</span></span>
       </a>
       <a class="kpi-card" href="#devices/connected" data-overview-filter="connected" onclick="selectSidebarDeviceFilter('connected', event)">
-        <span class="kpi-top"><span class="kpi-label">Online</span><span class="nav-led green" aria-hidden="true"></span></span>
+        <span class="kpi-top"><span class="kpi-label">Online now</span><span class="nav-led green" aria-hidden="true"></span></span>
         <strong class="kpi-value" id="ovCardConnected">&mdash;</strong>
         <span class="kpi-link">View devices <span aria-hidden="true">&rarr;</span></span>
       </a>
@@ -510,7 +514,7 @@
       <div style="border-top: 1px solid var(--border-subtle); padding-top: 14px;">
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;">
           <div>
-            <h3 style="font-size: 0.96rem; font-weight: 800; margin: 0;">🖧 All Routers, Network Switches &amp; Wi-Fi Access Points (Live Status)</h3>
+            <h3 style="font-size: 0.96rem; font-weight: 800; margin: 0;" class="h-with-icon"><svg class="h-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="3" width="20" height="7" rx="2"></rect><rect x="2" y="14" width="20" height="7" rx="2"></rect><line x1="6" y1="6.5" x2="6.01" y2="6.5"></line><line x1="6" y1="17.5" x2="6.01" y2="17.5"></line></svg>Routers, Switches &amp; Access Points</h3>
             <p style="font-size: 0.78rem; color: var(--text-muted); margin: 2px 0 0 0;">Live connection check across all parts of your company network</p>
           </div>
           <div style="display: flex; gap: 6px; flex-wrap: wrap;" id="triageFilterPills">
@@ -656,7 +660,7 @@
       <div class="kuma-log-box">
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; flex-wrap: wrap;">
           <div>
-            <h3 style="font-size: 1rem; margin: 0;">📋 Connection Status &amp; Outage History Log</h3>
+            <h3 style="font-size: 1rem; margin: 0;" class="h-with-icon"><svg class="h-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>Outage History</h3>
             <p style="font-size: 0.8rem; color: var(--text-dim); margin-top: 2px;">Automatically logs whenever a connection is lost, degraded, or restored for historical auditing.</p>
           </div>
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
@@ -1062,7 +1066,7 @@
                 <span class="status-pill new" id="speedGaugePhaseBadge">READY TO TEST</span>
                 <span class="mono" style="font-size: 0.78rem; color: var(--text-dim);" id="speedGaugePctText">0%</span>
               </div>
-              <div class="speed-gauge-title" id="speedGaugePhaseLabel">Click "⚡ Test Internet Speed Now" to measure real-time bandwidth</div>
+              <div class="speed-gauge-title" id="speedGaugePhaseLabel">Click "Test Internet Speed Now" to measure real-time bandwidth</div>
               <div class="speed-progress-track">
                 <div class="speed-progress-fill" id="speedGaugeProgressBar" style="width: 0%;"></div>
               </div>
@@ -1075,22 +1079,22 @@
             <div class="speed-metric-item" id="speedCardDownload">
               <span>Download Speed</span>
               <strong id="speedDownloadText">-- Mbps</strong>
-              <small style="color: var(--text-dim); font-size: 0.72rem; margin-top: 2px;" id="speedRatingSub">Click "Test Internet Speed Now"</small>
+              <small style="color: var(--text-dim); font-size: 0.78rem; margin-top: 2px;" id="speedRatingSub">Click "Test Internet Speed Now"</small>
             </div>
             <div class="speed-metric-item" id="speedCardUpload">
               <span>Upload Speed</span>
               <strong id="speedUploadText">-- Mbps</strong>
-              <small style="color: var(--text-dim); font-size: 0.72rem; margin-top: 2px;" id="speedUploadSub">Fast file sharing &amp; backups</small>
+              <small style="color: var(--text-dim); font-size: 0.78rem; margin-top: 2px;" id="speedUploadSub">Fast file sharing &amp; backups</small>
             </div>
             <div class="speed-metric-item" id="speedCardPing">
               <span>Test latency</span>
               <strong id="speedPingText">-- ms</strong>
-              <small style="color: var(--text-dim); font-size: 0.72rem; margin-top: 2px;">Internet server ping</small>
+              <small style="color: var(--text-dim); font-size: 0.78rem; margin-top: 2px;">Internet server ping</small>
             </div>
             <div class="speed-metric-item" id="speedCardJitter">
               <span>Test jitter</span>
               <strong id="speedJitterText">-- ms</strong>
-              <small style="color: var(--text-dim); font-size: 0.72rem; margin-top: 2px;" id="speedLossSub">Jitter &amp; packet stability</small>
+              <small style="color: var(--text-dim); font-size: 0.78rem; margin-top: 2px;" id="speedLossSub">Jitter &amp; packet stability</small>
             </div>
           </div>
 
@@ -1282,7 +1286,7 @@
         <div class="sim-bar" style="margin-top: 8px;">
           <div class="sim-title">
             <span>Test Port Problems</span>
-            <span style="font-weight: 500; color: var(--text-dim); font-size: 0.76rem;">Simulate a slow cable or unplugged internet line to test if alerts trigger properly</span>
+            <span style="font-weight: 500; color: var(--text-dim); font-size: 0.78rem;">Simulate a slow cable or unplugged internet line to test if alerts trigger properly</span>
           </div>
           <div class="sim-buttons">
             <button class="btn btn-secondary btn-xs" onclick="simulatePort(2, 100, 'Half Duplex', 'connected')">
@@ -1317,11 +1321,6 @@
             <p>Check selected TCP ports from this monitor and review service evidence and exposure.</p>
           </div>
 
-          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-            <button type="button" class="btn btn-primary" id="btnStartNmapScan" onclick="runNmapPortScan()">
-              🛡️ Start Security Scan
-            </button>
-          </div>
         </div>
 
       <!-- Scan Configuration Panel -->
@@ -1354,9 +1353,7 @@
               </select>
             </div>
 
-            <button type="submit" id="btnSubmitNmapScan" class="btn btn-primary" style="height: 40px;">
-              🔍 Run Check Now
-            </button>
+            <button type="submit" id="btnSubmitNmapScan" class="btn btn-primary" style="height: 40px;">Run check</button>
           </div>
 
           <div class="tool-input-group" id="nmapCustomPortsGroup" style="display: none; margin-top: 12px;">
@@ -1365,9 +1362,12 @@
           </div>
         </form>
 
-        <!-- Dynamic Quick LAN Target Chips -->
-        <div class="nmap-device-chips" id="nmapDeviceChipsContainer">
-          <!-- Populated dynamically by renderNmapDeviceChips() -->
+        <!-- Device picker, filled by renderNmapDeviceChips() -->
+        <div class="nmap-target-picker">
+          <label for="nmapTargetPicker">Or pick a device:</label>
+          <select id="nmapTargetPicker" class="form-control" onchange="onNmapTargetPicked(this)">
+            <option value="">Choose a device…</option>
+          </select>
         </div>
       </div>
 
@@ -1398,12 +1398,12 @@
       <div class="tool-empty-state" id="nmapInitialEmptyState" style="padding: 36px 24px; margin-bottom: 18px;">
         <span style="font-size: 2.6rem;">🛡️</span>
         <div>
-          <h4 style="color: var(--text-main); font-size: 1.05rem; margin-bottom: 6px;">Ready to Audit Open &amp; At-Risk Network Ports</h4>
+          <h4 style="color: var(--text-main); font-size: 1.05rem; margin-bottom: 6px;">Ready to scan for open ports</h4>
           <p style="color: var(--text-dim); font-size: 0.88rem; max-width: 680px; margin: 0 auto 14px;">
-            Select a LAN device or enter an IP address, choose a port profile, and click <strong>Run Check Now</strong>.
+            Select a LAN device or enter an IP address, choose a port profile, and click <strong>Run check</strong>.
           </p>
-          <button type="button" class="btn btn-primary" onclick="runNmapPortScan()">
-            ⚡ Scan Main Router (192.168.0.1) Now
+          <button type="button" class="btn btn-secondary" onclick="runNmapPortScan()">
+            Scan the target above now
           </button>
         </div>
       </div>
@@ -1417,8 +1417,8 @@
         <div class="nmap-summary-grid">
           <div class="nmap-posture-card">
             <strong style="font-size: 0.92rem;" id="nmapPostureVerdict"></strong>
-            <p style="font-size: 0.76rem; color: var(--text-dim); margin-top: 4px;" id="nmapPostureSummary"></p>
-            <details style="max-width: 100%; overflow-wrap: anywhere; font-size: 0.76rem;">
+            <p style="font-size: 0.78rem; color: var(--text-dim); margin-top: 4px;" id="nmapPostureSummary"></p>
+            <details style="max-width: 100%; overflow-wrap: anywhere; font-size: 0.78rem;">
               <summary>Ports checked over TCP/IPv4</summary>
               <div class="mono" id="nmapScopePorts"></div>
             </details>
@@ -1484,7 +1484,7 @@
         <!-- Spotlight Section: Detailed Breakdown of At-Risk Open Ports -->
         <div id="nmapAtRiskSpotlightSection" style="margin-bottom: 20px;">
           <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap;">
-            <h3 style="font-size: 1rem; margin: 0;">🚨 Risky Open Ports Found — Risk Details &amp; How to Fix</h3>
+            <h3 style="font-size: 1rem; margin: 0;" class="h-with-icon"><svg class="h-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>Risky Open Ports &amp; Fixes</h3>
             <span class="status-pill online" id="nmapAtRiskBadgeCount">0 At-Risk Open Port(s)</span>
           </div>
           <div class="at-risk-spotlight-grid" id="nmapAtRiskSpotlightGrid">
@@ -1569,7 +1569,7 @@
       <div class="nmap-controls-panel" id="singlePortTesterBox" style="margin-top: 22px; margin-bottom: 0;">
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; flex-wrap: wrap;">
           <div>
-            <h3 style="font-size: 0.98rem; margin: 0;">🔌 Single Port Checker — Test One Specific Port</h3>
+            <h3 style="font-size: 0.98rem; margin: 0;" class="h-with-icon"><svg class="h-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="7" width="18" height="12" rx="2"></rect><path d="M8 7V4h8v3"></path><line x1="8" y1="12" x2="8" y2="15"></line><line x1="12" y1="12" x2="12" y2="15"></line><line x1="16" y1="12" x2="16" y2="15"></line></svg>Check One Port</h3>
             <p style="font-size: 0.8rem; color: var(--text-dim); margin-top: 2px;">Test any single port number (1–65535) to check if it is open or blocked by a firewall.</p>
           </div>
         </div>
@@ -1583,13 +1583,13 @@
               <label for="singlePortNumInput">TCP Port (1–65535):</label>
               <input type="number" id="singlePortNumInput" class="form-control" value="80" min="1" max="65535">
             </div>
-            <button type="submit" class="btn btn-primary">
-              ⚡ Test Port &amp; Grab Banner
+            <button type="submit" class="btn btn-secondary">
+              Test this port
             </button>
           </div>
         </form>
         <div class="tool-preset-chips">
-          <span style="font-size: 0.76rem; color: var(--text-dim); font-weight: 700;">High-Interest Ports:</span>
+          <span style="font-size: 0.78rem; color: var(--text-dim); font-weight: 700;">High-Interest Ports:</span>
           <button type="button" class="preset-chip" onclick="document.getElementById('singlePortNumInput').value=21; runDeepSinglePortTest();">21 (FTP)</button>
           <button type="button" class="preset-chip" onclick="document.getElementById('singlePortNumInput').value=22; runDeepSinglePortTest();">22 (SSH)</button>
           <button type="button" class="preset-chip" onclick="document.getElementById('singlePortNumInput').value=23; runDeepSinglePortTest();">23 (Telnet)</button>
@@ -1608,7 +1608,7 @@
 
       <!-- Recent Port Scan History Table -->
       <div style="margin-top: 20px;">
-        <h3 style="font-size: 0.95rem; margin-bottom: 10px;">🕒 Recent Port Scan Audits in This Session</h3>
+        <h3 style="font-size: 0.95rem; margin-bottom: 10px;" class="h-with-icon"><svg class="h-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>Recent Scans</h3>
         <div class="device-list-table-wrap">
           <table class="device-list-table">
             <thead>
@@ -1713,7 +1713,7 @@
           <div class="tool-empty-state">
             <span style="font-size: 2.2rem;">⚡</span>
             <div>
-              <h4 style="color: var(--text-main); margin-bottom: 4px;">Compare DNS Resolution Speeds Side-by-Side</h4>
+              <h4 style="color: var(--text-main); margin-bottom: 4px;">Compare DNS Speeds</h4>
               <p style="color: var(--text-dim); font-size: 0.88rem;">Click <strong>"Benchmark DNS Speed"</strong> to test query response times across Cloudflare (1.1.1.1), Google (8.8.8.8), Quad9 (9.9.9.9), and your system DNS.</p>
             </div>
           </div>
@@ -1749,7 +1749,7 @@
           <div class="tool-empty-state">
             <span style="font-size: 2.2rem;">🔌</span>
             <div>
-              <h4 style="color: var(--text-main); margin-bottom: 4px;">Verify Listening Ports &amp; Firewalls</h4>
+              <h4 style="color: var(--text-main); margin-bottom: 4px;">Check Ports &amp; Firewalls</h4>
               <p style="color: var(--text-dim); font-size: 0.88rem;">Test whether a specific network port is responding or being dropped by firewall rules.</p>
             </div>
           </div>
@@ -1869,7 +1869,7 @@
             ⊞ Auto-Arrange Map
           </button>
           <button type="button" class="btn btn-xs btn-secondary" onclick="adjustTopoZoom(-0.1)">−</button>
-          <span class="mono" style="font-size:0.74rem; min-width:40px; text-align:center;" id="topoZoomLabel">100%</span>
+          <span class="mono" style="font-size:0.78rem; min-width:40px; text-align:center;" id="topoZoomLabel">100%</span>
           <button type="button" class="btn btn-xs btn-secondary" onclick="adjustTopoZoom(0.1)">+</button>
         </div>
       </div>
@@ -1877,7 +1877,7 @@
       <!-- Mode Guidance & Ping Feedback Banner -->
       <div class="topo-mode-banner" id="topoModeBanner">
         <span id="topoModeText">Move Mode: Drag device icons to arrange your office map, or click any device to check problems and cables.</span>
-        <span class="mono" style="font-size:0.72rem;" id="topoLastSyncText">Live Sync Ready</span>
+        <span class="mono" style="font-size:0.78rem;" id="topoLastSyncText">Live Sync Ready</span>
       </div>
 
       <!-- Interactive Network Grid Canvas + Side Device Inspector -->
@@ -1908,7 +1908,7 @@
           <div style="color:var(--text-dim); font-size:0.82rem; text-align:center; padding:32px 12px;">
             <div style="font-size:1.6rem; margin-bottom:6px;">🔍</div>
             <strong>Device &amp; Cable Details</strong>
-            <p style="margin-top:6px; font-size:0.77rem;">Click any device icon or cable on the map to view live status, problem causes, connected cables, and quick fixes.</p>
+            <p style="margin-top:6px; font-size:0.78rem;">Click any device icon or cable on the map to view live status, problem causes, connected cables, and quick fixes.</p>
           </div>
         </aside>
       </div>
@@ -1916,8 +1916,8 @@
       <!-- Lower Packet-Tracer-Style Hardware Component Tray -->
       <div class="topo-dock topo-pt-tray" id="topoDeviceDock">
         <div class="topo-dock-header">
-          <span style="font-size:0.75rem; font-weight:800; letter-spacing:0.04em; text-transform:uppercase; color:var(--text-dim);">🧰 Packet Tracer Device Tray (Click Icon to Add &amp; Wire, or Drag onto Map):</span>
-          <span style="font-size:0.73rem; color:var(--text-muted);">Drag any hardware icon directly onto the map grid, or click it to choose details and wire cables.</span>
+          <span style="font-size:0.78rem; font-weight:800; letter-spacing:0.04em; text-transform:uppercase; color:var(--text-dim);">🧰 Packet Tracer Device Tray (Click Icon to Add &amp; Wire, or Drag onto Map):</span>
+          <span style="font-size:0.78rem; color:var(--text-muted);">Drag any hardware icon directly onto the map grid, or click it to choose details and wire cables.</span>
         </div>
         <div class="topo-dock-items topo-pt-cards">
           <button type="button" class="topo-dock-card topo-dock-cable" data-topo-tool="link" onclick="setTopoToolMode('link')" title="Click two devices on the map (or click ⚡ on any node) to draw a cable">
@@ -1969,7 +1969,7 @@
         <div class="topo-lower-panel" id="topoDevicesPanel">
           <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:12px;">
             <div>
-              <h3 style="margin:0; font-size:0.98rem;">🔌 Topology Devices — Downed, Disconnected &amp; No-Internet Status</h3>
+              <h3 style="margin:0; font-size:0.98rem;" class="h-with-icon"><svg class="h-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="1" y1="1" x2="23" y2="23"></line><path d="M16.7 11.1A11 11 0 0 1 19 12.6"></path><path d="M5 12.6a11 11 0 0 1 5.2-2.5"></path><path d="M10.7 5A16 16 0 0 1 22.6 9"></path><path d="M1.4 9a16 16 0 0 1 4.3-2.7"></path><path d="M8.5 16.1a6 6 0 0 1 7 0"></path><line x1="12" y1="20" x2="12.01" y2="20"></line></svg>Down &amp; No-Internet Devices</h3>
               <p style="font-size:0.78rem; color:var(--text-dim); margin:2px 0 0;">Lists all devices you added to the map with their current status, cable connections, and quick actions.</p>
             </div>
             <div class="filter-search-box">
@@ -2009,7 +2009,7 @@
         <div class="topo-lower-panel" id="topoLogsPanel">
           <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:12px;">
             <div>
-              <h3 style="margin:0; font-size:0.98rem;">📋 Device Event &amp; Problem Logs</h3>
+              <h3 style="margin:0; font-size:0.98rem;" class="h-with-icon"><svg class="h-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>Device Event &amp; Problem Logs</h3>
               <p style="font-size:0.78rem; color:var(--text-dim); margin:2px 0 0;">Live timeline of offline alerts, internet drops, ping tests, and cable changes.</p>
             </div>
             <div class="filter-tab-pills" id="topoLogFilterTabs">
@@ -2056,7 +2056,7 @@
               <span class="status-pill online" id="eventsLiveBadge">● Auto-Refresh ON (5s)</span>
               <span class="mono-chip" id="eventsShowingCount">0 logs</span>
             </div>
-            <p>Searchable audit trail of outages, recoveries, device/IP changes, alerts, and notifications — plus a real-time tail console. <span class="mono" id="eventsLastUpdated" style="font-size:0.74rem; color:var(--accent-cyan);"></span></p>
+            <p>Searchable audit trail of outages, recoveries, device/IP changes, alerts, and notifications — plus a real-time tail console. <span class="mono" id="eventsLastUpdated" style="font-size:0.78rem; color:var(--accent-cyan);"></span></p>
           </div>
         </div>
 
@@ -2254,6 +2254,54 @@
       </div>
 
       <!-- Compact 2-Column Telemetry & Deep Packet Inspection Deck -->
+
+      <!-- Scan / Upload Feedback Banner -->
+      <div id="gameScanResultBanner" style="display: none; margin-bottom: 14px;"></div>
+
+      <!-- Active Unblocked Sessions (Shown Only When Playing) -->
+      <div id="activeGamesLivePanel" style="display: none; margin-bottom: 14px;"></div>
+
+      <!-- Throttled / Blocked Devices (Shown Only When Rules Active) -->
+      <div id="gameBlocksPanel" style="display: none; margin-bottom: 14px;"></div>
+
+      <!-- Structured Activity Table Card -->
+      <div class="game-table-shell">
+        <div class="game-table-toolbar">
+          <div class="filter-tab-pills" id="gameFilterTabs">
+            <button type="button" class="filter-tab active" data-game-filter="active" onclick="setGameActivityFilter('active')">
+              Current Detections (<span id="gameTabActiveCount">0</span>)
+            </button>
+            <button type="button" class="filter-tab" data-game-filter="open" onclick="setGameActivityFilter('open')">
+              Apps open (<span id="gameTabOpenCount">0</span>)
+            </button>
+            <button type="button" class="filter-tab" data-game-filter="blocked" onclick="setGameActivityFilter('blocked')">
+              Blocked (<span id="gameTabBlockedCount">0</span>)
+            </button>
+            <button type="button" class="filter-tab" data-game-filter="all" onclick="setGameActivityFilter('all')">
+              All History (<span id="gameTabAllCount">0</span>)
+            </button>
+          </div>
+          <div class="game-table-right">
+            <div class="filter-search-box game-search-box">
+              <input type="text" id="gameSearchInput" placeholder="Filter by game, account, device, IP, MAC, or AP..." oninput="handleGameActivitySearch(this.value)">
+            </div>
+            <span class="game-table-count" id="gameTerminalShowingCount">0 entries</span>
+          </div>
+        </div>
+
+        <div class="game-log-list" id="gamingTerminalContainer">
+          <!-- Activity rows rendered here -->
+        </div>
+
+        <div class="game-table-footer">
+          <span class="live-indicator-dot" aria-hidden="true"></span>
+          <span id="gameTerminalPromptText">Monitoring LAN devices in real time — manual block control only.</span>
+        </div>
+      </div>
+      <div data-daily-kind="games" role="region" aria-labelledby="daily-games-title"></div>
+      <details class="tech-details">
+        <summary><span class="tech-details-title">Sensor, packet capture &amp; coverage details</span><span class="tech-details-hint">DNS sensor, packet capture, scan scope and supported titles</span></summary>
+        <div class="tech-details-body">
       <div class="game-telemetry-deck">
         <div class="game-deck-card" id="gameAutoStatusBar">
           <div class="game-deck-head">
@@ -2336,51 +2384,8 @@
           </ol>
         </details>
       </section>
-
-      <!-- Scan / Upload Feedback Banner -->
-      <div id="gameScanResultBanner" style="display: none; margin-bottom: 14px;"></div>
-
-      <!-- Active Unblocked Sessions (Shown Only When Playing) -->
-      <div id="activeGamesLivePanel" style="display: none; margin-bottom: 14px;"></div>
-
-      <!-- Throttled / Blocked Devices (Shown Only When Rules Active) -->
-      <div id="gameBlocksPanel" style="display: none; margin-bottom: 14px;"></div>
-
-      <!-- Structured Activity Table Card -->
-      <div class="game-table-shell">
-        <div class="game-table-toolbar">
-          <div class="filter-tab-pills" id="gameFilterTabs">
-            <button type="button" class="filter-tab active" data-game-filter="active" onclick="setGameActivityFilter('active')">
-              Current Detections (<span id="gameTabActiveCount">0</span>)
-            </button>
-            <button type="button" class="filter-tab" data-game-filter="open" onclick="setGameActivityFilter('open')">
-              Apps open (<span id="gameTabOpenCount">0</span>)
-            </button>
-            <button type="button" class="filter-tab" data-game-filter="blocked" onclick="setGameActivityFilter('blocked')">
-              Blocked (<span id="gameTabBlockedCount">0</span>)
-            </button>
-            <button type="button" class="filter-tab" data-game-filter="all" onclick="setGameActivityFilter('all')">
-              All History (<span id="gameTabAllCount">0</span>)
-            </button>
-          </div>
-          <div class="game-table-right">
-            <div class="filter-search-box game-search-box">
-              <input type="text" id="gameSearchInput" placeholder="Filter by game, account, device, IP, MAC, or AP..." oninput="handleGameActivitySearch(this.value)">
-            </div>
-            <span class="game-table-count" id="gameTerminalShowingCount">0 entries</span>
-          </div>
         </div>
-
-        <div class="game-log-list" id="gamingTerminalContainer">
-          <!-- Activity rows rendered here -->
-        </div>
-
-        <div class="game-table-footer">
-          <span class="live-indicator-dot" aria-hidden="true"></span>
-          <span id="gameTerminalPromptText">Monitoring LAN devices in real time — manual block control only.</span>
-        </div>
-      </div>
-      <div data-daily-kind="games" role="region" aria-labelledby="daily-games-title"></div>
+      </details>
     </section>
 
     <!-- DEDICATED FACEBOOK APP & WEBSITE DETECTOR SECTION (MESSENGER EXCLUDED) -->
@@ -2437,6 +2442,51 @@
         </div>
       </div>
 
+
+      <div id="facebookScanResultBanner" style="display: none; margin-bottom: 14px;"></div>
+      <div id="activeFacebookLivePanel" style="display: none; margin-bottom: 14px;"></div>
+      <div id="facebookBlocksPanel" style="display: none; margin-bottom: 14px;"></div>
+
+      <div class="game-table-shell">
+        <div class="game-table-toolbar">
+          <div class="filter-tab-pills" id="facebookFilterTabs">
+            <button type="button" class="filter-tab active" data-fb-filter="active" onclick="setFacebookActivityFilter('active')">
+              Current Detections (<span id="fbTabActiveCount">0</span>)
+            </button>
+            <button type="button" class="filter-tab" data-fb-filter="app" onclick="setFacebookActivityFilter('app')">
+              📘 Facebook App (<span id="fbTabAppCount">0</span>)
+            </button>
+            <button type="button" class="filter-tab" data-fb-filter="web" onclick="setFacebookActivityFilter('web')">
+              🌐 Facebook Website (<span id="fbTabWebCount">0</span>)
+            </button>
+            <button type="button" class="filter-tab" data-fb-filter="blocked" onclick="setFacebookActivityFilter('blocked')">
+              Restricted (<span id="fbTabBlockedCount">0</span>)
+            </button>
+            <button type="button" class="filter-tab" data-fb-filter="all" onclick="setFacebookActivityFilter('all')">
+              All History (<span id="fbTabAllCount">0</span>)
+            </button>
+          </div>
+          <div class="game-table-right">
+            <div class="filter-search-box game-search-box">
+              <input type="text" id="facebookSearchInput" placeholder="Filter by device, IP, MAC, AP, or signal..." oninput="handleFacebookActivitySearch(this.value)">
+            </div>
+            <span class="game-table-count" id="facebookTerminalShowingCount">0 entries</span>
+          </div>
+        </div>
+
+        <div class="game-log-list" id="facebookTerminalContainer">
+          <!-- Facebook activity rows rendered here -->
+        </div>
+
+        <div class="game-table-footer">
+          <span class="live-indicator-dot" aria-hidden="true"></span>
+          <span id="facebookTerminalPromptText">Monitoring LAN devices for Facebook App &amp; Website traffic (Messenger excluded).</span>
+        </div>
+      </div>
+      <div data-daily-kind="facebook" role="region" aria-labelledby="daily-facebook-title"></div>
+      <details class="tech-details">
+        <summary><span class="tech-details-title">Sensor &amp; Messenger isolation details</span><span class="tech-details-hint">DNS sensor status, Messenger exclusion and devices with live Facebook activity</span></summary>
+        <div class="tech-details-body">
       <div class="game-telemetry-deck">
         <div class="game-deck-card" id="fbSensorStatusBar">
           <div class="game-deck-head">
@@ -2483,48 +2533,8 @@
           <div id="fbCoverageDeviceRows"></div>
         </details>
       </section>
-
-      <div id="facebookScanResultBanner" style="display: none; margin-bottom: 14px;"></div>
-      <div id="activeFacebookLivePanel" style="display: none; margin-bottom: 14px;"></div>
-      <div id="facebookBlocksPanel" style="display: none; margin-bottom: 14px;"></div>
-
-      <div class="game-table-shell">
-        <div class="game-table-toolbar">
-          <div class="filter-tab-pills" id="facebookFilterTabs">
-            <button type="button" class="filter-tab active" data-fb-filter="active" onclick="setFacebookActivityFilter('active')">
-              Current Detections (<span id="fbTabActiveCount">0</span>)
-            </button>
-            <button type="button" class="filter-tab" data-fb-filter="app" onclick="setFacebookActivityFilter('app')">
-              📘 Facebook App (<span id="fbTabAppCount">0</span>)
-            </button>
-            <button type="button" class="filter-tab" data-fb-filter="web" onclick="setFacebookActivityFilter('web')">
-              🌐 Facebook Website (<span id="fbTabWebCount">0</span>)
-            </button>
-            <button type="button" class="filter-tab" data-fb-filter="blocked" onclick="setFacebookActivityFilter('blocked')">
-              Restricted (<span id="fbTabBlockedCount">0</span>)
-            </button>
-            <button type="button" class="filter-tab" data-fb-filter="all" onclick="setFacebookActivityFilter('all')">
-              All History (<span id="fbTabAllCount">0</span>)
-            </button>
-          </div>
-          <div class="game-table-right">
-            <div class="filter-search-box game-search-box">
-              <input type="text" id="facebookSearchInput" placeholder="Filter by device, IP, MAC, AP, or signal..." oninput="handleFacebookActivitySearch(this.value)">
-            </div>
-            <span class="game-table-count" id="facebookTerminalShowingCount">0 entries</span>
-          </div>
         </div>
-
-        <div class="game-log-list" id="facebookTerminalContainer">
-          <!-- Facebook activity rows rendered here -->
-        </div>
-
-        <div class="game-table-footer">
-          <span class="live-indicator-dot" aria-hidden="true"></span>
-          <span id="facebookTerminalPromptText">Monitoring LAN devices for Facebook App &amp; Website traffic (Messenger excluded).</span>
-        </div>
-      </div>
-      <div data-daily-kind="facebook" role="region" aria-labelledby="daily-facebook-title"></div>
+      </details>
     </section>
 
   </main>
@@ -2643,7 +2653,7 @@
           <div class="form-group">
             <label for="routerStokInput">Router Session Token (stok) [Optional]</label>
             <input type="password" id="routerStokInput" class="form-control" placeholder="Leave blank to keep the saved token" autocomplete="off">
-            <small style="color: var(--text-dim); font-size: 0.76rem;">To replace the token, paste the <code style="color:var(--accent-cyan);">stok</code> value from your signed-in router URL.</small>
+            <small style="color: var(--text-dim); font-size: 0.78rem;">To replace the token, paste the <code style="color:var(--accent-cyan);">stok</code> value from your signed-in router URL.</small>
           </div>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
             <div class="form-group">
@@ -2847,20 +2857,20 @@
   </div>
 
   <!-- Modular Application Scripts -->
-  <script src="/js/state.js?v=20261127-login"></script>
-  <script src="/js/overview-lan.js?v=20261202-dynip"></script>
-  <script src="/js/alerts-router.js?v=20261123-gateway"></script>
+  <script src="/js/state.js?v=20261209-read"></script>
+  <script src="/js/overview-lan.js?v=20261209-qw"></script>
+  <script src="/js/alerts-router.js?v=20261209-read"></script>
   <script src="/js/operations.js?v=20261127-admin"></script>
-  <script src="/js/isp-speedtest.js?v=20261127-admin"></script>
+  <script src="/js/isp-speedtest.js?v=20261209-qw"></script>
   <script src="/js/charts-timeline.js?v=20261124-livegame"></script>
-  <script src="/js/nmap-scanner.js?v=20261120b"></script>
+  <script src="/js/nmap-scanner.js?v=20261209-qw"></script>
   <script src="/js/topology.js?v=20261207-anim"></script>
-  <script src="/js/game-detector.js?v=20261207-gamefix"></script>
-  <script src="/js/facebook-detector.js?v=20261207-fbzone"></script>
+  <script src="/js/game-detector.js?v=20261209-read"></script>
+  <script src="/js/facebook-detector.js?v=20261209-read"></script>
   <script src="/js/modals-tools.js?v=20261120-port-check"></script>
-  <script src="/js/app.js?v=20261203-ws"></script>
-  <script src="/js/pulse-hud.js?v=20261207-noc"></script>
-  <script src="/js/activity-daily.js?v=20261209-daily"></script>
+  <script src="/js/app.js?v=20261209-qw"></script>
+  <script src="/js/pulse-hud.js?v=20261209-qw"></script>
+  <script src="/js/activity-daily.js?v=20261209-read"></script>
   <button type="button" class="btn btn-secondary wall-exit-btn" onclick="toggleWallMode()">Exit wall mode</button>
 </body>
 </html>

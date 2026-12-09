@@ -191,7 +191,8 @@ def run_server(port: int = PORT) -> None:
             return
         actual_port = int(bound_sock.getsockname()[1])
         listen_socks = [bound_sock]
-        if bind_host == "127.0.0.1":
+        # Listening on all IPv4 addresses still leaves ::1 closed, so add it in both cases.
+        if bind_host in {"127.0.0.1", "0.0.0.0"}:
             v6_sock = _bind_ipv6_loopback(actual_port)
             if v6_sock is not None:
                 listen_socks.append(v6_sock)

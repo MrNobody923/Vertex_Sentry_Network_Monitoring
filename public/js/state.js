@@ -45,10 +45,42 @@ const deferredControlRenders = new Map();
 const renderedControlMarkup = new WeakMap();
 
 function deferDashboardControlRender(region, render) {
-  if (!pressedDashboardControl?.isConnected || !region.contains(pressedDashboardControl)) return false;
+  const menuOpen = region.querySelector?.('details.row-more[open]');
+  if (!menuOpen && (!pressedDashboardControl?.isConnected || !region.contains(pressedDashboardControl))) return false;
   deferredControlRenders.set(region, render);
   return true;
 }
+
+// Row "More" menus: one open at a time; close on outside click or Escape, then apply any
+// live update that waited for the menu to close.
+function closeRowMenus(except = null) {
+  document.querySelectorAll('details.row-more[open]').forEach(menu => {
+    if (menu !== except) menu.open = false;
+  });
+}
+document.addEventListener('toggle', event => {
+  const menu = event.target;
+  if (!(menu instanceof HTMLDetailsElement) || !menu.classList.contains('row-more')) return;
+  if (menu.open) {
+    closeRowMenus(menu);
+  } else if (!document.querySelector('details.row-more[open]')) {
+    const renders = [...deferredControlRenders.values()];
+    deferredControlRenders.clear();
+    renders.forEach(render => render());
+  }
+}, true);
+document.addEventListener('click', event => {
+  if (!event.target.closest?.('details.row-more')) closeRowMenus();
+  else if (event.target.closest('.row-more-menu button')) closeRowMenus();
+});
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  const open = document.querySelector('details.row-more[open]');
+  if (open) {
+    open.open = false;
+    open.querySelector('summary')?.focus();
+  }
+});
 
 function renderDashboardControls(region, markup) {
   if (renderedControlMarkup.get(region) === markup) {

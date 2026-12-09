@@ -22,7 +22,7 @@
 }
 
 .overview-icon {
-  font-size: 0.74rem;
+  font-size: 0.78rem;
   font-weight: 650;
   padding: 2px 8px;
   border-radius: 5px;
@@ -86,7 +86,7 @@
 .quick-badge-item:nth-child(-n + 2) { border-bottom: 1px solid var(--border-subtle); }
 .quick-badge-item span {
   color: var(--text-dim);
-  font-size: 0.75rem;
+  font-size: 0.78rem;
 }
 
 .quick-badge-item strong { font-variant-numeric: tabular-nums; }
@@ -100,7 +100,7 @@
 .overview-kpi-strip .kpi-card { text-decoration: none; min-height: 112px; }
 .overview-kpi-strip .kpi-label { text-transform: none; letter-spacing: 0; font-size: 0.82rem; }
 .overview-kpi-strip .kpi-value { font-family: inherit; font-weight: 650; font-size: 1.95rem; }
-.overview-kpi-strip .kpi-link { color: var(--status-info-text); font-size: 0.74rem; }
+.overview-kpi-strip .kpi-link { color: var(--status-info-text); font-size: 0.78rem; }
 
 @media (max-width: 780px) {
   .overview-headline-card { grid-template-columns: 1fr; gap: 16px; }
@@ -136,7 +136,7 @@
 }
 
 .lan-stat-label {
-  font-size: 0.69rem;
+  font-size: 0.78rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -157,7 +157,7 @@
 .lan-stat-number.amber { color: var(--accent-amber); }
 
 .lan-stat-foot {
-  font-size: 0.72rem;
+  font-size: 0.78rem;
   color: var(--text-dim);
 }
 
@@ -202,7 +202,7 @@
 }
 
 .kpi-label {
-  font-size: 0.69rem;
+  font-size: 0.78rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -230,7 +230,7 @@
 .kpi-value.cyan { color: var(--accent-cyan); }
 
 .kpi-sub {
-  font-size: 0.71rem;
+  font-size: 0.78rem;
   color: var(--text-dim);
 }
 
@@ -250,7 +250,7 @@
 }
 
 .ops-label {
-  font-size: 0.7rem;
+  font-size: 0.78rem;
   font-weight: 700;
   color: var(--text-dim);
   letter-spacing: 0.05em;
@@ -408,7 +408,7 @@
 .router-meta-item span {
   color: var(--text-dim);
   text-transform: uppercase;
-  font-size: 0.68rem;
+  font-size: 0.78rem;
   font-weight: 700;
   letter-spacing: 0.05em;
   margin-right: 6px;
@@ -455,7 +455,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.76rem;
+  font-size: 0.78rem;
   font-weight: 700;
   font-family: 'JetBrains Mono', monospace;
 }
@@ -467,13 +467,13 @@
 }
 
 .port-duplex-val {
-  font-size: 0.74rem;
+  font-size: 0.78rem;
   font-family: 'JetBrains Mono', monospace;
   color: var(--text-muted);
 }
 
 .port-desc-val {
-  font-size: 0.72rem;
+  font-size: 0.78rem;
   color: var(--text-dim);
 }
 
@@ -593,7 +593,7 @@
 .device-list-table th {
   background: var(--table-head-bg);
   color: var(--table-head-text);
-  font-size: 0.68rem;
+  font-size: 0.78rem;
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -622,7 +622,7 @@
 }
 
 .dev-row-sub {
-  font-size: 0.72rem;
+  font-size: 0.78rem;
   color: var(--text-dim);
   display: block;
   line-height: 1.3;
@@ -749,7 +749,7 @@
 
 .ps-terminal-hint {
   color: #64748b;
-  font-size: 0.72rem;
+  font-size: 0.78rem;
   flex-shrink: 0;
 }
 
@@ -957,7 +957,7 @@
 
 .game-kpi-tag {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 0.65rem;
+  font-size: 0.78rem;
   font-weight: 700;
   letter-spacing: 0.08em;
   color: var(--text-dim);
@@ -1026,14 +1026,14 @@
 }
 
 .game-deck-meta {
-  font-size: 0.77rem;
+  font-size: 0.78rem;
   color: var(--text-muted);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
 .game-deck-sub {
-  font-size: 0.73rem;
+  font-size: 0.78rem;
   color: var(--text-dim);
   line-height: 1.4;
   overflow-wrap: anywhere;
@@ -1090,7 +1090,7 @@
 }
 
 .game-panel-sub {
-  font-size: 0.73rem;
+  font-size: 0.78rem;
   color: var(--text-dim);
 }
 
@@ -1135,13 +1135,13 @@
 }
 
 .game-row-sub {
-  font-size: 0.76rem;
+  font-size: 0.78rem;
   color: var(--text-muted);
   margin-top: 3px;
 }
 
 .game-row-indicator {
-  font-size: 0.72rem;
+  font-size: 0.78rem;
   color: var(--text-dim);
   margin-top: 2px;
 }
@@ -1224,7 +1224,7 @@ html:not(.game-restrictions-enabled) :is(.game-btn-danger, .game-btn-warn) {
 }
 
 .game-table-count {
-  font-size: 0.74rem;
+  font-size: 0.78rem;
   font-family: 'JetBrains Mono', monospace;
   color: var(--text-dim);
   white-space: nowrap;
@@ -1276,7 +1276,7 @@ html:not(.game-restrictions-enabled) :is(.game-btn-danger, .game-btn-warn) {
 
 .game-col-time {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 0.71rem;
+  font-size: 0.78rem;
   color: var(--text-dim);
 }
 
@@ -1295,7 +1295,7 @@ html:not(.game-restrictions-enabled) :is(.game-btn-danger, .game-btn-warn) {
 }
 
 .game-title-method {
-  font-size: 0.72rem;
+  font-size: 0.78rem;
   color: var(--text-dim);
   margin-top: 2px;
 }
@@ -1307,7 +1307,7 @@ html:not(.game-restrictions-enabled) :is(.game-btn-danger, .game-btn-warn) {
 }
 
 .game-device-sub {
-  font-size: 0.73rem;
+  font-size: 0.78rem;
   color: var(--text-dim);
   margin-top: 2px;
   overflow-wrap: anywhere;
@@ -1341,7 +1341,7 @@ html:not(.game-restrictions-enabled) :is(.game-btn-danger, .game-btn-warn) {
   align-items: center;
   gap: 8px;
   padding: 8px 14px;
-  font-size: 0.73rem;
+  font-size: 0.78rem;
   color: var(--text-dim);
   background: var(--box-inner-bg);
   border-top: 1px solid var(--border-subtle);
@@ -1429,7 +1429,7 @@ html:not(.game-restrictions-enabled) :is(.game-btn-danger, .game-btn-warn) {
   border-radius: 999px;
   background: var(--status-info-bg);
   color: var(--status-info-text);
-  font-size: 0.67rem;
+  font-size: 0.78rem;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -1452,7 +1452,7 @@ html:not(.game-restrictions-enabled) :is(.game-btn-danger, .game-btn-warn) {
 }
 
 .game-toast-meta {
-  font-size: 0.77rem;
+  font-size: 0.78rem;
   color: var(--text-muted);
   display: flex;
   flex-direction: column;

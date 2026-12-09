@@ -40,8 +40,19 @@
     const banner = document.getElementById('pulseAlert');
     if (!hud || typeof appState === 'undefined') return;
 
-    const inventory = Array.isArray(appState.networkInventory) ? appState.networkInventory : [];
-    const online = inventory.filter(row => row && row.isOnline && !row.archived).length;
+    // Count from the same merged device list as the Devices page and Overview cards, so the numbers agree.
+    let known = 0;
+    let online = 0;
+    if (typeof buildUnifiedDeviceRows === 'function') {
+      const rows = buildUnifiedDeviceRows().filter(row => !row.archived);
+      known = rows.length;
+      online = rows.filter(row => row.online).length;
+    } else {
+      const inventory = Array.isArray(appState.networkInventory) ? appState.networkInventory : [];
+      const active = inventory.filter(row => row && !row.archived);
+      known = active.length;
+      online = active.filter(row => row.isOnline).length;
+    }
     const games = liveCountFromBadge('sideBadgeGaming');
     const facebook = liveCountFromBadge('sideBadgeFacebook');
     const alerts = (appState.activeAlerts || []).length;
@@ -52,8 +63,8 @@
     const routerAuthError = appState.router && !appState.router.authenticated ? appState.router.authError || '' : '';
 
     const chips = [
-      chip({nav: 'devices', label: 'Online', value: online, tone: 'cyan', live: online > 0,
-        title: 'Devices confirmed on the network in the last 10 minutes'}),
+      chip({nav: 'devices', label: 'Online', value: known ? `${online} / ${known}` : online, tone: 'cyan', live: online > 0,
+        title: `${online} devices online now, out of ${known} known (archived devices not counted)`}),
       chip({nav: 'gaming', label: 'Games', value: games, tone: games ? 'amber' : 'muted', live: games > 0,
         title: 'Live game detections'}),
       chip({nav: 'facebook', label: 'Facebook', value: facebook, tone: facebook ? 'violet' : 'muted', live: facebook > 0,

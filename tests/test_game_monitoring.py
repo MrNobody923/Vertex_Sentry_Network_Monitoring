@@ -50,6 +50,71 @@ class GameMonitoringTests(MonitorTestCase):
         tab = next(hit for hit in hits if hit["gameId"] == "facebook_web")
         self.assertEqual((tab["ip"], tab["detectionMethod"]), ("192.168.1.12", "Windows Browser Tab"))
 
+    def test_minecraft_game_traffic_vs_website_and_help_pages(self):
+        match = self.monitor._match_game_signature
+        for domain in (
+            "sessionserver.mojang.com",
+            "piston-meta.mojang.com",
+            "api.minecraftservices.com",
+            "client.discovery.minecraft-services.net",
+            "pocket.realms.minecraft.net",
+            "20ca2.playfabapi.com",
+        ):
+            self.assert_signature_id(match(domain=domain), "minecraft")
+        for domain in ("minecraft.net", "www.minecraft.net", "www.mojang.com"):
+            self.assert_signature_id(match(domain=domain), "minecraft_website")
+        self.assertIsNone(match(domain="help.minecraft.net"))
+        self.assertIsNone(match(domain="minecraft.wiki"))
+        self.assert_signature_id(match(process="Minecraft.Windows.exe"), "minecraft")
+
+    def test_generic_riot_traffic_joins_the_wild_rift_session(self):
+        self.monitor._skip_live_probe_in_test = True
+        ip = "192.168.2.21"
+        base = {"ip": ip, "skipAutoPrevent": True}
+        first = self.monitor.record_game_detection(
+            {**base, "domain": "wildrift.secure.dyn.riotcdn.net"}, include_activity=False
+        )["detection"]
+        self.assertEqual(first["gameId"], "wildrift")
+        later = self.monitor.record_game_detection({**base, "domain": "cdn.rgpub.io"}, include_activity=False)
+        detection = later["detection"]
+        self.assertEqual((detection["id"], detection["gameId"]), (first["id"], "wildrift"))
+        active = [log for log in self.monitor.get_game_activity()["logs"] if log["isActive"]]
+        self.assertEqual([log["gameId"] for log in active], ["wildrift"])
+
+    def test_open_generic_riot_session_is_renamed_when_wild_rift_is_seen(self):
+        self.monitor._skip_live_probe_in_test = True
+        ip = "192.168.2.22"
+        base = {"ip": ip, "skipAutoPrevent": True}
+        generic = self.monitor.record_game_detection(
+            {**base, "domain": "usw2.pp.sgp.pvp.net"}, include_activity=False
+        )["detection"]
+        self.assertEqual(generic["gameId"], "riot_games")
+        old_key = self.monitor._game_alert_key(ip, "riot_games", "")
+        self.assertIn(old_key, self.monitor.active_alerts)
+
+        title = self.monitor.record_game_detection(
+            {**base, "domain": "wildrift.secure.dyn.riotcdn.net"}, include_activity=False
+        )["detection"]
+        self.assertEqual((title["id"], title["gameId"]), (generic["id"], "wildrift"))
+        with self.monitor._connect() as db:
+            rows = db.execute(
+                "SELECT game_id, game_name, started_at FROM game_activity_logs WHERE ip=?", (ip,)
+            ).fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["game_name"], "League of Legends: Wild Rift")
+        self.assertTrue(rows[0]["started_at"])
+        new_key = self.monitor._game_alert_key(ip, "wildrift", "")
+        self.assertNotIn(old_key, self.monitor.active_alerts)
+        self.assertIn("Wild Rift", self.monitor.active_alerts[new_key]["title"])
+
+    def test_generic_riot_traffic_stays_generic_without_a_recent_title(self):
+        self.monitor._skip_live_probe_in_test = True
+        ip = "192.168.2.23"
+        detection = self.monitor.record_game_detection(
+            {"ip": ip, "domain": "cdn.rgpub.io", "skipAutoPrevent": True}, include_activity=False
+        )["detection"]
+        self.assertEqual(detection["gameId"], "riot_games")
+
     def assert_signature_id(self, signature: dict | None, expected: str) -> None:
         if signature is None:
             self.fail(f"Expected game signature {expected!r}, got no match")
@@ -353,7 +418,7 @@ class GameMonitoringTests(MonitorTestCase):
         self.assertEqual(scan_res["gameActivity"]["summary"]["activeCount"], 0)
         self.assertEqual(self.monitor.get_game_blocks(), [])
         self.monitor.record_game_detection(
-            {"ip": "192.168.2.99", "domain": "minecraft.net", "skipAutoPrevent": True}
+            {"ip": "192.168.2.99", "domain": "api.minecraftservices.com", "skipAutoPrevent": True}
         )
 
         throttle_request = {

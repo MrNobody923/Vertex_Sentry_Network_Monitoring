@@ -20,9 +20,16 @@ function onNmapProfileChange(profileVal) {
 
 function syncNmapChipHighlight(targetIp) {
   const ip = String(targetIp || '').trim();
-  document.querySelectorAll('#nmapDeviceChipsContainer .preset-chip').forEach(btn => {
-    btn.classList.toggle('active', btn.getAttribute('data-chip-ip') === ip);
-  });
+  const picker = document.getElementById('nmapTargetPicker');
+  if (!picker) return;
+  const match = Array.from(picker.options).some(opt => opt.value === ip);
+  picker.value = match ? ip : '';
+}
+
+function onNmapTargetPicked(select) {
+  const opt = select.options[select.selectedIndex];
+  if (!opt || !opt.value) return;
+  selectNmapTargetPreset(opt.value, opt.dataset.label || '');
 }
 
 function onNmapHostInputChange(val) {
@@ -44,45 +51,43 @@ function selectNmapTargetPreset(ip, label) {
   syncNmapChipHighlight(ip);
 }
 
+let nmapPickerMarkup = '';
+
 function renderNmapDeviceChips() {
-  const wrap = document.getElementById('nmapDeviceChipsContainer');
-  if (!wrap) return;
+  const picker = document.getElementById('nmapTargetPicker');
+  if (!picker) return;
+  // Do not rebuild the list while someone is choosing from it.
+  if (document.activeElement === picker) return;
   const rows = typeof buildUnifiedDeviceRows === 'function' ? buildUnifiedDeviceRows() : [];
-  const active = rows.filter(r => !r.archived).slice(0, 10);
   const routerIp =
     (appState.router && appState.router.ip) ||
     (appState.config && appState.config.routerConfig && appState.config.routerConfig.ip) ||
     '192.168.0.1';
-  const selectedIp =
-    (document.getElementById('nmapHostInput') && document.getElementById('nmapHostInput').value.trim()) ||
-    routerIp;
+  const option = (ip, label) =>
+    `<option value="${esc(ip)}" data-label="${esc(label)}">${esc(label)} (${esc(ip)})</option>`;
+  const byName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''));
+  const active = rows.filter(r => !r.archived && r.ip && r.ip !== routerIp);
+  const monitored = active.filter(r => r.monitored).sort(byName);
+  const online = active.filter(r => !r.monitored && r.online).sort(byName);
 
-  const chips = [
-    `<button type="button" class="preset-chip ${
-      selectedIp === routerIp ? 'active' : ''
-    }" data-chip-ip="${esc(routerIp)}" onclick="selectNmapTargetPreset(${inlineString(
-      routerIp
-    )}, 'Main Gateway Router')">🔌 Gateway (${esc(routerIp)})</button>`,
-    `<button type="button" class="preset-chip ${
-      selectedIp === '127.0.0.1' ? 'active' : ''
-    }" data-chip-ip="127.0.0.1" onclick="selectNmapTargetPreset('127.0.0.1', 'Local Monitoring Host')">💻 Localhost (127.0.0.1)</button>`
-  ];
-
-  active.forEach(r => {
-    if (r.ip === routerIp) return;
-    const icon = r.monitored ? '📡' : '🖧';
-    chips.push(
-      `<button type="button" class="preset-chip ${
-        selectedIp === r.ip ? 'active' : ''
-      }" data-chip-ip="${esc(r.ip)}" onclick="selectNmapTargetPreset(${inlineString(r.ip)}, ${inlineString(
-        r.name
-      )})">${icon} ${esc(r.name)} (${esc(r.ip)})</button>`
-    );
-  });
-
-  wrap.innerHTML =
-    `<span style="font-size: 0.78rem; color: var(--text-dim); font-weight: 700;">Quick LAN Targets:</span> ` +
-    chips.join('');
+  let markup =
+    '<option value="">Choose a device…</option>' +
+    '<optgroup label="This network">' +
+    option(routerIp, 'Main router') +
+    option('127.0.0.1', 'This monitoring PC') +
+    '</optgroup>';
+  if (monitored.length) {
+    markup += `<optgroup label="Monitored devices">${monitored.map(r => option(r.ip, r.name || r.ip)).join('')}</optgroup>`;
+  }
+  if (online.length) {
+    markup += `<optgroup label="Other online devices">${online.map(r => option(r.ip, r.name || r.ip)).join('')}</optgroup>`;
+  }
+  if (markup !== nmapPickerMarkup) {
+    picker.innerHTML = markup;
+    nmapPickerMarkup = markup;
+  }
+  const hostInput = document.getElementById('nmapHostInput');
+  syncNmapChipHighlight((hostInput && hostInput.value) || routerIp);
 }
 
 async function loadNmapCatalog() {
@@ -128,7 +133,6 @@ async function runNmapPortScan(event) {
   const profileSelect = document.getElementById('nmapProfileSelect');
   const customInput = document.getElementById('nmapCustomPortsInput');
   const timeoutSelect = document.getElementById('nmapTimeoutSelect');
-  const btn = document.getElementById('btnStartNmapScan');
   const submit = document.getElementById('btnSubmitNmapScan');
 
   const host = hostInput?.value.trim();
@@ -143,10 +147,9 @@ async function runNmapPortScan(event) {
 
   hideNmapError();
   nmapScanInProgress = true;
-  if (submit) submit.disabled = true;
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = '⏳ Scanning Ports...';
+  if (submit) {
+    submit.disabled = true;
+    submit.textContent = 'Scanning…';
   }
 
   handlePortScanProgress({
@@ -177,10 +180,9 @@ async function runNmapPortScan(event) {
     showNmapError(err.message);
   } finally {
     nmapScanInProgress = false;
-    if (submit) submit.disabled = false;
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = '🛡️ Start Security Scan';
+    if (submit) {
+      submit.disabled = false;
+      submit.textContent = 'Run check';
     }
   }
 }
@@ -386,7 +388,7 @@ function renderAtRiskSpotlight(atRiskPorts) {
           <div class="at-risk-card-head">
             <div class="at-risk-port-title">
               <span class="mono" style="color: var(--accent-cyan);">TCP/${p.port}</span> — ${esc(p.observedService || p.service)}
-              <small style="display: block; font-size: 0.75rem; color: var(--text-dim); font-weight: 600;">Category: ${esc(p.category)} · Evidence: ${esc(nmapServiceEvidence(p))}</small>
+              <small style="display: block; font-size: 0.78rem; color: var(--text-dim); font-weight: 600;">Category: ${esc(p.category)} · Evidence: ${esc(nmapServiceEvidence(p))}</small>
             </div>
             <span class="risk-badge ${riskLower}">⚠️ ${esc(p.riskLevel)} RISK</span>
           </div>
@@ -472,16 +474,16 @@ function renderNmapPortsTable(report) {
     .map(p => {
       const state = p.state || 'unconfirmed';
       const stateStyle = state === 'open' ? 'online' : state === 'closed' ? '' : 'warning';
-      const stateBadge = `<span class="status-pill ${stateStyle}" style="font-size:0.65rem; padding:2px 7px;">${esc(state.toUpperCase())}</span>`;
+      const stateBadge = `<span class="status-pill ${stateStyle}" style="font-size:0.78rem; padding:2px 7px;">${esc(state.toUpperCase())}</span>`;
       const riskLower = String(p.riskLevel || 'LOW').toLowerCase();
       const riskBadge = p.open
-        ? `<span class="risk-badge ${riskLower}" style="font-size:0.64rem; padding:2px 7px;">${esc(p.riskLevel)} REVIEW</span>`
+        ? `<span class="risk-badge ${riskLower}" style="font-size:0.78rem; padding:2px 7px;">${esc(p.riskLevel)} REVIEW</span>`
         : '';
       const latency = p.latencyMs != null ? ` · ${p.latencyMs} ms` : '';
       const evidenceLine = `<div class="dev-row-sub" style="margin-top:3px;">${esc((p.reason || '').replaceAll('-', ' '))}${latency}</div>`;
 
       const cpeLine = p.cpe
-        ? `<div class="dev-row-sub mono" style="margin-top:2px; font-size:0.68rem;">${esc(p.cpe)}</div>`
+        ? `<div class="dev-row-sub mono" style="margin-top:2px; font-size:0.78rem;">${esc(p.cpe)}</div>`
         : '';
 
       return `
@@ -500,13 +502,13 @@ function renderNmapPortsTable(report) {
             <span class="dev-row-title">${p.open ? esc(p.observedService || p.service) : '—'}</span>
             ${p.open ? `<span class="dev-row-sub">${esc(nmapServiceEvidence(p))}</span>` : ''}
           </td>
-          <td class="mono" style="font-size: 0.74rem; color: var(--text-muted);">
+          <td class="mono" style="font-size: 0.78rem; color: var(--text-muted);">
             ${p.open ? esc(p.banner || "No banner received") : "—"}${cpeLine}
           </td>
-          <td style="font-size: 0.76rem; color: var(--text-muted);">
+          <td style="font-size: 0.78rem; color: var(--text-muted);">
             ${p.open ? `<strong>${esc(nmapReviewEvidence(p))}</strong><div>${esc(p.exposureRisk)}</div>` : "—"}
           </td>
-          <td style="font-size: 0.76rem; color: var(--text-main);">
+          <td style="font-size: 0.78rem; color: var(--text-main);">
             ${p.open ? esc(p.remediation) : "—"}
           </td>
           <td style="text-align: right;">
@@ -619,17 +621,17 @@ function renderNmapScanHistory() {
       const hasCached = Boolean(nmapCatalogReports[rid]);
       return `
       <tr>
-        <td style="font-size: 0.76rem; color: var(--text-dim);">${esc(fmtTime(h.timestamp))}</td>
+        <td style="font-size: 0.78rem; color: var(--text-dim);">${esc(fmtTime(h.timestamp))}</td>
         <td><strong>${esc(h.deviceLabel || h.host)}</strong></td>
         <td class="mono" style="color: var(--accent-cyan);">${esc(h.ip)}</td>
-        <td style="font-size: 0.76rem;">${esc(h.profileLabel)}</td>
+        <td style="font-size: 0.78rem;">${esc(h.profileLabel)}</td>
         <td>
           <div class="row-actions-group" style="justify-content:flex-start;">
-            <span class="status-pill online" style="font-size:0.64rem; padding:2px 7px;">${h.openCount} Open</span>
+            <span class="status-pill online" style="font-size:0.78rem; padding:2px 7px;">${h.openCount} Open</span>
             ${
               h.atRiskCount > 0
-                ? `<span class="status-pill offline" style="font-size:0.64rem; padding:2px 7px;">⚠️ ${h.atRiskCount} Risk</span>`
-                : `<span class="status-pill online" style="font-size:0.64rem; padding:2px 7px;">0 Risk</span>`
+                ? `<span class="status-pill offline" style="font-size:0.78rem; padding:2px 7px;">⚠️ ${h.atRiskCount} Risk</span>`
+                : `<span class="status-pill online" style="font-size:0.78rem; padding:2px 7px;">0 Risk</span>`
             }
           </div>
         </td>

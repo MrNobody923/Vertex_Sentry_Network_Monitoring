@@ -115,7 +115,7 @@ function renderAlertsCenter() {
         ? `<span class="status-pill new">Failed ${alert.consecutiveFailures}x</span>`
         : '';
       const lastProbe = alert.lastProbeResult
-        ? `<div style="margin-top:6px; font-size:0.76rem; padding:5px 9px; border-radius:6px; background:var(--box-inner-bg); border:1px solid var(--border-subtle); color:var(--text-muted);">
+        ? `<div style="margin-top:6px; font-size:0.78rem; padding:5px 9px; border-radius:6px; background:var(--box-inner-bg); border:1px solid var(--border-subtle); color:var(--text-muted);">
              <strong>Last Re-Test (${esc(alert.lastProbeResult.status || 'CHECKED')}):</strong> ${esc(alert.lastProbeResult.feedback || '')}
              <span class="mono" style="margin-left:6px; color:var(--text-dim);">${esc(fmtTime(alert.lastProbeResult.testedAt))}</span>
            </div>`
@@ -123,7 +123,7 @@ function renderAlertsCenter() {
       const notes = (alert.notes || [])
         .map(
           n =>
-            `<div style="font-size:0.76rem; color:var(--text-muted); margin-top:4px;">💬 <strong>${esc(
+            `<div style="font-size:0.78rem; color:var(--text-muted); margin-top:4px;">💬 <strong>${esc(
               n.author
             )}:</strong> ${esc(n.text)}</div>`
         )
@@ -135,10 +135,10 @@ function renderAlertsCenter() {
               <span class="status-pill ${isCrit ? 'offline' : isInfo ? 'new' : 'warning'}">${esc(
         alert.severity
       )}</span>
-              <span class="mono-chip" style="font-size:0.7rem;">${catLabel}</span>
+              <span class="mono-chip" style="font-size:0.78rem;">${catLabel}</span>
               ${fails}
               <strong>${esc(alert.title)}</strong>
-              <code style="font-size:0.75rem; color:var(--accent-cyan);">${esc(
+              <code style="font-size:0.78rem; color:var(--accent-cyan);">${esc(
                 alert.target || alert.ip || ''
               )}</code>
               ${
@@ -160,7 +160,7 @@ function renderAlertsCenter() {
             }
             ${
               Array.isArray(alert.remediation) && alert.remediation.length
-                ? `<ul style="margin:4px 0 0 16px; font-size:0.77rem; color:var(--text-dim);">${alert.remediation
+                ? `<ul style="margin:4px 0 0 16px; font-size:0.78rem; color:var(--text-dim);">${alert.remediation
                     .map(step => `<li>${esc(step)}</li>`)
                     .join('')}</ul>`
                 : alert.solution
@@ -561,18 +561,18 @@ function renderRouterSection() {
                     <tr style="${isSel ? 'background: rgba(56, 189, 248, 0.08);' : ''}">
                       <td class="mono" style="color:var(--accent-cyan); font-weight:700;">
                         ${esc(r.ip)}
-                        ${isSel ? '<div style="font-size:0.65rem;color:var(--accent-green);">● VIEWING</div>' : ''}
+                        ${isSel ? '<div style="font-size:0.78rem;color:var(--accent-green);">● VIEWING</div>' : ''}
                       </td>
                       <td>
                         <strong>${esc(r.model || `Router (${r.ip})`)}</strong>
-                        <div style="font-size:0.72rem; color:var(--text-dim);">${esc(r.role || (r.isPrimary ? 'Main Gateway' : 'Secondary Router'))} · ${esc(String(r.protocol || 'http').toUpperCase())}</div>
+                        <div style="font-size:0.78rem; color:var(--text-dim);">${esc(r.role || (r.isPrimary ? 'Main Gateway' : 'Secondary Router'))} · ${esc(String(r.protocol || 'http').toUpperCase())}</div>
                       </td>
                       <td>
                         <span class="status-pill ${online ? 'online' : 'offline'}">${online ? 'ONLINE' : 'OFFLINE'}</span>
                       </td>
                       <td class="mono">${r.latencyMs != null ? `${r.latencyMs} ms` : '—'}</td>
-                      <td class="mono" style="font-size:0.76rem;">${esc(openPortsStr)}</td>
-                      <td><span class="status-pill ${telCls}" style="font-size:0.66rem;">${esc(telLabel)}</span></td>
+                      <td class="mono" style="font-size:0.78rem;">${esc(openPortsStr)}</td>
+                      <td><span class="status-pill ${telCls}" style="font-size:0.78rem;">${esc(telLabel)}</span></td>
                       <td style="text-align: right;">
                         <div class="row-actions-group">
                           <button type="button" class="btn btn-secondary btn-xs" onclick="selectRouterForInspection(${inlineString(r.ip)})">Inspect</button>

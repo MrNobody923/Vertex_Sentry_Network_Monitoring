@@ -168,6 +168,42 @@ class DjangoDashboardTests(unittest.TestCase):
                     self.assertGreater(timing["receivedAtMs"], observed)
                     self.assertGreaterEqual(timing["publishedAtMs"], timing["receivedAtMs"])
 
+    def test_gaming_daily_report_json_csv_and_bad_day(self):
+        session = {
+            "startedAt": "2026-12-08T01:00:00.000Z",
+            "lastSeen": "2026-12-08T01:30:00.000Z",
+            "seconds": 1800,
+            "durationKnown": True,
+            "deviceName": "=Phone A",
+            "ip": "192.168.1.50",
+            "gameName": "Mobile Legends",
+        }
+        self.monitor.get_activity_day_report.return_value = {
+            "kind": "games",
+            "day": "2026-12-08",
+            "sessions": [session],
+        }
+        response = self.client.get("/api/gaming/daily?kind=games&day=2026-12-08")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["day"], "2026-12-08")
+        self.monitor.get_activity_day_report.assert_called_with("2026-12-08", "games")
+
+        self.client.get("/api/gaming/daily")
+        self.monitor.get_activity_day_report.assert_called_with(None, "games")
+
+        export = self.client.get("/api/gaming/daily/export?kind=games&day=2026-12-08")
+        self.assertEqual(export.status_code, 200)
+        self.assertIn('filename="games-activity-2026-12-08.csv"', export.headers["Content-Disposition"])
+        rows = list(csv.DictReader(io.StringIO(export.content.decode("utf-8-sig"))))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["seconds"], "1800")
+        self.assertFalse(rows[0]["deviceName"].startswith("="), "CSV cells must be formula-safe")
+
+        self.monitor.get_activity_day_report.side_effect = ValueError("day must be YYYY-MM-DD")
+        bad = self.client.get("/api/gaming/daily?day=yesterday")
+        self.assertEqual(bad.status_code, 400)
+        self.assertIn("YYYY-MM-DD", bad.content.decode())
+
     def test_named_routes_take_precedence_over_device_ids(self):
         for path, allow in (
             ("/api/devices/history", "GET"),

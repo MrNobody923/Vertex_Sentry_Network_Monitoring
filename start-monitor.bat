@@ -5,6 +5,9 @@ title Vertex Sentry
 
 set "PYTHON_EXE=.venv\Scripts\python.exe"
 set "PULSE_ENABLE_DNS_FORWARDING=1"
+REM Let other office PCs open the dashboard at http://192.168.2.81:3000 (sign-in still required).
+set "PULSE_BIND_HOST=0.0.0.0"
+set "PULSE_ALLOWED_HOSTS=192.168.2.81,DESKTOP-AEOSVL6"
 if exist "%PYTHON_EXE%" goto dependencies
 
 where py >nul 2>nul

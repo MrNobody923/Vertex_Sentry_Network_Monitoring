@@ -513,7 +513,8 @@ function renderFacebookSection() {
             <div class="game-title-method">${esc(item.detectionMethod || 'Network Detection')}</div>
           </div>
           <div class="game-col-device">
-            <div class="game-device-main">${esc(item.deviceName)} <span class="mono" style="font-weight:500;">(IP: ${esc(item.ip)}${mac ? ` · MAC: ${esc(mac)}` : ''}${esc(cleanDevType)})</span></div>
+            <div class="game-device-main">${esc(item.deviceName)}</div>
+            <div class="game-device-sub"><span class="mono">${esc(item.ip)}</span>${mac ? ` · <span class="mono">${esc(mac)}</span>` : ''}${esc(cleanDevType)}</div>
             ${item.player ? `<div class="game-device-sub">Windows account ${esc(item.player)}</div>` : ''}
             <div class="game-device-sub">${esc(item.connectedTo || 'Connection unknown')} · Signal: <code>${esc(item.matchedIndicator || '—')}</code></div>
           </div>

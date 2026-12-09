@@ -9,7 +9,7 @@
   'use strict';
 
   const REFRESH_MS = 60000;
-  const SESSION_PAGE = 100;
+  const SESSION_PAGE = 25;
   const LABELS = {
     games: { noun: 'game', items: 'Top games', empty: 'No game activity was detected on this day.' },
     facebook: { noun: 'Facebook', items: 'App vs website', empty: 'No Facebook activity was detected on this day.' }

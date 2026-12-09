@@ -401,7 +401,7 @@ html:not([data-theme="light"]) .kuma-stat-value {
 .device-list-table th {
   text-transform: uppercase;
   letter-spacing: 0.09em;
-  font-size: 0.72rem;
+  font-size: 0.78rem;
 }
 
 .device-list-table tbody tr { transition: background 0.14s ease; }
@@ -446,7 +446,7 @@ html:not([data-theme="light"]) .kuma-stat-value {
   background: color-mix(in srgb, var(--chip-accent) 8%, var(--box-inner-bg));
   color: var(--text-muted);
   font: inherit;
-  font-size: 0.76rem;
+  font-size: 0.78rem;
   font-weight: 600;
   cursor: pointer;
   transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;

@@ -96,7 +96,16 @@ function renderExecutiveBanner() {
   }
 }
 
+const DEVICE_PAGE_SIZE = 50;
+let deviceListLimit = DEVICE_PAGE_SIZE;
+
+function showMoreDevices(all = false) {
+  deviceListLimit = all ? Infinity : deviceListLimit + DEVICE_PAGE_SIZE;
+  renderOverviewAndLanCardsAndList();
+}
+
 function selectDeviceFilter(filter, scrollToList = false, syncRoute = true) {
+  if (filter !== currentDeviceFilter) deviceListLimit = DEVICE_PAGE_SIZE;
   currentDeviceFilter = filter;
   renderOverviewAndLanCardsAndList();
   if (syncRoute && currentWorkspace === 'devices') setWorkspaceHash('devices');
@@ -107,6 +116,7 @@ function selectDeviceFilter(filter, scrollToList = false, syncRoute = true) {
 
 function handleDeviceSearch(value) {
   currentDeviceSearch = String(value || '').trim().toLowerCase();
+  deviceListLimit = DEVICE_PAGE_SIZE;
   renderOverviewAndLanCardsAndList();
   if (currentWorkspace === 'devices') setWorkspaceHash('devices', true);
 }
@@ -136,7 +146,9 @@ function renderOverviewAndLanCardsAndList() {
   setTxt('ovCardDisconnected', disconnectedRows.length);
 
   // Update Left Sidebar Badges & Quick Filter Counts
-  setTxt('sideBadgeDevices', activeRows.length);
+  setTxt('sideBadgeDevices', `${connectedRows.length}/${activeRows.length}`);
+  const sideDevicesEl = document.getElementById('sideBadgeDevices');
+  if (sideDevicesEl) sideDevicesEl.title = `${connectedRows.length} online now, out of ${activeRows.length} known devices`;
   setTxt('sideFiltAll', activeRows.length);
   setTxt('sideFiltConnected', connectedRows.length);
   setTxt('sideFiltFavorites', favRows.length);
@@ -262,7 +274,8 @@ function renderOverviewAndLanCardsAndList() {
     return;
   }
 
-  const markup = filtered
+  const pageRows = filtered.slice(0, deviceListLimit);
+  const markup = pageRows
     .map((row, idx) => {
       let statusClass = 'online';
       let statusLabel = 'ONLINE';
@@ -283,17 +296,17 @@ function renderOverviewAndLanCardsAndList() {
       }
 
       const badges = [
-        `<span class="status-pill ${statusClass}" style="font-size:0.66rem; padding:3px 8px;">${esc(statusLabel)}</span>`,
+        `<span class="status-pill ${statusClass}" style="font-size:0.78rem; padding:3px 8px;">${esc(statusLabel)}</span>`,
         row.isNew ? '<span class="status-pill new">Needs review</span>' : '',
         row.reviewIgnored ? '<span class="status-pill new">Review ignored</span>' : '',
-        row.archived ? '<span class="status-pill warning" style="font-size:0.64rem; padding:2px 6px;">ARCHIVED</span>' : ''
+        row.archived ? '<span class="status-pill warning" style="font-size:0.78rem; padding:2px 6px;">ARCHIVED</span>' : ''
       ]
         .filter(Boolean)
         .join(' ');
 
       const portsHint =
         row.monitored && row.openPorts && row.openPorts.length
-          ? `<div style="font-size:0.68rem;color:var(--accent-cyan);">Open Ports: ${esc(
+          ? `<div style="font-size:0.78rem;color:var(--accent-cyan);">Open Ports: ${esc(
               row.openPorts.join(', ')
             )}</div>`
           : '';
@@ -304,7 +317,7 @@ function renderOverviewAndLanCardsAndList() {
           } <small style="color:var(--text-dim); font-weight:500;">(${
             row.packetLossPct == null ? '—' : row.packetLossPct + '% unanswered'
           })</small></div>${portsHint}`
-        : `<div style="color:var(--text-muted); font-size:0.76rem; font-weight:600;">${
+        : `<div style="color:var(--text-muted); font-size:0.78rem; font-weight:600;">${
             row.online ? `Observed via ${esc(row.location)}` : 'Not observed in the latest scan'
           }</div>`;
 
@@ -332,14 +345,14 @@ function renderOverviewAndLanCardsAndList() {
       }
 
       const roleLabel = row.monitored || customRoleLabels[row.role]
-        ? `<span class="status-pill new" style="font-size:0.65rem; padding:2px 7px;">${esc(roleBadgeText)}</span>`
-        : `<span style="color:var(--text-main); font-size:0.76rem; font-weight:700;">LAN / Wi-Fi Asset</span>`;
+        ? `<span class="status-pill new" style="font-size:0.78rem; padding:2px 7px;">${esc(roleBadgeText)}</span>`
+        : `<span style="color:var(--text-main); font-size:0.78rem; font-weight:700;">LAN / Wi-Fi Asset</span>`;
       const vendorText = row.hardwareModel && row.hardwareModel !== row.vendor
         ? `${row.vendor || '—'} · ${row.hardwareModel}`
         : (row.vendor || '—');
       const apAssocSubtext =
         row.apAssociation && (row.apAssociation.apName || row.apAssociation.apIp)
-          ? `<div style="font-size:0.69rem;color:var(--accent-cyan);margin-top:2px;">📡 Via ${esc(
+          ? `<div style="font-size:0.78rem;color:var(--accent-cyan);margin-top:2px;">📡 Via ${esc(
               row.apAssociation.apName || row.apAssociation.apIp
             )}${row.apAssociation.band ? ` · ${esc(row.apAssociation.band)}` : ''}${
               row.apAssociation.rssi != null ? ` (${esc(row.apAssociation.rssi)} dBm)` : ''
@@ -352,14 +365,14 @@ function renderOverviewAndLanCardsAndList() {
           row.connectivityState === 'ONLINE_NO_INTERNET' ||
           row.status === 'warning') &&
         row.diagnosisSummary
-          ? `<div style="margin-top:3px;font-size:0.71rem;color:${
+          ? `<div style="margin-top:3px;font-size:0.78rem;color:${
               row.status === 'offline' ? 'var(--accent-red)' : 'var(--accent-amber)'
             };font-weight:700;">⚠️ ${esc(row.diagnosisSummary)}</div>`
           : '';
 
       return `
         <tr>
-          <td class="mono" style="color: var(--text-dim); font-size: 0.76rem;">${idx + 1}</td>
+          <td class="mono" style="color: var(--text-dim); font-size: 0.78rem;">${idx + 1}</td>
           <td>
             <button type="button" class="dev-row-title device-connection-link" aria-haspopup="dialog" onclick="openDeviceConnection(${inlineString(row.ip)})">${esc(row.name)}</button>
             <span class="dev-row-sub">${esc(row.location)}</span>
@@ -374,13 +387,13 @@ function renderOverviewAndLanCardsAndList() {
             <div class="mono" style="color: var(--accent-cyan); font-weight: 700; font-size: 0.8rem;">${esc(
               row.ip
             )}</div>
-            <div class="mono" style="font-size: 0.71rem; color: var(--text-dim); margin-top: 1px;">${esc(
+            <div class="mono" style="font-size: 0.78rem; color: var(--text-dim); margin-top: 1px;">${esc(
               row.observedMac || '—'
             )}</div>
           </td>
           <td>
             ${telemetry}
-            <div style="font-size: 0.7rem; color: var(--text-dim); margin-top: 2px;">${esc(
+            <div style="font-size: 0.78rem; color: var(--text-dim); margin-top: 2px;">${esc(
               fmtTime(row.lastSeen)
             )}</div>
             ${row.monitored ? `<small class="dev-row-sub">${esc(formatProbeAge(row.lastProbeAt, row.probeIntervalSec))}</small>` : ''}
@@ -390,8 +403,13 @@ function renderOverviewAndLanCardsAndList() {
           </td>
           <td style="text-align: right;">
             <div class="row-actions-group">
-              <button type="button" class="btn btn-secondary btn-xs" onclick="openDeviceHistory(${inlineString(row.id || '')}, ${inlineString(row.mac || '')})">History</button>
-              ${row.id && row.type === 'switch' && !row.archived ? `<button type="button" class="btn btn-secondary btn-xs" onclick="openSwitchPorts(${inlineString(row.id)})">Switch ports</button>` : ''}
+              ${
+                !row.authorized && row.mac
+                  ? `<button type="button" class="btn btn-primary btn-xs" onclick="authorizeLanDevice(${inlineString(
+                      row.mac
+                    )})">Approve</button>`
+                  : ''
+              }
               <button type="button" class="star-btn ${
                 row.favorite ? 'active' : ''
               }" onclick="toggleDeviceFavorite(${inlineString(
@@ -399,18 +417,23 @@ function renderOverviewAndLanCardsAndList() {
       )})" aria-label="Favourite ${esc(row.name)}" aria-pressed="${row.favorite}" title="Toggle Favourite">
                 ${row.favorite ? '★' : '☆'}
               </button>
+              <details class="row-more">
+                <summary class="btn btn-secondary btn-xs" aria-label="More actions for ${esc(row.name)}">More ▾</summary>
+                <div class="row-more-menu" role="group" aria-label="Actions for ${esc(row.name)}">
+              <button type="button" class="btn btn-secondary btn-xs" onclick="openDeviceHistory(${inlineString(row.id || '')}, ${inlineString(row.mac || '')})">History</button>
+              ${row.id && row.type === 'switch' && !row.archived ? `<button type="button" class="btn btn-secondary btn-xs" onclick="openSwitchPorts(${inlineString(row.id)})">Switch ports</button>` : ''}
               <button type="button" class="btn btn-secondary btn-xs" onclick="scanDevicePorts(${inlineString(
                 row.ip
               )}, ${inlineString(row.name)})" title="Run Nmap Port &amp; Risk Audit on ${esc(
         row.ip
-      )}">Ports</button>
+      )}">Check ports</button>
               ${
                 row.mac
                   ? `<button type="button" class="btn btn-secondary btn-xs" onclick="editDeviceProfile(${inlineString(
                       row.mac
                     )}, ${inlineString(row.role || '')}, ${inlineString(
                       row.customName || row.name || ''
-                    )})" title="Set custom name and device role tag">Tag</button>`
+                    )})" title="Set custom name and device role tag">Rename / tag</button>`
                   : ''
               }
               ${
@@ -432,14 +455,11 @@ function renderOverviewAndLanCardsAndList() {
                       row.ip
                     )}, ${inlineString(row.mac || '')}, ${inlineString(
                       encodeURIComponent(row.name || row.ip)
-                    )})" title="Promote this LAN device to Monitored Access Point / Router">+ Track AP</button>`
+                    )})" title="Promote this LAN device to Monitored Access Point / Router">Monitor this device</button>`
               }
               ${
                 !row.authorized && row.mac
-                  ? `<button type="button" class="btn btn-primary btn-xs" onclick="authorizeLanDevice(${inlineString(
-                      row.mac
-                    )})">Approve</button>
-                    <button type="button" class="btn btn-secondary btn-xs" onclick="setDeviceReviewIgnored(${inlineString(row.mac)}, ${!row.reviewIgnored})">${row.reviewIgnored ? 'Return to review' : 'Ignore'}</button>`
+                  ? `<button type="button" class="btn btn-secondary btn-xs" onclick="setDeviceReviewIgnored(${inlineString(row.mac)}, ${!row.reviewIgnored})">${row.reviewIgnored ? 'Return to review' : 'Ignore'}</button>`
                   : ''
               }
               <button type="button" class="btn btn-secondary btn-xs" onclick="toggleDeviceArchive(${inlineString(
@@ -447,13 +467,23 @@ function renderOverviewAndLanCardsAndList() {
               )})">
                 ${row.archived ? 'Restore' : 'Archive'}
               </button>
+                </div>
+              </details>
             </div>
           </td>
         </tr>
       `;
     })
     .join('');
-  renderDashboardControls(tbody, markup);
+  const remaining = filtered.length - pageRows.length;
+  const pager = remaining > 0
+    ? `<tr class="device-pager-row"><td colspan="7">
+        <span>Showing ${pageRows.length} of ${filtered.length} devices</span>
+        <button type="button" class="btn btn-secondary btn-xs" onclick="showMoreDevices()">Show ${Math.min(DEVICE_PAGE_SIZE, remaining)} more</button>
+        <button type="button" class="btn btn-secondary btn-xs" onclick="showMoreDevices(true)">Show all</button>
+      </td></tr>`
+    : '';
+  renderDashboardControls(tbody, markup + pager);
 }
 
 let deviceHistoryRequest = 0;
@@ -1004,14 +1034,14 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
                 <div>
                   <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
                     ${badgeHtml}
-                    <span class="status-pill new" style="font-size:0.72rem;">${esc(roleIcon)}</span>
+                    <span class="status-pill new" style="font-size:0.78rem;">${esc(roleIcon)}</span>
                     <span class="mono-chip" style="color:var(--accent-cyan);">IP: ${esc(
                       dev.ip
                     )}</span>
                     <span class="mono-chip" style="color:var(--text-muted);">MAC: ${esc(
                       dev.observedMac || '—'
                     )}</span>
-                    <span style="font-size:0.76rem; color:var(--text-muted); font-weight:600;">📍 ${esc(
+                    <span style="font-size:0.78rem; color:var(--text-muted); font-weight:600;">📍 ${esc(
                       dev.location || dev.subnet || 'Office LAN'
                     )}</span>
                   </div>
@@ -1040,7 +1070,7 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
 
               <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:12px; margin-top:8px;">
                 <div style="background:var(--bg-card); border:1px solid var(--border-subtle); border-radius:10px; padding:11px 14px;">
-                  <div style="font-size:0.72rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--text-dim); font-weight:800; margin-bottom:4px;">
+                  <div style="font-size:0.78rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--text-dim); font-weight:800; margin-bottom:4px;">
                     🔍 What Went Wrong
                   </div>
                   <div style="font-size:0.84rem; font-weight:800; color:${
@@ -1051,7 +1081,7 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
                   <p style="font-size:0.81rem; color:var(--text-main); margin:0; line-height:1.45;">
                     ${esc(diagSummary)}
                   </p>
-                  <div style="margin-top:8px; font-size:0.75rem; color:var(--text-muted); display:flex; gap:12px; flex-wrap:wrap;">
+                  <div style="margin-top:8px; font-size:0.78rem; color:var(--text-muted); display:flex; gap:12px; flex-wrap:wrap;">
                     <span><strong>Check Method:</strong> ${esc(
                       dev.probeMethod || 'Network + Ping Check'
                     )}</span>
@@ -1065,7 +1095,7 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
                 </div>
 
                 <div style="background:var(--bg-card); border:1px solid var(--border-subtle); border-radius:10px; padding:11px 14px;">
-                  <div style="font-size:0.72rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--accent-cyan); font-weight:800; margin-bottom:6px;">
+                  <div style="font-size:0.78rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--accent-cyan); font-weight:800; margin-bottom:6px;">
                     🛠️ How to Fix It
                   </div>
                   <ol style="margin:0; padding-left:18px; font-size:0.81rem; color:var(--text-main); line-height:1.5;">
@@ -1128,12 +1158,12 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
               const t = String(dev.type || 'ap').toLowerCase();
               const roleBadge =
                 t === 'gateway'
-                  ? '<span class="status-pill new" style="font-size:0.7rem;">🌐 Main Router</span>'
+                  ? '<span class="status-pill new" style="font-size:0.78rem;">🌐 Main Router</span>'
                   : t === 'router'
-                  ? '<span class="status-pill new" style="font-size:0.7rem;">🌐 Router</span>'
+                  ? '<span class="status-pill new" style="font-size:0.78rem;">🌐 Router</span>'
                   : t === 'switch'
-                  ? '<span class="status-pill new" style="font-size:0.7rem;">🔀 Network Switch</span>'
-                  : '<span class="status-pill new" style="font-size:0.7rem;">📡 Wi-Fi AP</span>';
+                  ? '<span class="status-pill new" style="font-size:0.78rem;">🔀 Network Switch</span>'
+                  : '<span class="status-pill new" style="font-size:0.78rem;">📡 Wi-Fi AP</span>';
 
               const netBadge = isDown
                 ? '<span class="status-pill offline">🔴 DOWN / OFFLINE</span>'
@@ -1167,7 +1197,7 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
                   <td class="mono" style="font-size:0.78rem; color:var(--text-muted);">${esc(
                     dev.observedMac || '—'
                   )}</td>
-                  <td class="mono" style="font-size:0.76rem;">${esc(portsInfo)}</td>
+                  <td class="mono" style="font-size:0.78rem;">${esc(portsInfo)}</td>
                   <td class="mono">
                     ${dev.latencyMs != null ? `${dev.latencyMs} ms` : '—'}
                     <small style="color:var(--text-dim);">(${
@@ -1177,7 +1207,7 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
                   <td>${netBadge}</td>
                   <td>
                     <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-                      <span style="font-size:0.76rem; font-weight:${
+                      <span style="font-size:0.78rem; font-weight:${
                         isDown || isNoNet ? '700' : '400'
                       }; color:${
                         isDown
@@ -1186,11 +1216,7 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
                           ? 'var(--accent-amber)'
                           : 'var(--text-muted)'
                       }; max-width:260px;">
-                        ${esc(
-                          isDown || isNoNet
-                            ? dev.likelyFault || 'Check PoE & Cable'
-                            : 'Communicating normally'
-                        )}
+                        ${isDown || isNoNet ? esc(dev.likelyFault || 'Check PoE & Cable') : ''}
                       </span>
                       <div class="row-actions-group">
                         ${

@@ -559,7 +559,6 @@ function renderGamingSection() {
       const sevLabel = pendingRestore ? 'Restore Pending' : isBlocked ? 'Restricted' : hint || (item.isActive ? gameSessionStatus(item) : item.isDismissed ? 'Dismissed' : 'Ended');
       const ts = formatTerminalTime(item.timestamp, 8);
       const itemMac = resolveGameDeviceMac(item.ip, item.mac || activeRuleMatch?.mac);
-      const macPart = itemMac ? ` · ${itemMac}` : '';
       const devType = item.deviceType && !item.deviceType.startsWith('MAC ') ? ` · ${item.deviceType}` : '';
       const actionsHtml = activeRuleMatch
         ? `<button type="button" class="btn btn-secondary btn-xs game-btn-restore" onclick="unblockGameRule(${inlineString(
@@ -587,7 +586,8 @@ function renderGamingSection() {
             <div class="game-title-method">${esc(item.detectionMethod || 'Network Detection')}</div>
           </div>
           <div class="game-col-device">
-            <div class="game-device-main">${esc(item.deviceName)} <span class="mono" style="font-weight:500;">(${esc(item.ip)}${esc(macPart)}${esc(devType)})</span></div>
+            <div class="game-device-main">${esc(item.deviceName)}</div>
+            <div class="game-device-sub"><span class="mono">${esc(item.ip)}</span>${itemMac ? ` · <span class="mono">${esc(itemMac)}</span>` : ''}${esc(devType)}</div>
             ${item.player ? `<div class="game-device-sub">Windows account ${esc(item.player)}</div>` : ''}
             <div class="game-device-sub">${esc(item.connectedTo || 'Connection unknown')} · Signal: <code>${esc(item.matchedIndicator || '—')}</code></div>
           </div>
@@ -782,10 +782,8 @@ function showGameDetectedToast(detection) {
       </div>
       <div class="game-toast-title">${esc(detection.gameName)}</div>
       <div class="game-toast-meta">
-        <div><strong>Device:</strong> ${esc(detection.deviceName)} <span class="mono">(${esc(detection.ip)}${resolveGameDeviceMac(detection.ip, detection.mac) ? ` · ${esc(resolveGameDeviceMac(detection.ip, detection.mac))}` : ''})</span></div>
-        ${detection.player ? `<div><strong>Windows account</strong> ${esc(detection.player)}</div>` : ''}
-        <div><strong>Via:</strong> ${esc(detection.connectedTo)}</div>
-        <div class="dev-row-sub">${esc(detection.matchedIndicator || '')} · ${esc(detection.detectionMethod || '')}</div>
+        <div><strong>${esc(detection.deviceName)}</strong>${String(detection.deviceName || '').includes(detection.ip) ? '' : ` <span class="mono">${esc(detection.ip)}</span>`}</div>
+        ${detection.player ? `<div>Windows account: ${esc(detection.player)}</div>` : ''}
       </div>
       <div class="game-toast-actions">
         ${
@@ -800,10 +798,10 @@ function showGameDetectedToast(detection) {
       </div>
     `;
     container.prepend(card);
-    while (container.children.length > 4) {
+    while (container.children.length > 2) {
       container.lastElementChild.remove();
     }
-    const timer = setTimeout(() => dismissGameToast(toastId), 12000);
+    const timer = setTimeout(() => dismissGameToast(toastId), 9000);
     gameToastTimers.set(toastId, timer);
   }
 
