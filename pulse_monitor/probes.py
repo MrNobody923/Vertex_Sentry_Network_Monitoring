@@ -26,7 +26,14 @@ if os.name == "nt":
 
 from typing import TYPE_CHECKING, cast
 
-from .config import ISP_TARGETS, ROUTER_PORTS, manual_speed_tests_enabled, runtime_attr, utc_now
+from .config import (
+    ISP_TARGETS,
+    ROUTER_PORTS,
+    manual_speed_tests_enabled,
+    normalize_mac,
+    runtime_attr,
+    utc_now,
+)
 from .router_game_control import RouterGameControl, TPLinkEncryptedControl, router_clients
 
 if TYPE_CHECKING:
@@ -1282,13 +1289,18 @@ class ProbesMixin:
                         for c in enc_clients
                         if c.get("ip") and c.get("name") and c["name"] != c["ip"]
                     }
-                    dhcp_macs_enc = {
-                        c["ip"]: normalize_mac(c["mac"])
-                        for c in enc_clients
-                        if c.get("ip") and c.get("mac")
-                    }
+                    dhcp_macs_enc = {}
+                    for c in enc_clients:
+                        if c.get("ip") and c.get("mac"):
+                            try:
+                                dhcp_macs_enc[c["ip"]] = normalize_mac(c["mac"])
+                            except ValueError:
+                                continue
                     if dhcp_hosts_enc and hasattr(self, "_save_cached_hostnames"):
                         self._save_cached_hostnames(dhcp_hosts_enc, dhcp_macs_enc)
+            elif enc_ctrl is not None and enc_ctrl.last_error:
+                # Surface why device names and AP zones are missing instead of failing silently.
+                state["authError"] = str(enc_ctrl.last_error)[:240]
         if open_ports and stok and (scheme != "https" or admin_scheme == "https"):
             encoded_stok = urllib.parse.quote(stok, safe="")
             ports_payload = self._luci_post(

@@ -17,11 +17,10 @@ import time
 from collections.abc import Iterable
 from pathlib import Path
 
+from .facebook_detector import FacebookActivityDetector
 from .quic_crypto import (
     _DPI_STREAM_LOCK,
-    _FB_RESOLVED_FLOW_IPS,
     _TLS_TCP_FRAGMENTS,
-    _extract_dns_answer_ipv4s,
     extract_dns_qname_payload,
     extract_http_host,
     extract_quic_sni,
@@ -185,6 +184,61 @@ def _get_game_ports_set() -> frozenset[int]:
     return _NETSTAT_GAME_PORTS
 
 
+def _domain_observation(ip, remote_ip, domain, port, protocol, method, ts_epoch, matcher, include_context):
+    signature = _match_sig_helper(domain=domain, matcher=matcher)
+    if not signature and not (
+        include_context
+        and (
+            FacebookActivityDetector.is_feed_asset_domain(domain)
+            or FacebookActivityDetector.is_messenger_domain(domain)
+        )
+    ):
+        return None
+    return {
+        "tsEpoch": ts_epoch,
+        "ip": ip,
+        "remoteIp": remote_ip,
+        "srcIp": ip,
+        "dstIp": remote_ip,
+        "gameId": signature["id"] if signature else "",
+        "gameName": signature["name"] if signature else "",
+        "domain": domain,
+        "port": port,
+        "protocol": protocol,
+        "detectionMethod": method,
+        "matchedIndicator": f"{protocol}: {domain}",
+        "isDnsQuery": protocol == "DNS",
+    }
+
+
+def confirm_capture_observation(
+    hit: dict,
+    detector: type[FacebookActivityDetector] = FacebookActivityDetector,
+    *,
+    observed_at: float | None = None,
+) -> dict | None:
+    """Apply the same Facebook evidence rules before publishing live or historical matches."""
+    domain = hit.get("domain")
+    if not domain:
+        return hit
+    sig = detector.match_domain(domain)
+    if not sig and hit.get("gameId"):
+        return hit
+    confirmed, evidence = detector.confirm_live_network_signal(
+        hit["ip"], domain, sig, observed_at=observed_at
+    )
+    if not confirmed:
+        return None
+    return {
+        **hit,
+        "gameId": confirmed["id"],
+        "gameName": confirmed["name"],
+        "domain": evidence,
+        "matchedIndicator": f"{hit['protocol']}: {evidence}",
+        "facebookConfirmed": True,
+    }
+
+
 def dissect_raw_packet(
     raw: bytes,
     dlt: int = 1,
@@ -194,6 +248,10 @@ def dissect_raw_packet(
     infra_ips: set[str] | None = None,
     self_ips: set[str] | None = None,
     _depth: int = 0,
+    *,
+    include_context: bool = False,
+    tls_fragments: dict[tuple[str, int, str, int], tuple[float, int, bytes]] | None = None,
+    quic_streams: dict[bytes, tuple[float, dict[int, bytes]]] | None = None,
 ) -> dict | None:
     """Dissect Ethernet/Loopback/Raw IPv4/IPv6 packet and match Wireshark DPI signatures."""
     if not raw or len(raw) < 20 or _depth > 2:
@@ -204,6 +262,7 @@ def dissect_raw_packet(
     self_set = self_ips or set()
     ports_set = game_ports if game_ports is not None else _get_game_ports_set()
 
+    fragments = _TLS_TCP_FRAGMENTS if tls_fragments is None else tls_fragments
     offset = 0
     eth_type = 0
     if dlt == 1:  # Ethernet (DLT_EN10MB)
@@ -253,6 +312,8 @@ def dissect_raw_packet(
         if ihl < 20 or total_len < ihl or offset + ihl > len(raw):
             return None
         ip_end = min(len(raw), offset + total_len)
+        if struct.unpack_from("!H", raw, offset + 6)[0] & 0x1FFF:
+            return None
         proto = raw[offset + 9]
         src_ip = socket.inet_ntop(socket.AF_INET, raw[offset + 12 : offset + 16])
         dst_ip = socket.inet_ntop(socket.AF_INET, raw[offset + 16 : offset + 20])
@@ -296,9 +357,13 @@ def dissect_raw_packet(
                     infra_ips=infra,
                     self_ips=self_set,
                     _depth=_depth + 1,
+                    include_context=include_context,
+                    tls_fragments=tls_fragments,
+                    quic_streams=quic_streams,
                 )
                 if res:
-                    res["detectionMethod"] = "Wireshark TZSP Stream"
+                    if not res.get("hintType"):
+                        res["detectionMethod"] = "Wireshark TZSP Stream"
                     res["reporterIp"] = src_ip
                 return res
             return None
@@ -337,7 +402,7 @@ def dissect_raw_packet(
     if not client_ip or client_ip in infra:
         return None
 
-    # 1. DNS Wire QNAME inspection (plus DNS Answer IP correlation for active Facebook HTTPS/QUIC flows)
+    # 1. Attribute DNS questions to their senders.
     if 53 in (sport, dport):
         dns_offset = 2 if proto == 6 else 0
         if len(app_payload) <= dns_offset + 2:
@@ -347,35 +412,17 @@ def dissect_raw_packet(
         if dport != 53:
             return None
         qname = extract_dns_qname_payload(app_payload, is_tcp=(proto == 6))
-        if qname:
-            from .game_detector import GameDetectorMixin
-
-            sig = _match_sig_helper(domain=qname, matcher=matcher)
-            if GameDetectorMixin.should_suppress_for_messenger(client_ip, qname, sig):
-                sig = None
-            if sig:
-                return {
-                    "tsEpoch": ts_epoch,
-                    "ip": client_ip,
-                    "remoteIp": remote_ip,
-                    "gameId": sig["id"],
-                    "gameName": sig["name"],
-                    "domain": qname,
-                    "port": dport if client_ip == src_ip else sport,
-                    "protocol": "DNS",
-                    "matchedIndicator": f"DNS Wire: {qname}",
-                    "detectionMethod": "Wireshark DNS Wire",
-                    "isDnsQuery": dport == 53,
-                    "srcIp": src_ip,
-                    "dstIp": dst_ip,
-                }
+        if qname and src_client and src_ip not in infra:
+            return _domain_observation(
+                src_ip, dst_ip, qname, dport, "DNS", "Wireshark DNS Wire", ts_epoch, matcher, include_context
+            )
         return None
 
     # 2. TLS ClientHello SNI inspection (with 2-segment Post-Quantum ML-KEM ClientHello reassembly)
     if proto == 6 and dport in (443, 8443) and app_payload:
         tls_buf = b""
         flow_k = (src_ip, sport, dst_ip, dport)
-        now_m = time.monotonic()
+        now_m = time.monotonic() if tls_fragments is None else ts_epoch
         if (
             len(app_payload) >= 48
             and app_payload[0] == 0x16
@@ -386,96 +433,71 @@ def dissect_raw_packet(
             tls_buf = app_payload
             if rec_len > len(app_payload) and rec_len <= 4096:
                 with _DPI_STREAM_LOCK:
-                    if len(_TLS_TCP_FRAGMENTS) > 256:
-                        stale = [k for k, v in _TLS_TCP_FRAGMENTS.items() if (now_m - v[0]) > 3.0]
+                    if len(fragments) > 256:
+                        stale = [k for k, v in fragments.items() if (now_m - v[0]) > 3.0]
                         for k in stale:
-                            _TLS_TCP_FRAGMENTS.pop(k, None)
-                    _TLS_TCP_FRAGMENTS[flow_k] = (now_m, rec_len, app_payload)
+                            fragments.pop(k, None)
+                    fragments[flow_k] = (now_m, rec_len, app_payload)
         else:
             with _DPI_STREAM_LOCK:
-                frag = _TLS_TCP_FRAGMENTS.get(flow_k)
+                frag = fragments.get(flow_k)
                 if frag and (now_m - frag[0]) <= 3.0:
                     combined = frag[2] + app_payload
                     if len(combined) >= frag[1] or len(combined) >= 4096:
-                        _TLS_TCP_FRAGMENTS.pop(flow_k, None)
+                        fragments.pop(flow_k, None)
                     else:
-                        _TLS_TCP_FRAGMENTS[flow_k] = (now_m, frag[1], combined)
+                        fragments[flow_k] = (now_m, frag[1], combined)
                     tls_buf = combined[:4096]
         if tls_buf:
             sni = extract_tls_sni(tls_buf)
-            if sni:
+            if sni and src_client and src_ip not in infra:
                 with _DPI_STREAM_LOCK:
-                    _TLS_TCP_FRAGMENTS.pop(flow_k, None)
-                from .game_detector import GameDetectorMixin
-
-                sig = _match_sig_helper(domain=sni, matcher=matcher)
-                if GameDetectorMixin.should_suppress_for_messenger(client_ip, sni, sig):
-                    sig = None
-                if sig:
-                    return {
-                        "tsEpoch": ts_epoch,
-                        "ip": client_ip,
-                        "remoteIp": remote_ip,
-                        "gameId": sig["id"],
-                        "gameName": sig["name"],
-                        "domain": sni,
-                        "port": dport,
-                        "protocol": "TLS SNI",
-                        "matchedIndicator": f"TLS SNI: {sni}",
-                        "detectionMethod": "Wireshark TLS SNI",
-                        "srcIp": src_ip,
-                        "dstIp": dst_ip,
-                    }
+                    fragments.pop(flow_k, None)
+                return _domain_observation(
+                    src_ip,
+                    dst_ip,
+                    sni,
+                    dport,
+                    "TLS SNI",
+                    "Wireshark TLS SNI",
+                    ts_epoch,
+                    matcher,
+                    include_context,
+                )
 
     # 2b. QUIC / HTTP/3 Client Initial SNI inspection (UDP 443 / 8443 — Chrome, Edge, Facebook Mobile App)
     if proto == 17 and dport in (443, 8443) and len(app_payload) >= 48 and (app_payload[0] & 0xC0) == 0xC0:
-        quic_sni = extract_quic_sni(app_payload)
-        if quic_sni:
-            from .game_detector import GameDetectorMixin
-
-            sig = _match_sig_helper(domain=quic_sni, matcher=matcher)
-            if GameDetectorMixin.should_suppress_for_messenger(client_ip, quic_sni, sig):
-                sig = None
-            if sig:
-                return {
-                    "tsEpoch": ts_epoch,
-                    "ip": client_ip,
-                    "remoteIp": remote_ip,
-                    "gameId": sig["id"],
-                    "gameName": sig["name"],
-                    "domain": quic_sni,
-                    "port": dport,
-                    "protocol": "QUIC SNI",
-                    "matchedIndicator": f"QUIC SNI: {quic_sni}",
-                    "detectionMethod": "Wireshark QUIC HTTP/3",
-                    "srcIp": src_ip,
-                    "dstIp": dst_ip,
-                }
+        quic_sni = extract_quic_sni(
+            app_payload, streams=quic_streams, observed_at=ts_epoch if quic_streams is not None else None
+        )
+        if quic_sni and src_client and src_ip not in infra:
+            return _domain_observation(
+                src_ip,
+                dst_ip,
+                quic_sni,
+                dport,
+                "QUIC SNI",
+                "Wireshark QUIC HTTP/3",
+                ts_epoch,
+                matcher,
+                include_context,
+            )
 
     # 3. HTTP Host header inspection
     if proto == 6 and dport in (80, 8080) and app_payload:
         http_host = extract_http_host(app_payload)
-        if http_host:
-            from .game_detector import GameDetectorMixin
-
-            sig = _match_sig_helper(domain=http_host, matcher=matcher)
-            if GameDetectorMixin.should_suppress_for_messenger(client_ip, http_host, sig):
-                sig = None
-            if sig:
-                return {
-                    "tsEpoch": ts_epoch,
-                    "ip": client_ip,
-                    "remoteIp": remote_ip,
-                    "gameId": sig["id"],
-                    "gameName": sig["name"],
-                    "domain": http_host,
-                    "port": dport,
-                    "protocol": "HTTP",
-                    "matchedIndicator": f"HTTP Host: {http_host}",
-                    "detectionMethod": "Wireshark HTTP Host",
-                    "srcIp": src_ip,
-                    "dstIp": dst_ip,
-                }
+        if http_host and src_client and src_ip not in infra:
+            return _domain_observation(
+                src_ip,
+                dst_ip,
+                http_host,
+                dport,
+                "HTTP",
+                "Wireshark HTTP Host",
+                ts_epoch,
+                matcher,
+                include_context,
+            )
 
     # 4. LAN Game Broadcast payloads (Minecraft Bedrock 19132 / Steam 27036)
     if (
@@ -498,6 +520,7 @@ def dissect_raw_packet(
                 "protocol": "UDP",
                 "matchedIndicator": "UDP Broadcast :19132 (Minecraft LAN)",
                 "detectionMethod": "Wireshark LAN Broadcast",
+                "hintType": "lan_discovery",
                 "srcIp": src_ip,
                 "dstIp": dst_ip,
             }
@@ -521,6 +544,7 @@ def dissect_raw_packet(
                 "matchedIndicator": "UDP Broadcast :27036 (Steam Discovery)",
                 "frameSourceMac": raw[6:12].hex(":") if dlt == 1 else "",
                 "detectionMethod": "Wireshark LAN Broadcast",
+                "hintType": "lan_discovery",
                 "srcIp": src_ip,
                 "dstIp": dst_ip,
             }
@@ -624,7 +648,7 @@ def parse_pcap_or_pcapng(raw_bytes: bytes) -> list[tuple[float, int, bytes]]:
             raise ValueError("Truncated pcapng Section Header Block")
         endian = "<"
         pos = 0
-        if_dlts: list[int] = []
+        interfaces: list[tuple[int, float, int]] = []
         packets = []
         while pos < len(raw_bytes):
             if pos + 12 > len(raw_bytes):
@@ -647,19 +671,37 @@ def parse_pcap_or_pcapng(raw_bytes: bytes) -> list[tuple[float, int, bytes]]:
             if blk_type == 0x0A0D0D0A:  # SHB resets interface list per section
                 if len(body) < 16:
                     raise ValueError("Incomplete .pcapng section header")
-                if_dlts = []
+                interfaces = []
             elif blk_type == 0x00000001 and len(body) >= 8:  # Interface Description Block (IDB)
                 link_type = struct.unpack(endian + "H", body[:2])[0]
-                if_dlts.append(int(link_type))
+                tick = 1e-6
+                seconds_offset = 0
+                pos_opt = 8
+                while pos_opt + 4 <= len(body):
+                    code, size = struct.unpack_from(endian + "HH", body, pos_opt)
+                    pos_opt += 4
+                    if code == 0:
+                        break
+                    if pos_opt + size > len(body):
+                        raise ValueError("Incomplete pcapng interface option")
+                    if code == 9 and size == 1:  # if_tsresol
+                        resolution = body[pos_opt]
+                        tick = (2.0 if resolution & 128 else 10.0) ** -(resolution & 127)
+                    elif code == 14 and size == 8:  # if_tsoffset
+                        seconds_offset = struct.unpack_from(endian + "q", body, pos_opt)[0]
+                    pos_opt += (size + 3) & ~3
+                interfaces.append((link_type, tick, seconds_offset))
             elif blk_type == 0x00000006 and len(body) >= 20:  # Enhanced Packet Block (EPB)
                 iface_id, ts_hi, ts_lo, cap_len, _orig_len = struct.unpack(endian + "IIIII", body[:20])
-                dlt = if_dlts[iface_id] if iface_id < len(if_dlts) else 1
+                if iface_id >= len(interfaces):
+                    raise ValueError("Unknown pcapng capture interface")
+                dlt, tick, seconds_offset = interfaces[iface_id]
                 pkt = body[20 : 20 + cap_len]
-                ts = ((ts_hi << 32) | ts_lo) / 1_000_000.0
+                ts = seconds_offset + ((ts_hi << 32) | ts_lo) * tick
                 if len(pkt) == cap_len:
                     packets.append((ts, dlt, pkt))
             elif blk_type == 0x00000003 and len(body) >= 4:  # Simple Packet Block (SPB)
-                dlt = if_dlts[0] if if_dlts else 1
+                dlt = interfaces[0][0] if interfaces else 1
                 pkt = body[4:]
                 packets.append((time.time(), dlt, pkt))
             pos += blk_len
@@ -1129,9 +1171,8 @@ class WiresharkCaptureEngine:
 
     def _emit_hit(self, hit: dict, raw_frame: bytes | None = None, dlt: int = 1) -> None:
         client_ip = str(hit.get("ip") or "").strip()
-        game_id = str(hit.get("gameId") or "").strip()
         domain = str(hit.get("domain") or "").strip()
-        if not client_ip or not game_id:
+        if not client_ip:
             return
 
         if (
@@ -1141,8 +1182,20 @@ class WiresharkCaptureEngine:
         ):
             return
 
+        if hit.get("protocol") == "DNS" and client_ip in self.self_ips and (
+            FacebookActivityDetector.is_facebook_id(hit.get("gameId")) or not hit.get("gameId")
+        ):
+            return
         if raw_frame and dlt == 1:
             self.recorder.write_packet(raw_frame, ts_epoch=hit.get("tsEpoch"), dlt=dlt)
+
+        if hit.get("hintType"):
+            return
+        hit = confirm_capture_observation(hit)
+        if hit is None:
+            return
+        game_id = hit["gameId"]
+        domain = hit.get("domain", "")
 
         now_m = time.monotonic()
         dedup_key = (client_ip, game_id, str(hit.get("matchedIndicator") or ""))
@@ -1165,6 +1218,7 @@ class WiresharkCaptureEngine:
                 "timestamp": hit_ts,
                 "ip": client_ip,
                 "remoteIp": hit.get("remoteIp", ""),
+                "dstIp": hit.get("dstIp", ""),
                 "frameSourceMac": hit.get("frameSourceMac", ""),
                 "gameId": game_id,
                 "gameName": hit.get("gameName", ""),
@@ -1185,8 +1239,12 @@ class WiresharkCaptureEngine:
             self.on_detection(
                 {
                     "ip": client_ip,
+                    "dstIp": hit.get("dstIp", ""),
                     "reporterIp": hit.get("reporterIp", ""),
+                    "facebookConfirmed": hit.get("facebookConfirmed", False),
                     "gameId": game_id,
+                    "gameName": hit.get("gameName", ""),
+                    "protocol": proto,
                     "domain": domain,
                     "port": hit.get("port"),
                     "matchedIndicator": hit.get("matchedIndicator", ""),
@@ -1244,6 +1302,7 @@ class WiresharkCaptureEngine:
                         game_ports=_NETSTAT_GAME_PORTS,
                         infra_ips=self.infra_ips,
                         self_ips=self.self_ips,
+                        include_context=True,
                     )
                     if hit:
                         self._emit_hit(hit, raw_frame=raw, dlt=dlt)
@@ -1385,31 +1444,31 @@ class WiresharkCaptureEngine:
                 if domain:
                     if not src_ok or src_ip in self.infra_ips:
                         continue
-                    sig = GameDetectorMixin._match_game_signature(domain=domain)
-                    if GameDetectorMixin.should_suppress_for_messenger(src_ip, domain, sig):
-                        sig = None
-                    if sig:
-                        proto = "DNS" if dns_q else ("TLS SNI" if tls_sni else "HTTP")
-                        method = (
-                            "TShark DNS Wire"
-                            if dns_q
-                            else ("TShark TLS SNI" if tls_sni else "TShark HTTP Host")
-                        )
-                        self._emit_hit(
-                            {
-                                "tsEpoch": ts_epoch,
-                                "ip": src_ip,
-                                "remoteIp": dst_ip,
-                                "gameId": sig["id"],
-                                "gameName": sig["name"],
-                                "domain": domain,
-                                "port": dport or sport,
-                                "protocol": proto,
-                                "matchedIndicator": f"{proto}: {domain}",
-                                "detectionMethod": method,
-                            }
-                        )
-                        continue
+                    protocol = (
+                        "DNS"
+                        if dns_q
+                        else ("QUIC SNI" if tls_sni and u_dp else "TLS SNI" if tls_sni else "HTTP")
+                    )
+                    method = {
+                        "DNS": "TShark DNS Wire",
+                        "TLS SNI": "TShark TLS SNI",
+                        "QUIC SNI": "TShark QUIC HTTP/3",
+                        "HTTP": "TShark HTTP Host",
+                    }[protocol]
+                    hit = _domain_observation(
+                        src_ip,
+                        dst_ip,
+                        domain,
+                        dport,
+                        protocol,
+                        method,
+                        ts_epoch,
+                        GameDetectorMixin._match_game_signature,
+                        True,
+                    )
+                    if hit:
+                        self._emit_hit(hit)
+                    continue
 
                 is_external_flow = not (src_ok and dst_ok)
                 if not is_external_flow and (src_ip in self.self_ips or dst_ip in self.self_ips):
@@ -1446,6 +1505,8 @@ class WiresharkCaptureEngine:
                                 "tsEpoch": ts_epoch,
                                 "ip": flow_client,
                                 "remoteIp": flow_remote,
+                                "srcIp": src_ip,
+                                "dstIp": dst_ip,
                                 "gameId": sig["id"],
                                 "gameName": sig["name"],
                                 "port": port_cand,
@@ -1512,10 +1573,12 @@ class WiresharkCaptureEngine:
                     game_ports=_NETSTAT_GAME_PORTS,
                     infra_ips=self.infra_ips,
                     self_ips=self.self_ips,
+                    include_context=True,
                 )
                 if hit:
                     hit["reporterIp"] = addr[0]
-                    hit["detectionMethod"] = "Wireshark TZSP Stream"
+                    if not hit.get("hintType"):
+                        hit["detectionMethod"] = "Wireshark TZSP Stream"
                     self._emit_hit(hit, raw_frame=inner, dlt=dlt)
         finally:
             with self._lock:
@@ -1585,7 +1648,7 @@ class WiresharkCaptureEngine:
         with self._lock:
             talkers = []
             for ip_k, slot in list(self._traffic_stats.items()):
-                if (now_t - slot["lastSeen"]) > 120.0:
+                if not slot["txBytes"] or (now_t - slot["lastSeen"]) > 120.0:
                     continue
                 total_b = int(slot["txBytes"]) + int(slot["rxBytes"])
                 elapsed = max(1.0, now_t - float(slot["windowStart"]))

@@ -57,6 +57,21 @@ HISTORY_CSV_FIELDS = (
     "message",
 )
 INVENTORY_CSV_FIELDS = ("mac", "ip", "vendor", "name", "firstSeen", "lastSeen", "authorized")
+DAILY_ACTIVITY_CSV_FIELDS = (
+    "startedAt",
+    "lastSeen",
+    "seconds",
+    "durationKnown",
+    "deviceName",
+    "ip",
+    "mac",
+    "player",
+    "gameName",
+    "connectedTo",
+    "detectionMethod",
+    "isActive",
+    "isBlocked",
+)
 
 
 def _csv_cell(value: object) -> object:
@@ -334,6 +349,17 @@ class RequestHandler(View):
                 self._send_json(mon.get_topology())
             elif path == "/api/gaming/activity":
                 self._send_json(mon.get_game_activity())
+            elif path in {"/api/gaming/daily", "/api/gaming/daily/export"}:
+                kind = query.get("kind", "games")
+                report = mon.get_activity_day_report(query.get("day") or None, kind)
+                if path.endswith("/export"):
+                    self._send_csv(
+                        report["sessions"],
+                        DAILY_ACTIVITY_CSV_FIELDS,
+                        f"{kind}-activity-{report['day']}.csv",
+                    )
+                else:
+                    self._send_json(report)
             elif path == "/api/gaming/blocks":
                 self._send_json(
                     {

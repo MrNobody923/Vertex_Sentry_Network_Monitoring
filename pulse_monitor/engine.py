@@ -528,19 +528,7 @@ class Monitor(
                 if processes is not None:
                     router_ip = self.config.get("router", {}).get("ip") or ""
                     host_ip = self._detect_host_lan_ip("127.0.0.1", router_ip)
-                    current = host_game_processes(host_ip, processes)
-                    fb_tabs = list_facebook_browser_windows()
-                    if fb_tabs:
-                        current.setdefault(
-                            (host_ip, "facebook_web"),
-                            {
-                                "ip": host_ip,
-                                "gameId": "facebook_web",
-                                "domain": "www.facebook.com",
-                                "matchedIndicator": f"Browser tab: {fb_tabs[0]}",
-                                "detectionMethod": "Windows Browser Tab",
-                            },
-                        )
+                    current = host_game_processes(host_ip, processes, browser_tabs=list_facebook_browser_windows())
                     for key in last_seen.keys() - current.keys():
                         self.mark_game_session_ended_by_ip_game(*key)
                         del last_seen[key]
@@ -601,6 +589,10 @@ class Monitor(
                     self.refresh_live_arp_and_infra()
                 except Exception as exc:
                     print(f"[monitor] Live ARP sync warning: {exc}", flush=True)
+                try:
+                    self.refresh_inventory_liveness()
+                except Exception as exc:
+                    print(f"[monitor] Inventory liveness warning: {exc}", flush=True)
             if background_scans and (cycle_started - last_game_scan) >= 90:
                 try:
                     last_game_scan = cycle_started

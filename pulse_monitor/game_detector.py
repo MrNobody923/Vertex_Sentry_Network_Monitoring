@@ -28,7 +28,11 @@ from .config import normalize_mac, observed_inventory_mac, utc_now, validate_ip
 from .facebook_detector import (
     FACEBOOK_IDS,
     FacebookActivityDetector,
+)
+from .facebook_detector import (
     list_facebook_browser_windows as list_facebook_browser_windows,
+)
+from .facebook_detector import (
     match_facebook_browser_title as match_facebook_browser_title,
 )
 from .router_game_control import RouterGameControl, TPLinkEncryptedControl
@@ -63,9 +67,6 @@ from .signatures import (
 from .signatures import (
     RIOT_CLIENT_ID as RIOT_CLIENT_ID,
 )
-
-EXEMPT_BOSS_MACS: frozenset[str] = frozenset({"7c:c2:c6:4b:ad:27"})
-EXEMPT_BOSS_HOSTNAMES: frozenset[str] = frozenset({"merchant"})
 from .signatures import (
     RIOT_WEBSITE_ID as RIOT_WEBSITE_ID,
 )
@@ -80,6 +81,9 @@ from .win32_inspector import (
     host_game_processes,
     list_windows_processes,
 )
+
+EXEMPT_BOSS_MACS: frozenset[str] = frozenset({"7c:c2:c6:4b:ad:27"})
+EXEMPT_BOSS_HOSTNAMES: frozenset[str] = frozenset({"merchant"})
 
 if TYPE_CHECKING:
     from .engine import Monitor
@@ -148,6 +152,9 @@ class GameDetectorMixin:
                 )
             if "player" not in cols:
                 db.execute("ALTER TABLE game_activity_logs ADD COLUMN player TEXT NOT NULL DEFAULT ''")
+            if "started_at" not in cols:
+                # Session start; `timestamp` is overwritten on every re-detection (last seen).
+                db.execute("ALTER TABLE game_activity_logs ADD COLUMN started_at TEXT NOT NULL DEFAULT ''")
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_game_activity_active ON game_activity_logs(ip, game_id, player) WHERE is_active=1"
             )
@@ -504,7 +511,7 @@ class GameDetectorMixin:
         self = cast("Monitor", self)
         import base64
 
-        from .wireshark_capture import dissect_raw_packet, parse_pcap_or_pcapng
+        from .wireshark_capture import confirm_capture_observation, dissect_raw_packet, parse_pcap_or_pcapng
 
         if not isinstance(payload, dict):
             raise ValueError("Request body must be a JSON object")
@@ -524,14 +531,23 @@ class GameDetectorMixin:
         hits: list[dict] = []
         matched_packets = 0
 
-        for ts_epoch, dlt, frame in frames:
+        replay_detector = FacebookActivityDetector.for_capture_file()
+        tls_fragments = {}
+        quic_streams = {}
+        for ts_epoch, dlt, frame in sorted(frames, key=lambda packet: packet[0]):
             res = dissect_raw_packet(
                 frame,
                 dlt=dlt,
                 ts_epoch=ts_epoch,
                 matcher=self._match_game_signature,
                 game_ports=_NETSTAT_GAME_PORTS,
+                include_context=True,
+                tls_fragments=tls_fragments,
+                quic_streams=quic_streams,
             )
+            if not res or res.get("hintType"):
+                continue
+            res = confirm_capture_observation(res, replay_detector, observed_at=ts_epoch)
             if not res:
                 continue
             matched_packets += 1
@@ -540,9 +556,8 @@ class GameDetectorMixin:
                 seen_hits.add(hit_key)
                 hits.append(
                     {
-                        "timestamp": datetime.fromtimestamp(ts_epoch, tz=timezone.utc).strftime(
-                            "%Y-%m-%dT%H:%M:%S.000Z"
-                        ),
+                        "timestamp": datetime.fromtimestamp(ts_epoch, tz=timezone.utc)
+                        .isoformat(timespec="milliseconds").replace("+00:00", "Z"),
                         "ip": res["ip"],
                         "remoteIp": res.get("remoteIp", ""),
                         "gameId": res["gameId"],
@@ -1124,11 +1139,8 @@ class GameDetectorMixin:
 
         existing_row = None
         reactivated_row = False
-        session_stale_sec = (
-            max(int(policy["staleSessionSeconds"]), 300)
-            if game["id"] in FACEBOOK_IDS
-            else int(policy["staleSessionSeconds"])
-        )
+        replaced_ids = []
+        session_stale_sec = int(policy["staleSessionSeconds"])
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
@@ -1175,14 +1187,16 @@ class GameDetectorMixin:
                     except ValueError:
                         pass
 
-            if (
-                existing_row
-                and method == ANDROID_APP_DETECTION
-                and existing_row["detection_method"] != method
-            ):
-                # Start a new confirmed detection so a preceding network signal cannot consume its alert.
-                db.execute("UPDATE game_activity_logs SET is_active=0 WHERE id=?", (existing_row["id"],))
-                existing_row = None
+            if existing_row:
+                prior_mac = observed_inventory_mac(str(existing_row["mac"] or "").lower(), client_ip)
+                changed_device = prior_mac and ctx["mac"] and prior_mac != ctx["mac"].lower()
+                opened_on_android = method == ANDROID_APP_DETECTION and existing_row["detection_method"] != method
+                if changed_device or opened_on_android:
+                    if existing_row["is_active"]:
+                        db.execute("UPDATE game_activity_logs SET is_active=0 WHERE id=?", (existing_row["id"],))
+                        replaced_ids.append(existing_row["id"])
+                    existing_row = None
+                    reactivated_row = False
 
             if existing_row is not None:
                 session_id = existing_row["id"]
@@ -1229,8 +1243,9 @@ class GameDetectorMixin:
                     """INSERT INTO game_activity_logs
                        (id, timestamp, ip, player, mac, device_name, vendor, device_type,
                         game_id, game_name, game_category, game_icon,
-                        connected_to, router_ip, zone_label, matched_indicator, detection_method, is_active)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)""",
+                        connected_to, router_ip, zone_label, matched_indicator, detection_method, is_active,
+                        started_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
                     (
                         session_id,
                         now,
@@ -1249,9 +1264,12 @@ class GameDetectorMixin:
                         ctx["zoneLabel"],
                         indicator,
                         method,
+                        now,
                     ),
                 )
 
+        if replaced_ids:
+            self.broadcast("game_detected", {"endedSessionIds": replaced_ids})
         dismissed = bool(existing_row and existing_row["is_dismissed"])
         if existing_row and player and not existing_row["player"] and not dismissed:
             previous_key = self._game_alert_key(client_ip, game["id"], "")
@@ -1394,6 +1412,8 @@ class GameDetectorMixin:
                 )
                 with self.lock:
                     self.active_alerts[alert_key] = alert
+                self.save_alert(alert)
+                self.broadcast("new_alert", alert)
             self.broadcast("game_detected", {"detection": entry, "updated": True})
         return {
             "success": True,
@@ -1424,12 +1444,7 @@ class GameDetectorMixin:
             for r in rows:
                 try:
                     prev_dt = datetime.fromisoformat(str(r["timestamp"]).replace("Z", "+00:00"))
-                    row_idle_limit = (
-                        max(idle_limit, 300)
-                        if max_idle_seconds is None and r["game_id"] in FACEBOOK_IDS
-                        else idle_limit
-                    )
-                    if (now_dt - prev_dt).total_seconds() >= row_idle_limit:
+                    if (now_dt - prev_dt).total_seconds() >= idle_limit:
                         expired_ids.append(r["id"])
                         expired_keys.add(self._game_alert_key(r["ip"], r["game_id"], r["player"]))
                 except ValueError:
@@ -1475,13 +1490,13 @@ class GameDetectorMixin:
         if not gid:
             raise ValueError("Game id is required")
         with self._connect() as db:
-            cur = db.execute(
-                """UPDATE game_activity_logs SET is_active=0 WHERE ip=? AND game_id=? AND player=? AND is_active=1
-                   AND (?='' OR detection_method=?)""",
-                (ip, gid, player, detection_method, detection_method),
-            )
-            changed = int(cur.rowcount or 0) > 0
-        if not changed:
+            db.execute("BEGIN IMMEDIATE")
+            ended_ids = [row["id"] for row in db.execute(
+                """SELECT id FROM game_activity_logs WHERE ip=? AND game_id=? AND player=? AND is_active=1
+                   AND (?='' OR detection_method=?)""", (ip, gid, player, detection_method, detection_method)
+            )]
+            db.executemany("UPDATE game_activity_logs SET is_active=0 WHERE id=?", ((sid,) for sid in ended_ids))
+        if not ended_ids:
             return {
                 "success": True,
                 "changed": False,
@@ -1492,9 +1507,8 @@ class GameDetectorMixin:
             self.active_alerts.pop(alert_key, None)
             self.config["alerts"] = [a for a in self.config.get("alerts", []) if a.get("key") != alert_key]
             self.save_config()
-        activity = self.get_game_activity(100)
-        self.broadcast("game_detected", {"gameActivity": activity})
-        return {"success": True, **({"gameActivity": activity} if include_activity else {})}
+        self.broadcast("game_detected", {"endedSessionIds": ended_ids})
+        return {"success": True, **({"gameActivity": self.get_game_activity(100)} if include_activity else {})}
 
     def retract_active_game_session(self, client_ip: str, game_id: str) -> bool:
         """Delete a tentative active session when a Messenger/Instagram signal arrives milliseconds later."""
@@ -1548,8 +1562,13 @@ class GameDetectorMixin:
             include_activity=False,
         )
 
-    def _is_exempt_boss_device(self, client_ip: str, mac: str, device_name: str = "") -> bool:
-        """Return True if device belongs to an exempted executive/VIP profile (skipped from detections & blocks)."""
+    def _is_exempt_boss_device(
+        self, client_ip: str, mac: str, device_name: str = "", profiles: dict | None = None
+    ) -> bool:
+        """Return True if device belongs to an exempted executive/VIP profile (skipped from detections & blocks).
+
+        Pass `profiles` when checking many rows, to avoid re-reading device profiles each time.
+        """
         self = cast("Monitor", self)
         clean_mac = str(mac or "").strip().lower().replace("-", ":")
         if clean_mac in EXEMPT_BOSS_MACS:
@@ -1557,10 +1576,10 @@ class GameDetectorMixin:
         name_head = str(device_name or "").strip().split("(")[0].strip().lower()
         if name_head in EXEMPT_BOSS_HOSTNAMES:
             return True
-        if client_ip == "192.168.0.225" and clean_mac in {"", "7c:c2:c6:4b:ad:27"}:
-            return True
-        if clean_mac and hasattr(self, "get_device_profiles"):
-            prof = (self.get_device_profiles() or {}).get(clean_mac)
+        if profiles is None and clean_mac and hasattr(self, "get_device_profiles"):
+            profiles = self.get_device_profiles()
+        if clean_mac and profiles is not None:
+            prof = (profiles or {}).get(clean_mac)
             if prof and str(prof.get("role") or "").strip().lower() == "vip":
                 if "exempt_detection" in str(prof.get("notes") or "").lower():
                     return True
@@ -1752,7 +1771,7 @@ class GameDetectorMixin:
                 (limit,),
             ).fetchall()
             inv_mac_rows = db.execute(
-                "SELECT ip, mac, arp_type, suggested_name, vendor FROM discovered_devices WHERE ip != '' ORDER BY is_online DESC, last_seen DESC"
+                "SELECT ip, mac, is_online, suggested_name, vendor FROM discovered_devices WHERE ip != '' ORDER BY is_online DESC, last_seen DESC"
             ).fetchall()
 
         profiles = self.get_device_profiles() if hasattr(self, "get_device_profiles") else {}
@@ -1762,7 +1781,7 @@ class GameDetectorMixin:
         for inv_r in inv_mac_rows:
             inv_ip = str(inv_r["ip"] or "").strip()
             real_m = observed_inventory_mac(str(inv_r["mac"] or "").lower(), inv_ip) if inv_ip else ""
-            if inv_ip and inv_ip not in ip_to_mac and real_m:
+            if inv_r["is_online"] and inv_ip and inv_ip not in ip_to_mac and real_m:
                 ip_to_mac[inv_ip] = real_m
             if real_m and real_m not in mac_to_name:
                 sname = str(inv_r["suggested_name"] or "").strip()
@@ -1776,10 +1795,8 @@ class GameDetectorMixin:
         for r in rows:
             hint_type = _game_hint_type(r["detection_method"])
             row_ip = str(r["ip"] or "").strip()
-            row_mac = str(r["mac"] or "").strip().lower()
-            if row_mac.startswith("02:00:"):
-                row_mac = ""
-            if not row_mac and row_ip:
+            row_mac = observed_inventory_mac(str(r["mac"] or "").strip().lower(), row_ip)
+            if not row_mac and r["is_active"] and not r["is_dismissed"] and not hint_type:
                 row_mac = ip_to_mac.get(row_ip, "")
             row_name = str(r["device_name"] or "").strip()
             row_vendor = str(r["vendor"] or "").strip()
@@ -1849,8 +1866,23 @@ class GameDetectorMixin:
                 zone_counts[item["connectedTo"]] = zone_counts.get(item["connectedTo"], 0) + 1
 
         top_game = max(game_counts, key=game_counts.__getitem__) if game_counts else "None yet"
-        top_zone = max(zone_counts, key=zone_counts.__getitem__) if zone_counts else "No traffic yet"
-        game_blocks = [b for b in blocks if not FacebookActivityDetector.is_facebook_id(b.get("gameId"))]
+        top_zone = (
+            max(zone_counts, key=zone_counts.__getitem__)
+            if zone_counts
+            else ("Unknown AP" if game_only_logs else "No traffic yet")
+        )
+        game_ips = {str(item.get("ip") or "") for item in game_only_logs if item.get("ip")}
+        fb_ips = {str(item.get("ip") or "") for item in logs if item.get("gameId") in FACEBOOK_IDS and item.get("ip")}
+        game_blocks = [
+            b
+            for b in blocks
+            if not FacebookActivityDetector.is_facebook_id(b.get("gameId"))
+            and not (
+                b.get("gameId") == "*"
+                and str(b.get("ip") or "") in fb_ips
+                and str(b.get("ip") or "") not in game_ips
+            )
+        ]
         facebook_summary = FacebookActivityDetector.build_summary(logs, blocks)
         catalog = [
             {
@@ -1890,6 +1922,218 @@ class GameDetectorMixin:
                 "syslogListenerPort": self.SYSLOG_LISTENER_PORT,
             },
             "catalog": catalog,
+        }
+
+    def get_activity_day_report(self, day: str | None = None, kind: str = "games") -> dict:
+        """Summarise one local calendar day of game or Facebook sessions.
+
+        A session counts toward the day when its span [started_at, last seen] overlaps the
+        day; its time is clipped to the day. Rows logged before `started_at` existed have an
+        unknown start, so they count as sessions but add no time (`durationKnown` False).
+        """
+        self = cast("Monitor", self)
+        if kind not in {"games", "facebook"}:
+            raise ValueError("kind must be 'games' or 'facebook'")
+        today = datetime.now().astimezone().date()
+        if day:
+            try:
+                target = datetime.strptime(str(day).strip(), "%Y-%m-%d").date()
+            except ValueError as exc:
+                raise ValueError("day must be YYYY-MM-DD") from exc
+        else:
+            target = today
+        if target > today:
+            target = today
+        day_start = datetime(target.year, target.month, target.day).astimezone()
+        next_day = target + timedelta(days=1)
+        day_end = datetime(next_day.year, next_day.month, next_day.day).astimezone()
+        start_utc = day_start.astimezone(timezone.utc)
+        end_utc = day_end.astimezone(timezone.utc)
+        now_utc = datetime.now(timezone.utc)
+
+        def iso(dt: datetime) -> str:
+            return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
+
+        def parse(raw: object) -> datetime | None:
+            try:
+                parsed = datetime.fromisoformat(str(raw or "").replace("Z", "+00:00"))
+            except ValueError:
+                return None
+            return parsed if parsed.tzinfo is not None else None
+
+        fb_ids = sorted(FACEBOOK_IDS)
+        marks = ",".join("?" for _ in fb_ids)
+        kind_sql = f"game_id IN ({marks})" if kind == "facebook" else f"game_id NOT IN ({marks})"
+        history_cutoff = iso(
+            datetime.combine(today - timedelta(days=90), datetime.min.time()).astimezone().astimezone(timezone.utc)
+        )
+        with self._connect() as db:
+            rows = db.execute(
+                f"""SELECT * FROM game_activity_logs
+                    WHERE {kind_sql} AND timestamp >= ?
+                      AND COALESCE(NULLIF(started_at, ''), timestamp) < ?""",
+                (*fb_ids, iso(start_utc), iso(end_utc)),
+            ).fetchall()
+            day_rows = db.execute(
+                f"""SELECT timestamp, started_at, detection_method FROM game_activity_logs
+                    WHERE {kind_sql} AND timestamp >= ?""",
+                (*fb_ids, history_cutoff),
+            ).fetchall()
+            inv_rows = db.execute(
+                "SELECT ip, mac, is_online, suggested_name FROM discovered_devices WHERE ip != '' ORDER BY is_online DESC, last_seen DESC"
+            ).fetchall()
+
+        available: set[str] = set()
+        for r in day_rows:
+            if _game_hint_type(r["detection_method"]):
+                continue
+            for raw in (r["started_at"], r["timestamp"]):
+                stamp = parse(raw)
+                if stamp is not None:
+                    available.add(stamp.astimezone().date().isoformat())
+        available.add(today.isoformat())
+
+        profiles = self.get_device_profiles() if hasattr(self, "get_device_profiles") else {}
+        mac_to_name: dict[str, str] = {}
+        for inv in inv_rows:
+            inv_ip = str(inv["ip"] or "").strip()
+            real_mac = observed_inventory_mac(str(inv["mac"] or "").lower(), inv_ip) if inv_ip else ""
+            name = str(inv["suggested_name"] or "").strip()
+            if real_mac and real_mac not in mac_to_name and name and "unknown" not in name.lower():
+                mac_to_name[real_mac] = name
+
+        exempt_memo: dict[tuple[str, str, str], bool] = {}
+        sessions: list[dict] = []
+        hourly = [0.0] * 24
+        hourly_sessions = [0] * 24
+        for r in rows:
+            if _game_hint_type(r["detection_method"]):
+                continue
+            row_ip = str(r["ip"] or "").strip()
+            row_mac = observed_inventory_mac(str(r["mac"] or "").strip().lower(), row_ip)
+            row_name = str(r["device_name"] or "").strip()
+            prof = (profiles or {}).get(row_mac) if row_mac else None
+            if prof and str(prof.get("customName") or "").strip():
+                row_name = str(prof["customName"]).strip()
+            elif row_mac and row_mac in mac_to_name:
+                row_name = mac_to_name[row_mac]
+            memo_key = (row_ip, row_mac, row_name)
+            if memo_key not in exempt_memo:
+                exempt_memo[memo_key] = self._is_exempt_boss_device(row_ip, row_mac, row_name, profiles or {})
+            if exempt_memo[memo_key]:
+                continue
+
+            last_seen = parse(r["timestamp"])
+            if last_seen is None:
+                continue
+            started = parse(r["started_at"])
+            duration_known = started is not None
+            is_live = bool(r["is_active"] and not r["is_dismissed"] and not r["is_blocked"])
+            span_start = started or last_seen
+            span_end = max(last_seen, now_utc) if is_live and duration_known else last_seen
+            clip_start = max(span_start, start_utc)
+            clip_end = min(span_end, end_utc, now_utc)
+            seconds = max(0.0, (clip_end - clip_start).total_seconds()) if duration_known else 0.0
+            if seconds > 0:
+                cursor = clip_start
+                while cursor < clip_end:
+                    local_cursor = cursor.astimezone()
+                    hour_start = local_cursor.replace(minute=0, second=0, microsecond=0)
+                    hour_end = (hour_start + timedelta(hours=1)).astimezone(timezone.utc)
+                    piece_end = min(hour_end, clip_end)
+                    hourly[local_cursor.hour] += (piece_end - cursor).total_seconds()
+                    cursor = piece_end
+            hourly_sessions[max(span_start, start_utc).astimezone().hour] += 1
+            sessions.append(
+                {
+                    "id": r["id"],
+                    "ip": row_ip,
+                    "mac": row_mac,
+                    "player": r["player"],
+                    "deviceName": row_name or row_ip,
+                    "deviceKey": row_mac or f"ip:{row_ip}",
+                    "gameId": r["game_id"],
+                    "gameName": r["game_name"],
+                    "gameIcon": r["game_icon"],
+                    "connectedTo": r["connected_to"],
+                    "detectionMethod": r["detection_method"],
+                    "startedAt": iso(span_start),
+                    "lastSeen": iso(last_seen),
+                    "seconds": round(seconds),
+                    "durationKnown": duration_known,
+                    "isActive": is_live,
+                    "isBlocked": bool(r["is_blocked"]),
+                }
+            )
+
+        sessions.sort(key=lambda x: x["startedAt"], reverse=True)
+        devices: dict[str, dict] = {}
+        item_totals: dict[str, dict] = {}
+        for item in sessions:
+            dev = devices.setdefault(
+                item["deviceKey"],
+                {
+                    "deviceKey": item["deviceKey"],
+                    "deviceName": item["deviceName"],
+                    "ip": item["ip"],
+                    "mac": item["mac"],
+                    "sessions": 0,
+                    "seconds": 0,
+                    "blocked": 0,
+                    "isActive": False,
+                    "firstSeen": item["startedAt"],
+                    "lastSeen": item["lastSeen"],
+                    "items": {},
+                },
+            )
+            dev["sessions"] += 1
+            dev["seconds"] += item["seconds"]
+            dev["blocked"] += int(item["isBlocked"])
+            dev["isActive"] = dev["isActive"] or item["isActive"]
+            dev["firstSeen"] = min(dev["firstSeen"], item["startedAt"])
+            dev["lastSeen"] = max(dev["lastSeen"], item["lastSeen"])
+            dev["items"][item["gameName"]] = dev["items"].get(item["gameName"], 0) + max(item["seconds"], 1)
+            agg = item_totals.setdefault(
+                item["gameId"],
+                {
+                    "gameId": item["gameId"],
+                    "gameName": item["gameName"],
+                    "gameIcon": item["gameIcon"],
+                    "sessions": 0,
+                    "seconds": 0,
+                    "devices": set(),
+                },
+            )
+            agg["sessions"] += 1
+            agg["seconds"] += item["seconds"]
+            agg["devices"].add(item["deviceKey"])
+
+        leaderboard = sorted(devices.values(), key=lambda d: (-d["seconds"], -d["sessions"], d["deviceName"].lower()))
+        for dev in leaderboard:
+            dev["topItems"] = [name for name, _ in sorted(dev.pop("items").items(), key=lambda kv: -kv[1])][:3]
+        top_items = sorted(item_totals.values(), key=lambda a: (-a["seconds"], -a["sessions"]))
+        for agg in top_items:
+            agg["devices"] = len(agg["devices"])
+
+        return {
+            "kind": kind,
+            "day": target.isoformat(),
+            "isToday": target == today,
+            "timezone": day_start.strftime("%z"),
+            "availableDays": sorted(available, reverse=True)[:90],
+            "summary": {
+                "sessions": len(sessions),
+                "devices": len(leaderboard),
+                "seconds": sum(item["seconds"] for item in sessions),
+                "activeNow": sum(1 for item in sessions if item["isActive"]),
+                "blocked": sum(1 for item in sessions if item["isBlocked"]),
+                "unknownDurations": sum(1 for item in sessions if not item["durationKnown"]),
+            },
+            "hourlyMinutes": [round(sec / 60, 1) for sec in hourly],
+            "hourlySessions": hourly_sessions,
+            "leaderboard": leaderboard[:50],
+            "topItems": top_items[:10],
+            "sessions": sessions[:500],
         }
 
     def get_game_blocks(self) -> list[dict]:
@@ -2987,7 +3231,10 @@ class GameDetectorMixin:
             return []
         flags = int(getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
         host_ip = self._detect_host_lan_ip(self.HOST_DNS_IP)
-        found = list(host_game_processes(host_ip, list_windows_processes() or []).values())
+        current = host_game_processes(
+            host_ip, list_windows_processes() or [], browser_tabs=list_facebook_browser_windows()
+        )
+        found = list(current.values())
         seen_games = {hit["gameId"] for hit in found}
 
         # 2. Active outbound / inbound TCP sockets against dedicated game server ports
@@ -3066,7 +3313,6 @@ class GameDetectorMixin:
         routers_polled = 0
         detections: list[dict] = []
 
-        confirmed_hits = 0
         open_port_hits = 0
         if include_topology_refresh:
             if not getattr(self, "_skip_live_probe_in_test", False):
@@ -3078,10 +3324,9 @@ class GameDetectorMixin:
             routers_polled = self._sync_topology_arp_and_clients()
             self.poll_router_logs_for_games()
             for sig_payload in self._collect_local_os_game_signals():
-                confirmed_hits += 1
                 try:
                     sig_payload["skipAutoPrevent"] = True
-                    res = self.record_game_detection(sig_payload)
+                    res = self.record_game_detection(sig_payload, include_activity=False)
                     if res.get("detection"):
                         detections.append(res["detection"])
                 except Exception:
@@ -3164,7 +3409,7 @@ class GameDetectorMixin:
                 (
                     f"Checked game-related ports on {len(client_ips)} candidate device(s). "
                     f"Attempted client-list reads on {routers_polled} router(s). "
-                    f"Local game signals: {confirmed_hits}. Open-port hints: {open_port_hits}."
+                    f"Local game signals: {len(detections)}. Open-port hints: {open_port_hits}."
                 ),
                 device_name="Pulse Topology Game Scanner",
             )
@@ -3176,7 +3421,7 @@ class GameDetectorMixin:
             "topologyHubsScanned": topology_hubs,
             "routersPolled": routers_polled,
             "scannedDevices": len(client_ips),
-            "confirmedHits": confirmed_hits,
+            "confirmedHits": len(detections),
             "openPortHits": open_port_hits,
             "detectedCount": len(detections),
             "activeCount": int((activity.get("summary") or {}).get("activeCount") or 0),
@@ -3358,8 +3603,26 @@ class GameDetectorMixin:
                     except OSError:
                         pass
                 return
-            sig = self._match_game_signature(domain=qname) if qname else None
-            if qname and self.should_suppress_for_messenger(client_addr[0], qname, sig):
+            raw_sig = self._match_game_signature(domain=qname) if qname else None
+            sig = raw_sig
+            report_dom = qname
+            if qname and self._is_real_lan_client_ip(client_addr[0]):
+                if FacebookActivityDetector.is_messenger_domain(qname):
+                    retract_gid = FacebookActivityDetector.record_messenger_and_check_retract(
+                        client_addr[0], qname
+                    )
+                    if retract_gid:
+                        self.retract_active_game_session(client_addr[0], retract_gid)
+                    sig = None
+                elif FacebookActivityDetector.is_feed_asset_domain(qname) or (
+                    raw_sig is not None and raw_sig["id"] in FACEBOOK_IDS
+                ):
+                    sig, report_dom = FacebookActivityDetector.confirm_live_network_signal(
+                        client_addr[0], qname, raw_sig
+                    )
+                    if sig is not None and FacebookActivityDetector.pop_retracted_web_for_app(client_addr[0]):
+                        self.retract_active_game_session(client_addr[0], "facebook_web")
+            elif qname and self.should_suppress_for_messenger(client_addr[0], qname, sig):
                 sig = None
             sinkhole_rule = (
                 self._should_sinkhole_query(client_addr[0], qname, sig, self.get_game_blocks())
@@ -3379,7 +3642,8 @@ class GameDetectorMixin:
                         self.record_game_detection(
                             {
                                 "ip": client_addr[0],
-                                "domain": qname,
+                                "gameId": sig["id"],
+                                "domain": report_dom,
                                 "detectionMethod": f"DNS Query (UDP {self.DNS_LISTENER_PORT})",
                             }
                         )
@@ -3391,7 +3655,8 @@ class GameDetectorMixin:
                     self.record_game_detection(
                         {
                             "ip": client_addr[0],
-                            "domain": qname,
+                            "gameId": sig["id"],
+                            "domain": report_dom,
                             "detectionMethod": f"DNS Query (UDP {self.DNS_LISTENER_PORT})",
                         }
                     )
@@ -3440,7 +3705,30 @@ class GameDetectorMixin:
         client_ip_hint = self._syslog_game_client_ip(text, sender_ip)
         matched_domain = ""
         for dm in re.findall(r"\b[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+){1,5}\b", text):
+            if client_ip_hint and FacebookActivityDetector.is_messenger_domain(dm):
+                retract_gid = FacebookActivityDetector.record_messenger_and_check_retract(client_ip_hint, dm)
+                if retract_gid:
+                    self.retract_active_game_session(client_ip_hint, retract_gid)
+                continue
+            if client_ip_hint and FacebookActivityDetector.is_feed_asset_domain(dm):
+                prom_sig, prom_dom = FacebookActivityDetector.confirm_live_network_signal(
+                    client_ip_hint, dm, None
+                )
+                if prom_sig is not None:
+                    matched_domain = prom_dom
+                    break
+                continue
             sig = self._match_game_signature(domain=dm)
+            if client_ip_hint and sig and sig["id"] in FACEBOOK_IDS:
+                conf_sig, conf_dom = FacebookActivityDetector.confirm_live_network_signal(
+                    client_ip_hint, dm, sig
+                )
+                if conf_sig is None:
+                    continue
+                if FacebookActivityDetector.pop_retracted_web_for_app(client_ip_hint):
+                    self.retract_active_game_session(client_ip_hint, "facebook_web")
+                matched_domain = conf_dom
+                break
             if self.should_suppress_for_messenger(client_ip_hint, dm, sig):
                 continue
             if sig:

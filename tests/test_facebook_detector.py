@@ -20,6 +20,11 @@ from pulse_monitor.facebook_detector import (
 )
 
 
+def _matched_id(domain: str) -> str:
+    signature = match_facebook_domain(domain)
+    assert signature is not None, domain
+    return signature["id"]
+
 class FacebookDetectorModuleTests(unittest.TestCase):
     def setUp(self) -> None:
         reset_messenger_suppression()
@@ -28,11 +33,11 @@ class FacebookDetectorModuleTests(unittest.TestCase):
         reset_messenger_suppression()
 
     def test_domain_matching_separates_app_web_and_excludes_messenger(self) -> None:
-        self.assertEqual(match_facebook_domain("www.facebook.com")["id"], FACEBOOK_WEB_ID)
-        self.assertEqual(match_facebook_domain("m.facebook.com")["id"], FACEBOOK_WEB_ID)
-        self.assertEqual(match_facebook_domain("fb.watch")["id"], FACEBOOK_WEB_ID)
-        self.assertEqual(match_facebook_domain("b-graph.facebook.com")["id"], FACEBOOK_APP_ID)
-        self.assertEqual(match_facebook_domain("fblite.c10r.facebook.com")["id"], FACEBOOK_APP_ID)
+        self.assertEqual(_matched_id("www.facebook.com"), FACEBOOK_WEB_ID)
+        self.assertEqual(_matched_id("m.facebook.com"), FACEBOOK_WEB_ID)
+        self.assertEqual(_matched_id("fb.watch"), FACEBOOK_WEB_ID)
+        self.assertEqual(_matched_id("b-graph.facebook.com"), FACEBOOK_APP_ID)
+        self.assertEqual(_matched_id("fblite.c10r.facebook.com"), FACEBOOK_APP_ID)
 
         for msg_dom in (
             "messenger.com",
@@ -69,13 +74,15 @@ class FacebookDetectorModuleTests(unittest.TestCase):
         race_ip = "192.168.0.119"
         confirm_live_facebook_signal(race_ip, "www.facebook.com", match_facebook_domain("www.facebook.com"))
         s2, d2 = confirm_live_facebook_signal(race_ip, "scontent.fceb6-1.fna.fbcdn.net", None)
-        self.assertIsNotNone(s2)
+        assert s2 is not None
         self.assertEqual(s2["id"], FACEBOOK_WEB_ID)
         self.assertEqual(d2, "www.facebook.com")
         retracted = FacebookActivityDetector.record_messenger_and_check_retract(
             race_ip, "web-chat-e2ee.facebook.com"
         )
         self.assertEqual(retracted, FACEBOOK_WEB_ID)
+
+        
 
         # Static/rupload alone (Messenger file upload) never promotes www.facebook.com
         upload_ip = "192.168.0.140"
@@ -105,7 +112,7 @@ class FacebookDetectorModuleTests(unittest.TestCase):
         s_app, d_app = confirm_live_facebook_signal(
             android_fb, "b-graph.facebook.com", match_facebook_domain("b-graph.facebook.com")
         )
-        self.assertIsNotNone(s_app)
+        assert s_app is not None
         self.assertEqual(s_app["id"], FACEBOOK_APP_ID)
         self.assertEqual(d_app, "b-graph.facebook.com")
 
@@ -115,7 +122,7 @@ class FacebookDetectorModuleTests(unittest.TestCase):
             confirm_live_facebook_signal(ios_fb, "graph.facebook.com", match_facebook_domain("graph.facebook.com"))[0]
         )
         s_ios, d_ios = confirm_live_facebook_signal(ios_fb, "star.fallback.c10r.facebook.com", None)
-        self.assertIsNotNone(s_ios)
+        assert s_ios is not None
         self.assertEqual(s_ios["id"], FACEBOOK_APP_ID)
         self.assertEqual(d_ios, "graph.facebook.com")
 
@@ -124,7 +131,7 @@ class FacebookDetectorModuleTests(unittest.TestCase):
         s_w_direct, _ = confirm_live_facebook_signal(
             web_pc_1, "web.facebook.com", match_facebook_domain("web.facebook.com")
         )
-        self.assertIsNotNone(s_w_direct)
+        assert s_w_direct is not None
         self.assertEqual(s_w_direct["id"], FACEBOOK_WEB_ID)
 
         web_pc_2 = "192.168.0.249"
@@ -132,7 +139,7 @@ class FacebookDetectorModuleTests(unittest.TestCase):
             confirm_live_facebook_signal(web_pc_2, "www.facebook.com", match_facebook_domain("www.facebook.com"))[0]
         )
         s_w2, d_w2 = confirm_live_facebook_signal(web_pc_2, "scontent.fceb2-1.fna.fbcdn.net", None)
-        self.assertIsNotNone(s_w2)
+        assert s_w2 is not None
         self.assertEqual(s_w2["id"], FACEBOOK_WEB_ID)
         self.assertEqual(d_w2, "www.facebook.com")
 
@@ -213,17 +220,14 @@ class FacebookDetectorModuleTests(unittest.TestCase):
         )
         self.assertEqual(submitted, [])
 
-        # Genuine local QUIC SNI handshake on 192.168.2.81 -> must detect immediately!
-        sensor._handle_wireshark_detection(
-            {
-                "ip": "192.168.2.81",
-                "gameId": FACEBOOK_WEB_ID,
-                "gameName": "Facebook Website",
-                "domain": "www.facebook.com",
-                "protocol": "QUIC SNI",
-                "detectionMethod": "Wireshark QUIC HTTP/3",
-            }
-        )
+        # A shared-host handshake needs corroboration even on the monitoring PC.
+        handshake = {
+            "ip": "192.168.2.81", "gameId": FACEBOOK_WEB_ID, "gameName": "Facebook Website",
+            "domain": "www.facebook.com", "protocol": "QUIC SNI", "detectionMethod": "Wireshark QUIC HTTP/3",
+        }
+        sensor._handle_wireshark_detection(handshake)
+        self.assertEqual(submitted, [])
+        sensor._handle_wireshark_detection({**handshake, "domain": "web.facebook.com"})
         self.assertEqual(len(submitted), 1)
         self.assertEqual(submitted[0]["gameId"], FACEBOOK_WEB_ID)
 
@@ -283,6 +287,7 @@ class FacebookDetectorModuleTests(unittest.TestCase):
         ctrl.request_encrypted = fake_req  # type: ignore[method-assign]
         self.assertTrue(ctrl.has_client("192.168.0.230", "34-5A-60-BF-D5-90"))
         before_t = ctrl.read("throttle", "34-5A-60-BF-D5-90")
+        assert before_t is not None
         self.assertEqual(before_t["enable"], "off")
         plan_t = {
             "mode": "throttle",
@@ -318,12 +323,12 @@ class FacebookDetectorModuleTests(unittest.TestCase):
         #    coalesces to `facebook_app` and flags `facebook_web` for retraction!
         phone_ip = "192.168.0.220"
         s_web, _ = confirm_live_facebook_signal(phone_ip, "web.facebook.com", match_facebook_domain("web.facebook.com"))
-        self.assertIsNotNone(s_web)
+        assert s_web is not None
         self.assertEqual(s_web["id"], FACEBOOK_WEB_ID)
         s_app, _ = confirm_live_facebook_signal(
             phone_ip, "b-graph.facebook.com", match_facebook_domain("b-graph.facebook.com")
         )
-        self.assertIsNotNone(s_app)
+        assert s_app is not None
         self.assertEqual(s_app["id"], FACEBOOK_APP_ID)
         self.assertTrue(FacebookActivityDetector.pop_retracted_web_for_app(phone_ip))
         self.assertFalse(FacebookActivityDetector.pop_retracted_web_for_app(phone_ip))
@@ -336,7 +341,7 @@ class FacebookDetectorModuleTests(unittest.TestCase):
         #    keeps a single `facebook_web` session and does NOT spawn a duplicate `facebook_app` row!
         pc_ip = "192.168.1.100"
         s_pc_web, _ = confirm_live_facebook_signal(pc_ip, "web.facebook.com", match_facebook_domain("web.facebook.com"))
-        self.assertIsNotNone(s_pc_web)
+        assert s_pc_web is not None
         self.assertEqual(s_pc_web["id"], FACEBOOK_WEB_ID)
         self.assertIsNone(
             confirm_live_facebook_signal(
@@ -370,7 +375,7 @@ class FacebookDetectorModuleTests(unittest.TestCase):
         )
         self.assertEqual(submitted, [])
 
-        # 4. Session hold (300s) + seamless 15-minute session continuity (no duplicate row churn!)
+        # 4. Configured session timeout + seamless 15-minute session continuity (no duplicate row churn!)
         with tempfile.TemporaryDirectory() as tmp_dir:
             data_dir = Path(tmp_dir)
             with patch.multiple(
@@ -385,16 +390,16 @@ class FacebookDetectorModuleTests(unittest.TestCase):
                     {"ip": "192.168.2.59", "domain": "b-graph.facebook.com", "detectionMethod": "Live DNS"}
                 )
                 sid = r1["detection"]["id"]
-                # At 200s idle (< 300s Facebook hold), default `expire_stale_game_sessions()` keeps Facebook active!
-                t_200 = (datetime.now(timezone.utc) - timedelta(seconds=200)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                # A recent observation remains active until the configured timeout.
+                t_recent = (datetime.now(timezone.utc) - timedelta(seconds=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
                 with mon._connect() as db:
-                    db.execute("UPDATE game_activity_logs SET timestamp=? WHERE id=?", (t_200, sid))
+                    db.execute("UPDATE game_activity_logs SET timestamp=? WHERE id=?", (t_recent, sid))
                 self.assertEqual(mon.expire_stale_game_sessions(), 0)
 
-                # Once ended (e.g. after 6 minutes idle), scrolling again at minute 7 reactivates the SAME session `id`!
-                t_360 = (datetime.now(timezone.utc) - timedelta(seconds=360)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                # Expire at the configured 150 seconds, even within the old five-minute hold.
+                t_stale = (datetime.now(timezone.utc) - timedelta(seconds=151)).strftime("%Y-%m-%dT%H:%M:%SZ")
                 with mon._connect() as db:
-                    db.execute("UPDATE game_activity_logs SET timestamp=? WHERE id=?", (t_360, sid))
+                    db.execute("UPDATE game_activity_logs SET timestamp=? WHERE id=?", (t_stale, sid))
                 self.assertEqual(mon.expire_stale_game_sessions(), 1)
 
                 r2 = mon.record_game_detection(
@@ -428,6 +433,98 @@ class FacebookDetectorModuleTests(unittest.TestCase):
                     mon._validate_device_control_target(
                         "192.168.0.225", "7c:c2:c6:4b:ad:27", "7c:c2:c6:4b:ad:27"
                     )
+
+    def test_wireshark_emit_hit_forwards_protocol_dst_ip_and_corroborates_lan_tls_sni(self) -> None:
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import MagicMock
+
+        from host_game_sensor import HostGameSensor
+        from pulse_monitor.wireshark_capture import WiresharkCaptureEngine
+
+        # 1. `z-m-gateway.facebook.com` is strictly recognized as a Messenger signal domain
+        self.assertTrue(is_messenger_domain("z-m-gateway.facebook.com"))
+
+        # 2. `WiresharkCaptureEngine._emit_hit` forwards `protocol`, `dstIp`, and `gameName` cleanly
+        received_payloads: list[dict] = []
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            ws_engine = WiresharkCaptureEngine(
+                on_detection=received_payloads.append,
+                pcap_path=Path(tmp_dir) / "test_ws.pcap",
+            )
+            ws_engine._emit_hit(
+                {
+                    "ip": "192.168.3.65",
+                    "remoteIp": "192.168.2.81",
+                    "dstIp": "192.168.2.81",
+                    "gameId": FACEBOOK_WEB_ID,
+                    "gameName": "Facebook Website",
+                    "domain": "web.facebook.com",
+                    "port": 53,
+                    "protocol": "DNS",
+                    "matchedIndicator": "DNS Wire: web.facebook.com",
+                    "detectionMethod": "Wireshark DNS Wire",
+                }
+            )
+        self.assertEqual(len(received_payloads), 1)
+        self.assertEqual(received_payloads[0]["protocol"], "DNS")
+        self.assertEqual(received_payloads[0]["dstIp"], "192.168.2.81")
+        self.assertEqual(received_payloads[0]["gameName"], "Facebook Website")
+
+        # 3. LAN client 1-shot TLS SNI pixel (`www.facebook.com`) does NOT fire without `scontent` corroboration,
+        #    and `graph.facebook.com` after `web.facebook.com` within 300s does NOT spawn a duplicate `facebook_app`!
+        sensor = HostGameSensor(
+            upstream_dns="192.168.0.1",
+            api_url="http://127.0.0.1:3000/api/gaming/detect",
+            dns_host="192.168.2.81",
+            detect_processes=False,
+            direct_monitor=MagicMock(),
+        )
+        sensor._dns_forwarding_enabled = True
+        submitted: list[dict] = []
+        sensor._submit_live_detection = submitted.append  # type: ignore[method-assign]
+
+        # 1-shot TLS SNI pixel on LAN client -> held pending corroboration
+        sensor._handle_wireshark_detection(
+            {
+                "ip": "192.168.1.188",
+                "dstIp": "157.240.1.35",
+                "gameId": FACEBOOK_WEB_ID,
+                "gameName": "Facebook Website",
+                "domain": "www.facebook.com",
+                "protocol": "TLS SNI",
+                "detectionMethod": "Wireshark TLS SNI",
+            }
+        )
+        self.assertEqual(submitted, [])
+
+        # Regional `scontent` shard arrives -> promotes pending `www.facebook.com`!
+        prom_sig, prom_dom = confirm_live_facebook_signal("192.168.1.188", "scontent.fmnl4-1.fna.fbcdn.net", None)
+        assert prom_sig is not None
+        self.assertEqual(prom_sig["id"], FACEBOOK_WEB_ID)
+        self.assertEqual(prom_dom, "www.facebook.com")
+
+        # Subsequent `graph.facebook.com` TLS SNI on the same LAN client -> suppressed by 300s web dedup!
+        sensor._handle_wireshark_detection(
+            {
+                "ip": "192.168.1.188",
+                "dstIp": "157.240.1.35",
+                "gameId": FACEBOOK_APP_ID,
+                "gameName": "Facebook App",
+                "domain": "graph.facebook.com",
+                "protocol": "TLS SNI",
+                "detectionMethod": "Wireshark TLS SNI",
+            }
+        )
+        self.assertEqual(submitted, [])
+
+        # Wildcard device block (`gameId: "*"`) on a Facebook device counts in `build_facebook_summary`
+        fb_sum = build_facebook_summary(
+            [{"ip": "192.168.1.188", "gameId": FACEBOOK_WEB_ID, "isActive": True, "connectedTo": "Floor 1 AP"}],
+            [{"ip": "192.168.1.188", "gameId": "*", "scope": "device_throttle", "controlStatus": "active"}],
+        )
+        self.assertEqual(fb_sum["blockedCount"], 1)
+        self.assertEqual(fb_sum["activeCount"], 0)
 
 
 if __name__ == "__main__":

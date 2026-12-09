@@ -7,6 +7,8 @@ import sys
 
 from .facebook_detector import (
     list_facebook_browser_windows as list_facebook_browser_windows,
+)
+from .facebook_detector import (
     match_facebook_browser_title as match_facebook_browser_title,
 )
 from .signatures import DNS_CACHE_HINT_METHODS, PORT_HINT_METHODS
@@ -87,7 +89,7 @@ def list_windows_processes(*, current_session_only: bool = False) -> list[str] |
         _kernel32.CloseHandle(snapshot)
 
 
-def host_game_processes(ip: str, processes: list[str]) -> dict[tuple[str, str], dict]:
+def host_game_processes(ip: str, processes: list[str], *, browser_tabs: list[str] | None = None) -> dict[tuple[str, str], dict]:
     open_games = {}
     from .game_detector import GameDetectorMixin
 
@@ -104,6 +106,14 @@ def host_game_processes(ip: str, processes: list[str]) -> dict[tuple[str, str], 
                     "detectionMethod": HOST_PROCESS_DETECTION,
                 },
             )
+    if browser_tabs:
+        open_games[(ip, "facebook_web")] = {
+            "ip": ip,
+            "gameId": "facebook_web",
+            "domain": "www.facebook.com",
+            "matchedIndicator": f"Browser tab: {browser_tabs[0]}",
+            "detectionMethod": "Windows Browser Tab",
+        }
     return open_games
 
 __all__ = [

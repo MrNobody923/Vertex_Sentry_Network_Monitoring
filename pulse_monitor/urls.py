@@ -59,6 +59,8 @@ for route in (
     "api/events",
     "api/gaming/activity",
     "api/gaming/blocks",
+    "api/gaming/daily",
+    "api/gaming/daily/export",
     "api/gaming/wireshark/capture.pcap",
     "api/gaming/wireshark/status",
     "api/health",

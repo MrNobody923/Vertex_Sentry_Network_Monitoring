@@ -15,7 +15,7 @@
   <!-- Modern Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
 
   <!-- Modular Stylesheets -->
   <link rel="stylesheet" href="/css/base.css?v=20261202-dynip">
@@ -24,6 +24,8 @@
   <link rel="stylesheet" href="/css/nmap-scanner.css?v=20261120a">
   <link rel="stylesheet" href="/css/topology.css?v=20261207-anim">
   <link rel="stylesheet" href="/css/modals.css?v=20261119a">
+  <link rel="stylesheet" href="/css/activity-daily.css?v=20261209-daily">
+  <link rel="stylesheet" href="/css/futuristic.css?v=20261207-noc2">
 </head>
 <body>
   <!-- Dynamic Network IP Startup Loading Screen -->
@@ -200,6 +202,7 @@
               Find device <kbd aria-hidden="true">Ctrl K</kbd>
             </button>
             <button type="button" class="btn btn-secondary" onclick="runDiagnosticWizard()" id="btnWizard">Health check</button>
+            <button type="button" class="btn btn-secondary" onclick="toggleWallMode()" id="btnWallMode" aria-pressed="false" title="Full-screen display for a wall monitor (Esc to exit)">Wall mode</button>
             <button type="button" class="btn btn-primary" onclick="openModal('addDeviceModal')" id="btnAddDevice">Add device</button>
             <details class="header-settings" id="headerSettings">
               <summary class="btn btn-secondary">Settings</summary>
@@ -223,6 +226,10 @@
             <button type="button" class="telemetry-refresh" id="btnRefreshDashboard" onclick="refreshDashboardManually()">Refresh data</button>
             <span id="dashboardRefreshFeedback" role="status"></span>
           </div>
+          <div class="pulse-alert" id="pulseAlert" role="alert" hidden>
+            <span class="pulse-led" aria-hidden="true"></span><span id="pulseAlertText"></span>
+          </div>
+          <div class="pulse-hud" id="pulseHud" aria-label="Live network summary" hidden></div>
         </div>
       </header>
 
@@ -428,7 +435,7 @@
           </div>
           <div>
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-              <h2>Wi-Fi, Switch &amp; Router Problem Finder</h2>
+              <h2>Device Health</h2>
               <span class="status-pill offline" id="triageStatusBadge">Checking Devices...</span>
             </div>
             <p>Live connection checks for your Wi-Fi Access Points, Network Switches, and Routers. Shows clearly if an issue is caused by power/cables or the internet line.</p>
@@ -688,7 +695,7 @@
           </div>
           <div>
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-              <h2 style="font-size: 1.18rem; margin: 0;">Network Problems &amp; Alerts</h2>
+              <h2 style="font-size: 1.18rem; margin: 0;">Alerts</h2>
               <span class="status-pill online" id="notifCountBadge">0 Active</span>
               <span class="alert-live-ticker" id="alertLiveTicker">Connecting</span>
             </div>
@@ -782,7 +789,7 @@
           </div>
           <div>
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-              <h2>All Connected Network Devices &amp; Wi-Fi Equipment</h2>
+              <h2>Devices</h2>
               <span class="status-pill online" id="deviceCountBadge">Checking...</span>
               <span class="daily-scan-badge" id="dailyScanBadge">🕒 Daily Auto-Scan Active (Every 24h)</span>
             </div>
@@ -1147,7 +1154,7 @@
             </svg>
           </div>
           <div>
-            <h2>Gateway &amp; routers</h2>
+            <h2>Gateway &amp; Routers</h2>
             <p>WAN and LAN health, connected devices, and Ethernet ports.</p>
           </div>
         </div>
@@ -1303,7 +1310,7 @@
           </div>
           <div>
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-              <h2>Port Security Scanner — Check Open Ports &amp; Security Risks</h2>
+              <h2>Port Checks</h2>
               <span class="status-pill new" id="nmapEngineBadge">🛡️ Security Port Check</span>
               <span class="daily-scan-badge" id="nmapTargetSelectedLabel">Target: 192.168.0.1</span>
             </div>
@@ -1637,7 +1644,7 @@
             </svg>
           </div>
           <div>
-            <h2>Connection Test Tools</h2>
+            <h2>Connection Tools</h2>
             <p>Easy tools to find where your internet slows down: trace the path to websites, test DNS lookup speed, and check if ports are open.</p>
           </div>
         </div>
@@ -1766,7 +1773,7 @@
           </div>
           <div>
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-              <h2>Company Network Topology — Visual Map &amp; Problem Tracker</h2>
+              <h2>Network Map</h2>
               <span class="status-pill online" id="topoStatusBadge">0 Issues Detected</span>
             </div>
             <p>Build your own map of company routers, switches, and Wi-Fi access points, connect cables between them, run live test pings, and spot offline or broken devices right away.</p>
@@ -2045,7 +2052,7 @@
           </div>
           <div>
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-              <h2>History Logs &amp; Live Console</h2>
+              <h2>History &amp; Logs</h2>
               <span class="status-pill online" id="eventsLiveBadge">● Auto-Refresh ON (5s)</span>
               <span class="mono-chip" id="eventsShowingCount">0 logs</span>
             </div>
@@ -2202,7 +2209,7 @@
           </div>
           <div>
             <div class="game-title-row">
-              <h2>Game Activity Detector</h2>
+              <h2>Game Detector</h2>
               <span class="status-pill new" id="gamingStatusBadge">Checking sources</span>
             </div>
             <p class="game-subtitle">See games opened on reporting devices and activity detected from network traffic.</p>
@@ -2312,11 +2319,11 @@
           <div id="gameSupportedRows"></div>
         </details>
         <div id="gameCoverageSubnets"></div>
-        <details id="gameCoverageDevices" ontoggle="renderGameCoverage()">
-          <summary>Device visibility</summary>
-          <p class="game-deck-sub">Inventory observations and open ports show discovery. A reporting endpoint, recent DNS query, or live game signal gives evidence of detection visibility for that address.</p>
+        <details id="gameCoverageDevices" ontoggle="renderGamingSection()">
+          <summary>Devices with live game activity</summary>
+          <p class="game-deck-sub">Each address has an active game or launcher detection.</p>
           <label for="gameCoverageSearch" class="game-deck-meta">Find a device</label>
-          <input type="search" class="form-control" id="gameCoverageSearch" placeholder="Device name, IP, or MAC" oninput="renderGameCoverage()">
+          <input type="search" class="form-control" id="gameCoverageSearch" placeholder="Device name, IP, or MAC" oninput="renderGamingSection()">
           <div id="gameCoverageDeviceRows"></div>
         </details>
         <details>
@@ -2373,6 +2380,7 @@
           <span id="gameTerminalPromptText">Monitoring LAN devices in real time — manual block control only.</span>
         </div>
       </div>
+      <div data-daily-kind="games" role="region" aria-labelledby="daily-games-title"></div>
     </section>
 
     <!-- DEDICATED FACEBOOK APP & WEBSITE DETECTOR SECTION (MESSENGER EXCLUDED) -->
@@ -2384,7 +2392,7 @@
           </div>
           <div>
             <div class="game-title-row">
-              <h2>Facebook Activity Detector</h2>
+              <h2>Facebook Detector</h2>
               <span class="status-pill online" id="facebookStatusBadge">No active sessions</span>
               <span class="status-pill online" title="Messenger app, messenger.com, MQTT chat/calls, and shared Messenger photo CDNs are strictly excluded">💬 Messenger Excluded</span>
             </div>
@@ -2454,7 +2462,7 @@
           <div class="game-deck-head">
             <div class="game-deck-badges">
               <h3>Messenger Isolation &amp; QUIC DPI</h3>
-              <span class="status-pill online">Active · 12s SSO + HTTP/3</span>
+              <span class="status-pill online">Active · 25s SSO + HTTP/3</span>
             </div>
           </div>
           <div class="game-deck-meta">
@@ -2467,11 +2475,11 @@
       </div>
 
       <section class="game-deck-card game-coverage" style="margin-bottom: 14px;" aria-label="Facebook device visibility">
-        <details id="fbCoverageDevices" ontoggle="renderDeviceVisibility('fb')">
-          <summary>Device visibility (IP &amp; MAC)</summary>
-          <p class="game-deck-sub">Online inventory devices with their resolved IP address, MAC address, and recent DNS / Facebook activity evidence.</p>
+        <details id="fbCoverageDevices" ontoggle="renderFacebookSection()">
+          <summary>Devices with live Facebook activity</summary>
+          <p class="game-deck-sub">Each address has an active Facebook app or website detection.</p>
           <label for="fbCoverageSearch" class="game-deck-meta">Find a device</label>
-          <input type="search" class="form-control" id="fbCoverageSearch" placeholder="Device name, IP, or MAC" oninput="renderDeviceVisibility('fb')">
+          <input type="search" class="form-control" id="fbCoverageSearch" placeholder="Device name, IP, or MAC" oninput="renderFacebookSection()">
           <div id="fbCoverageDeviceRows"></div>
         </details>
       </section>
@@ -2516,6 +2524,7 @@
           <span id="facebookTerminalPromptText">Monitoring LAN devices for Facebook App &amp; Website traffic (Messenger excluded).</span>
         </div>
       </div>
+      <div data-daily-kind="facebook" role="region" aria-labelledby="daily-facebook-title"></div>
     </section>
 
   </main>
@@ -2846,10 +2855,13 @@
   <script src="/js/charts-timeline.js?v=20261124-livegame"></script>
   <script src="/js/nmap-scanner.js?v=20261120b"></script>
   <script src="/js/topology.js?v=20261207-anim"></script>
-  <script src="/js/game-detector.js?v=20261204-mac"></script>
-  <script src="/js/facebook-detector.js?v=20261207-fbmac"></script>
+  <script src="/js/game-detector.js?v=20261207-gamefix"></script>
+  <script src="/js/facebook-detector.js?v=20261207-fbzone"></script>
   <script src="/js/modals-tools.js?v=20261120-port-check"></script>
   <script src="/js/app.js?v=20261203-ws"></script>
+  <script src="/js/pulse-hud.js?v=20261207-noc"></script>
+  <script src="/js/activity-daily.js?v=20261209-daily"></script>
+  <button type="button" class="btn btn-secondary wall-exit-btn" onclick="toggleWallMode()">Exit wall mode</button>
 </body>
 </html>
 

@@ -349,6 +349,7 @@ function renderGatewayHealth() {
   set('gatewayConnectionStatus', !gateway.lastChecked ? 'Waiting for the first gateway check.'
     : !gateway.reachable ? 'The gateway did not respond to the latest check.'
     : gateway.authenticated ? 'Gateway reachable. Router admin connected.'
+    : gateway.authError ? `Gateway reachable. ${gateway.authError} Until then, most devices show only a vendor or IP instead of their name.`
     : gateway.hasToken || gateway.hasPassword
       ? 'Gateway reachable. Router admin session unavailable. Check the connection in router settings.'
       : 'Gateway reachable. Connect the router in Settings for supported client and port readings.');

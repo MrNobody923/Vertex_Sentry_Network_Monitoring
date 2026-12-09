@@ -208,7 +208,12 @@ def _read_quic_varint(buf: bytes, pos: int) -> tuple[int, int]:
     return val, pos + length
 
 
-def extract_quic_sni(payload: bytes) -> str:
+def extract_quic_sni(
+    payload: bytes,
+    *,
+    streams: dict[bytes, tuple[float, dict[int, bytes]]] | None = None,
+    observed_at: float | None = None,
+) -> str:
     """Decrypt RFC 9001 QUIC v1/v2 Client Initial packets (UDP 443) and extract TLS 1.3 ClientHello SNI."""
     if not payload or len(payload) < 48 or _BCRYPT_DLL is None:
         return ""
@@ -315,16 +320,17 @@ def extract_quic_sni(payload: bytes) -> str:
     if not chunks:
         return ""
 
-    now_m = time.monotonic()
+    streams = _QUIC_CRYPTO_STREAMS if streams is None else streams
+    now_m = time.monotonic() if observed_at is None else observed_at
     with _DPI_STREAM_LOCK:
-        if len(_QUIC_CRYPTO_STREAMS) > 256:
-            stale = [k for k, (ts, _) in _QUIC_CRYPTO_STREAMS.items() if (now_m - ts) > 4.0]
+        if len(streams) > 256:
+            stale = [k for k, (ts, _) in streams.items() if (now_m - ts) > 4.0]
             for k in stale:
-                _QUIC_CRYPTO_STREAMS.pop(k, None)
-        prev_entry = _QUIC_CRYPTO_STREAMS.get(dcid)
+                streams.pop(k, None)
+        prev_entry = streams.get(dcid)
         merged = dict(prev_entry[1]) if (prev_entry and (now_m - prev_entry[0]) <= 4.0) else {}
         merged.update(chunks)
-        _QUIC_CRYPTO_STREAMS[dcid] = (now_m, merged)
+        streams[dcid] = (now_m, merged)
 
     if 0 not in merged:
         return ""
@@ -339,7 +345,7 @@ def extract_quic_sni(payload: bytes) -> str:
     sni = extract_tls_sni(tls_rec)
     if sni:
         with _DPI_STREAM_LOCK:
-            _QUIC_CRYPTO_STREAMS.pop(dcid, None)
+            streams.pop(dcid, None)
     return sni
 
 

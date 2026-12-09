@@ -118,6 +118,30 @@ def _bind_exclusive_socket(bind_host: str, port: int) -> socket.socket:
         raise
 
 
+def _bind_ipv6_loopback(port: int) -> socket.socket | None:
+    """Also listen on ::1 so browsers that resolve ``localhost`` to IPv6 first connect at once.
+
+    On Windows a refused ::1 connection costs about two seconds before the IPv4 fallback, which
+    made every dashboard file load slowly. Returns None when IPv6 loopback is unavailable.
+    """
+    if not socket.has_ipv6:
+        return None
+    sock = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+    try:
+        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        if sys.platform == "win32" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            except OSError:
+                pass
+        sock.bind(("::1", port))
+        sock.listen(128)
+        return sock
+    except OSError:
+        sock.close()
+        return None
+
+
 def _print_startup_banner(bind_host: str, port: int, device_poll_sec: int, *, asgi_ws: bool = False) -> None:
     print("=======================================================", flush=True)
     print("  VERTEX SENTRY", flush=True)
@@ -166,6 +190,11 @@ def run_server(port: int = PORT) -> None:
             _open_dashboard(port)
             return
         actual_port = int(bound_sock.getsockname()[1])
+        listen_socks = [bound_sock]
+        if bind_host == "127.0.0.1":
+            v6_sock = _bind_ipv6_loopback(actual_port)
+            if v6_sock is not None:
+                listen_socks.append(v6_sock)
         asgi_app = build_asgi_application()
         uv_config = uvicorn_mod.Config(
             app=asgi_app,
@@ -178,7 +207,8 @@ def run_server(port: int = PORT) -> None:
         uv_server = uvicorn_mod.Server(uv_config)
 
         with ExitStack() as cleanup:
-            cleanup.callback(bound_sock.close)
+            for listen_sock in listen_socks:
+                cleanup.callback(listen_sock.close)
             _print_startup_banner(
                 bind_host, actual_port, mon.device_probe_interval({"type": "gateway"}), asgi_ws=True
             )
@@ -206,7 +236,7 @@ def run_server(port: int = PORT) -> None:
                 opener.daemon = True
                 opener.start()
                 cleanup.callback(opener.cancel)
-                uv_server.run(sockets=[bound_sock])
+                uv_server.run(sockets=listen_socks)
             except KeyboardInterrupt:
                 print("\nStopping Vertex Sentry...", flush=True)
         return

@@ -57,7 +57,7 @@ function getGameActivityData() {
         onlineDevicesCount: 0,
         topGame: 'None yet',
         topZone: 'No traffic yet',
-        hostDnsServerIp: '192.168.0.224',
+        hostDnsServerIp: '',
         hostDnsPort: 53,
         hostSyslogPort: 514,
         dnsListenerPort: 5354,
@@ -339,33 +339,18 @@ function renderGameCoverage() {
       </table>
     </div>` : '';
 
-  renderDeviceVisibility('game');
 }
 
-function renderDeviceVisibility(section) {
+function renderDeviceVisibility(section, activeLogs) {
   if (!document.getElementById(section + 'CoverageDevices')?.open) return;
-  const activity = getGameActivityData();
-  const {endpointIps = [], recentDnsIps = []} = activity.coverage || {};
   const devices = new Map();
-  const add = (ip, name, evidence, mac = '') => {
-    if (!ip) return;
-    const resolvedMac = resolveGameDeviceMac(ip, mac);
-    if (!devices.has(ip)) devices.set(ip, {ip, mac: resolvedMac, name: name || ip, signals: new Set()});
-    else if (!devices.get(ip).mac && resolvedMac) devices.get(ip).mac = resolvedMac;
-    if (evidence) devices.get(ip).signals.add(evidence);
-  };
-  for (const device of appState.networkInventory || []) {
-    if (device.isOnline && !device.archived) add(device.ip, device.suggestedName || device.name, '', device.observedMac || device.mac);
-  }
-  for (const device of appState.devices || []) {
-    if (!device.archived && device.alive === true) add(device.ip, device.name, '', device.mac);
-  }
-  for (const ip of endpointIps) add(ip, '', 'Managed Windows endpoint');
-  for (const ip of recentDnsIps) add(ip, '', 'Recent DNS query');
-  for (const log of activity.logs || []) {
-    if (!log.isActive || log.isDismissed || log.hintType || log.portHint) continue;
-    if (isFacebookDetection(log.gameId)) add(log.ip, log.deviceName, 'Facebook activity observed', log.mac);
-    else if (section === 'game') add(log.ip, log.deviceName, 'Live game signal', log.mac);
+  for (const log of activeLogs) {
+    if (!log.ip) continue;
+    if (!devices.has(log.ip)) {
+      devices.set(log.ip, {ip: log.ip, mac: log.mac || '', name: log.deviceName || log.ip, signals: new Set()});
+    }
+    const device = devices.get(log.ip);
+    device.signals.add([log.gameName, log.detectionMethod].filter(Boolean).join(' · '));
   }
   const query = document.getElementById(section + 'CoverageSearch').value.trim().toLowerCase();
   const filtered = [...devices.values()]
@@ -384,14 +369,28 @@ function renderDeviceVisibility(section) {
 function renderGamingSection() {
   const data = getGameActivityData();
   const logs = (data.logs || []).filter(item => item && !isFacebookDetection(item.gameId));
-  const blocks = (data.blocks || []).filter(b => b && !isFacebookDetection(b.gameId));
+  const gameDeviceIps = new Set(logs.map(x => x.ip).filter(Boolean));
+  const fbOnlyIps = new Set(
+    (data.logs || [])
+      .filter(x => x && isFacebookDetection(x.gameId) && x.ip && !gameDeviceIps.has(x.ip))
+      .map(x => x.ip)
+  );
+  const blocks = (data.blocks || []).filter(
+    b => b && !isFacebookDetection(b.gameId) && !(b.gameId === '*' && b.ip && fbOnlyIps.has(b.ip))
+  );
   const summary = data.summary || {};
 
   const findRule = item =>
-    isMonitorOnlyDetection(item.gameId) ? null : blocks.find(
-      b => !b.controlStatus && (b.ip === item.ip || b.ip === '*') && (b.gameId === item.gameId || b.gameId === '*')
+    isMonitorOnlyDetection(item.gameId, item) ? null : blocks.find(
+      b =>
+        (!b.controlStatus || b.controlStatus === 'active' || b.controlStatus === 'restore_pending') &&
+        (b.ip === item.ip || b.ip === '*') &&
+        (b.gameId === item.gameId || b.gameId === '*')
     ) || null;
-  const isBlockedLog = item => Boolean(item.isBlocked || findRule(item));
+  const isBlockedLog = item => {
+    const rule = findRule(item);
+    return Boolean(item.isBlocked || (rule && rule.controlStatus !== 'restore_pending'));
+  };
 
   const seenIds = new Set();
   const deduped = [];
@@ -403,7 +402,7 @@ function renderGamingSection() {
     deduped.push(item);
   }
 
-  const activeUnblockedLogs = deduped.filter(x => x.isActive && !isBlockedLog(x));
+  const activeUnblockedLogs = deduped.filter(x => x.isActive && !x.isDismissed && !x.hintType && !x.portHint && !isBlockedLog(x));
   const activeCount = activeUnblockedLogs.length;
   const openGames = activeUnblockedLogs.filter(isGameOpen);
   const blockedLogs = deduped.filter(isBlockedLog);
@@ -412,7 +411,7 @@ function renderGamingSection() {
     const hasLog = blockedLogs.some(
       x => (rule.ip === x.ip || rule.ip === '*') && (rule.gameId === x.gameId || rule.gameId === '*')
     );
-    if (rule.controlStatus || !hasLog) {
+    if (!hasLog && (!rule.controlStatus || rule.controlStatus === 'restore_pending')) {
       blockedRuleRows.push({
         id: `rule-${rule.id}`,
         timestamp: rule.createdAt || new Date().toISOString(),
@@ -452,11 +451,12 @@ function renderGamingSection() {
   renderGameSensorBanner(data, onlineCount);
   renderWiresharkStatusBar(data.wiresharkStatus || {});
   renderGameCoverage();
+  renderDeviceVisibility('game', activeUnblockedLogs);
   renderGamingPolicyControls(data.policy || {});
   setTxt(
     'gameTerminalPromptText',
     activeCount > 0
-      ? `${activeCount} live detections across ${onlineCount} visible devices.`
+      ? `${activeCount} live detections across ${new Set(activeUnblockedLogs.map(item => item.ip).filter(Boolean)).size} observed client IP(s).`
       : 'Waiting for recognized game traffic or a Windows game process.'
   );
 
@@ -670,7 +670,7 @@ function renderGameSensorBanner(data, onlineCount) {
   const setupBtn = document.getElementById('btnSetupRouterDns');
   const s = data.sensorStatus || {};
   const canChangeDns = data.policy?.restrictionsEnabled === true && s.dnsForwardingEnabled === true && s.sensorOnline;
-  const hostIp = s.dnsHost || (data.summary && data.summary.hostDnsServerIp) || '192.168.0.224';
+  const hostIp = s.dnsHost || (data.summary && data.summary.hostDnsServerIp) || 'this PC';
   const dnsPort = s.dnsPort || 53;
   const qTotal = Number(s.dnsQueriesTotal || 0);
   const bTotal = Number(s.dnsBlockedTotal || 0);
@@ -900,12 +900,12 @@ async function clearGameActivity() {
 let pendingGameDeviceControl = null;
 
 function shutOffGameSession(sessionId, ip, gameId, scope = 'device_throttle', toastId = '') {
-  if (!sessionId || isMonitorOnlyDetection(gameId)) return;
+  const device = (getGameActivityData().logs || []).find(item => item.id === sessionId);
+  if (!sessionId || isMonitorOnlyDetection(gameId, device)) return;
   const bandwidth = scope === 'device_throttle';
   const rates = document.getElementById('gameControlRates');
   pendingGameDeviceControl = {sessionId, ip, gameId, scope, toastId};
   document.getElementById('gameControlTitle').textContent = bandwidth ? 'Limit Device Bandwidth' : 'Block Device Access';
-  const device = (getGameActivityData().logs || []).find(item => item.id === sessionId);
   document.getElementById('gameControlDevice').textContent = [
     device?.deviceName, ip, resolveGameDeviceMac(ip, device?.mac)
   ].filter(Boolean).join(' · ');

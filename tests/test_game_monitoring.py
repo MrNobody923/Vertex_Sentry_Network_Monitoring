@@ -6,6 +6,50 @@ from tests.support import MonitorTestCase
 
 
 class GameMonitoringTests(MonitorTestCase):
+    def test_facebook_history_does_not_inherit_current_inventory_owner(self):
+        self.monitor._skip_live_probe_in_test = True
+        ip = "192.168.1.45"
+        self.monitor._upsert_inventory(self.discovered_device(ip))
+        with self.monitor._connect() as db:
+            db.execute(
+                """INSERT INTO game_activity_logs
+                   (id, timestamp, ip, device_name, game_id, game_name, is_active)
+                   VALUES ('past', '2025-03-01T00:00:00Z', ?, '', 'facebook_web', 'Facebook Website', 0)""",
+                (ip,),
+            )
+        self.assertEqual(self.monitor.get_game_activity()["logs"][0]["mac"], "")
+
+    def test_reassigned_ip_creates_a_new_facebook_session_and_publishes_end(self):
+        from queue import Queue
+
+        self.monitor._skip_live_probe_in_test = True
+        ip = "192.168.1.45"
+        self.monitor._upsert_inventory(self.discovered_device(ip))
+        signal = {"ip": ip, "domain": "web.facebook.com"}
+        previous = self.monitor.record_game_detection(signal, include_activity=False)["detection"]
+        self.monitor._upsert_inventory({**self.discovered_device(ip), "mac": "ac:12:34:56:78:90"})
+        events = Queue()
+        self.monitor.event_subscribers.add(events)
+        current = self.monitor.record_game_detection(signal, include_activity=False)["detection"]
+        self.assertNotEqual(previous["id"], current["id"])
+        self.assertEqual(events.get_nowait()["data"], {"endedSessionIds": [previous["id"]]})
+        logs = self.monitor.get_game_activity()["logs"]
+        self.assertEqual([log["mac"] for log in logs if log["isActive"]], [current["mac"]])
+        self.assertEqual(next(log["mac"] for log in logs if log["id"] == previous["id"]), previous["mac"])
+
+    def test_manual_host_scan_collects_facebook_tab_alongside_game_process(self):
+        with (
+            patch("pulse_monitor.game_detector.sys.platform", "win32"),
+            patch.object(self.monitor, "_detect_host_lan_ip", return_value="192.168.1.12"),
+            patch("pulse_monitor.game_detector.list_windows_processes", return_value=["cs2.exe"]),
+            patch("pulse_monitor.game_detector.list_facebook_browser_windows", return_value=["Facebook"]),
+            patch("pulse_monitor.game_detector.subprocess.run", return_value=Mock(returncode=1)),
+        ):
+            hits = self.monitor._collect_local_os_game_signals()
+        self.assertEqual(len(hits), 2)
+        tab = next(hit for hit in hits if hit["gameId"] == "facebook_web")
+        self.assertEqual((tab["ip"], tab["detectionMethod"]), ("192.168.1.12", "Windows Browser Tab"))
+
     def assert_signature_id(self, signature: dict | None, expected: str) -> None:
         if signature is None:
             self.fail(f"Expected game signature {expected!r}, got no match")
@@ -292,13 +336,19 @@ class GameMonitoringTests(MonitorTestCase):
                 return True, True, 2.0
             return False, False, None
 
-        with patch.object(self.monitor, "_probe_tcp_socket", side_effect=fake_game_probe):
+        with (
+            patch.object(self.monitor, "_probe_tcp_socket", side_effect=fake_game_probe),
+            patch.object(self.monitor, "_collect_local_os_game_signals", return_value=[
+                {"ip": "192.168.2.99", "gameId": "steam", "detectionMethod": "Wireshark LAN Broadcast"}
+            ]),
+        ):
             scan_res = self.monitor.scan_lan_for_games(include_topology_refresh=True)
 
         self.assertTrue(scan_res["success"])
         self.assertGreaterEqual(scan_res["scannedDevices"], 132)
         self.assertGreaterEqual(scan_res["topologyNodesScanned"], 2)
         self.assertEqual(scan_res["detectedCount"], 0)
+        self.assertEqual(scan_res["confirmedHits"], 0)
         self.assertEqual(scan_res["openPortHits"], 1)
         self.assertEqual(scan_res["gameActivity"]["summary"]["activeCount"], 0)
         self.assertEqual(self.monitor.get_game_blocks(), [])

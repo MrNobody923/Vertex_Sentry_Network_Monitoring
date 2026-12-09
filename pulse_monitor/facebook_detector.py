@@ -38,6 +38,7 @@ MESSENGER_SIGNAL_DOMAINS: tuple[str, ...] = (
     "web-chat-e2ee.facebook.com",
     "edge-chat.facebook.com",
     "chat.facebook.com",
+    "z-m-gateway.facebook.com",
     "instagram.com",
     "cdninstagram.com",
 )
@@ -268,6 +269,23 @@ class FacebookActivityDetector:
     LIVE_MESSENGER_WINDOW_SEC = 25.0
 
     @staticmethod
+    def for_capture_file() -> type[FacebookActivityDetector]:
+        """Give each replay independent evidence, including when uploads run concurrently."""
+
+        class ReplayDetector(FacebookActivityDetector):
+            _messenger_client_seen = {}
+            _feed_media_seen = {}
+            _pending_app_domain = {}
+            _pending_web_domain = {}
+            _confirmed_app_seen = {}
+            _confirmed_web_seen = {}
+            _recent_emitted_sso = {}
+            _retract_web_for_app = set()
+            _messenger_lock = threading.Lock()
+
+        return ReplayDetector
+
+    @staticmethod
     def is_facebook_id(game_id: object) -> bool:
         """Return True if *game_id* belongs to Facebook App or Facebook Website."""
         return str(game_id or "").strip().lower() in FACEBOOK_IDS
@@ -388,15 +406,17 @@ class FacebookActivityDetector:
         domain: object,
         matched_sig: dict[str, Any] | None,
         corroborate_window_sec: float = 20.0,
-        app_dedup_window_sec: float = 90.0,
-        web_dedup_window_sec: float = 120.0,
+        app_dedup_window_sec: float = 300.0,
+        web_dedup_window_sec: float = 300.0,
+        *,
+        observed_at: float | None = None,
     ) -> tuple[dict[str, Any] | None, str]:
         """Confirm live DNS/DPI signals in real time (<1s) while excluding Messenger & App/Web duplicates."""
         dom = str(domain or "").strip().lower().rstrip(".")
         ip_s = str(client_ip or "").strip()
         if not dom or not ip_s:
             return matched_sig, dom
-        now = time.monotonic()
+        now = time.monotonic() if observed_at is None else observed_at
 
         # 1. Messenger Web / Desktop / Orca or Instagram signal -> set short 25s SSO shield
         if cls.is_messenger_domain(dom):
@@ -450,8 +470,14 @@ class FacebookActivityDetector:
         if matched_sig is None or matched_sig.get("id") not in FACEBOOK_IDS:
             return matched_sig, dom
 
-        # 3. `gateway.facebook.com` is shared across Messenger Web/Mobile & Instagram — never triggers standalone on DNS
-        if dom == "gateway.facebook.com":
+        # 3. `gateway.facebook.com` and `upload.facebook.com` are shared across Messenger Web/Mobile & Instagram —
+        #    never trigger standalone without an active Facebook session!
+        if dom in {"gateway.facebook.com", "upload.facebook.com"}:
+            with cls._messenger_lock:
+                web_at = cls._confirmed_web_seen.get(ip_s)
+                if dom == "upload.facebook.com" and web_at is not None and (now - web_at) <= web_dedup_window_sec:
+                    cls._confirmed_web_seen[ip_s] = now
+                    return matched_sig, dom
             return None, dom
 
         # 4. Direct first-party Facebook Mobile App domains (`b-graph`, `b-api`, `lookaside`, `graph-video`, `fblite.c10r`)
@@ -464,7 +490,10 @@ class FacebookActivityDetector:
                     if msg_at is not None and (now - msg_at) <= 15.0:
                         return None, dom
                 prev_sso = cls._recent_emitted_sso.get(ip_s)
-                if prev_sso is not None and prev_sso[1] == FACEBOOK_WEB_ID and (now - prev_sso[0]) <= 45.0:
+                web_at = cls._confirmed_web_seen.get(ip_s)
+                if (prev_sso is not None and prev_sso[1] == FACEBOOK_WEB_ID and (now - prev_sso[0]) <= 60.0) or (
+                    web_at is not None and (now - web_at) <= 60.0
+                ):
                     cls._retract_web_for_app.add(ip_s)
                 cls._confirmed_app_seen[ip_s] = now
                 cls._confirmed_web_seen.pop(ip_s, None)
@@ -485,13 +514,24 @@ class FacebookActivityDetector:
             with cls._messenger_lock:
                 app_at = cls._confirmed_app_seen.get(ip_s)
                 if (
-                    dom in {"web.facebook.com", "m.facebook.com", "touch.facebook.com", "mtouch.facebook.com"}
+                    dom
+                    in {
+                        "web.facebook.com",
+                        "m.facebook.com",
+                        "touch.facebook.com",
+                        "mtouch.facebook.com",
+                        "z-m-www.facebook.com",
+                        "z-p3-www.facebook.com",
+                        "z-p4-www.facebook.com",
+                        "b-m.facebook.com",
+                    }
                     and app_at is not None
                     and (now - app_at) <= app_dedup_window_sec
                 ):
                     cls._confirmed_app_seen[ip_s] = now
                     return None, dom
                 cls._confirmed_web_seen[ip_s] = now
+                cls._pending_app_domain.pop(ip_s, None)
                 cls._recent_emitted_sso[ip_s] = (now, FACEBOOK_WEB_ID)
             return matched_sig, dom
 
@@ -601,6 +641,19 @@ class FacebookActivityDetector:
         return [item for item in logs if item.get("gameId") not in FACEBOOK_IDS]
 
     @classmethod
+    def is_facebook_block_rule(cls, rule: dict[str, Any], fb_ips: set[str] | None = None) -> bool:
+        """Return True if *rule* restricts Facebook specifically or restricts a device with Facebook activity."""
+        gid = str(rule.get("gameId") or "").strip().lower()
+        if gid in FACEBOOK_IDS:
+            return True
+        gname = str(rule.get("gameName") or "").lower()
+        if "facebook" in gname:
+            return True
+        if gid == "*" and fb_ips and str(rule.get("ip") or "").strip() in fb_ips:
+            return True
+        return False
+
+    @classmethod
     def build_summary(
         cls,
         logs: list[dict[str, Any]],
@@ -608,8 +661,25 @@ class FacebookActivityDetector:
     ) -> dict[str, Any]:
         """Compute the Facebook Activity Detector KPI summary dictionary."""
         fb_logs = cls.filter_logs(logs)
-        active_fb = [item for item in fb_logs if item.get("isActive")]
-        fb_blocks = [b for b in blocks if b.get("gameId") in FACEBOOK_IDS]
+        fb_ips = {str(item.get("ip") or "") for item in fb_logs if item.get("ip")}
+        fb_blocks = [b for b in blocks if cls.is_facebook_block_rule(b, fb_ips)]
+        blocked_targets = {
+            (b["ip"], b.get("gameId"))
+            for b in fb_blocks
+            if b.get("ip") and b.get("controlStatus") in (None, "", "active")
+        }
+        active_fb = [
+            item
+            for item in fb_logs
+            if item.get("isActive")
+            and not item.get("hintType")
+            and not item.get("isBlocked")
+            and not any(
+                (ip, gid) in blocked_targets
+                for ip in (item.get("ip"), "*")
+                for gid in (item.get("gameId"), "*")
+            )
+        ]
 
         zone_counts: dict[str, int] = {}
         for item in fb_logs:
@@ -619,7 +689,11 @@ class FacebookActivityDetector:
             if zone:
                 zone_counts[zone] = zone_counts.get(zone, 0) + 1
 
-        top_zone = max(zone_counts, key=zone_counts.__getitem__) if zone_counts else "No traffic yet"
+        top_zone = (
+            max(zone_counts, key=zone_counts.__getitem__)
+            if zone_counts
+            else ("Unknown AP" if fb_logs else "No traffic yet")
+        )
         return {
             "activeCount": len(active_fb),
             "appActiveCount": sum(1 for item in active_fb if item.get("gameId") == FACEBOOK_APP_ID),

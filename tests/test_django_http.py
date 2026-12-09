@@ -251,6 +251,7 @@ class DjangoDashboardTests(unittest.TestCase):
 
     def test_asgi_websocket_auth_snapshot_broadcast_and_ping(self):
         import asyncio
+
         from pulse_monitor.asgi import (
             WS_CLOSE_FORBIDDEN,
             WS_CLOSE_UNAUTHORIZED,

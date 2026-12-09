@@ -168,6 +168,9 @@ class PacketCaptureTests(MonitorTestCase):
         )
         pcapng_bytes = shb + idb + epb
         self.assertEqual(len(parse_pcap_or_pcapng(pcapng_bytes)), 1)
+        nano_body = idb_body + struct.pack("<HHB3x", 9, 1, 9)
+        nano_idb = struct.pack("<II", 1, len(nano_body) + 12) + nano_body + struct.pack("<I", len(nano_body) + 12)
+        self.assertAlmostEqual(parse_pcap_or_pcapng(shb + nano_idb + epb)[0][0], 0.000001, places=12)
         with self.assertRaisesRegex(ValueError, "incomplete .pcap packet"):
             parse_pcap_or_pcapng(pcap_bytes[:-1])
         with self.assertRaisesRegex(ValueError, "incomplete .pcapng block"):
@@ -191,6 +194,24 @@ class PacketCaptureTests(MonitorTestCase):
         self.assertEqual(len(res["gameActivity"]["blocks"]), 0)
         self.assertEqual(res["gameActivity"]["logs"], [])
         self.assertEqual(res["hits"][0]["gameId"], "roblox")
+
+        def replay(queries):
+            packets = bytearray(PcapRingRecorder.GLOBAL_HEADER)
+            for timestamp, client, name in queries:
+                labels = b"".join(bytes([len(label)]) + label.encode() for label in name.split("."))
+                query = struct.pack("!6H", 1, 0x0100, 1, 0, 0, 0) + labels + bytes.fromhex("00 0001 0001")
+                frame = build_udp_frame(client, "1.1.1.1", 55001, 53, query)
+                packets.extend(struct.pack("<IIII", timestamp, 0, len(frame), len(frame)) + frame)
+            return self.monitor.analyze_wireshark_capture({"dataBase64": base64.b64encode(packets).decode()})
+
+        root = "www.facebook.com"
+        media = "scontent.fceb6-1.fna.fbcdn.net"
+        first, second = "192.168.1.10", "192.168.1.11"
+        self.assertEqual(replay([(100, first, root), (101, second, media), (200, first, media)])["hits"], [])
+        self.assertEqual(replay([(201, first, root)])["hits"], [])
+        hits = replay([(300, first, root), (302, first, media)])["hits"]
+        self.assertEqual([(h["ip"], h["domain"]) for h in hits], [(first, root)])
+        self.assertEqual(replay([(400, first, "messenger.com"), (401, first, root), (402, first, media)])["hits"], [])
 
         # 5. Config & heartbeat telemetry round-trip + Display filter sanity
         filt = build_wireshark_display_filter()

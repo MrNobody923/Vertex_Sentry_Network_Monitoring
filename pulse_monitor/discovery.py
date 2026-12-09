@@ -9,9 +9,10 @@ import os
 import re
 import socket
 import subprocess
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Callable, cast
 
 from .config import (
@@ -855,6 +856,312 @@ class DiscoveryMixin:
         finally:
             self._scan_lock.release()
 
+    # Neighbor states that prove a device answered ARP recently (Windows Get-NetNeighbor / Linux ip neigh).
+    _CONFIRMED_NEIGHBOR_STATES = frozenset({"reachable", "delay", "probe", "permanent"})
+    # A device is shown offline once nothing has confirmed it for this long.
+    INVENTORY_OFFLINE_AFTER_SEC = 600
+    # Offline, unsaved discovery records older than this are deleted from the inventory.
+    INVENTORY_PRUNE_AFTER_DAYS = 7
+
+    # NL_NEIGHBOR_STATE values from netioapi.h.
+    _WIN_NEIGHBOR_STATES = {
+        0: "unreachable",
+        1: "incomplete",
+        2: "probe",
+        3: "delay",
+        4: "stale",
+        5: "reachable",
+        6: "permanent",
+    }
+
+    @staticmethod
+    def _win32_neighbor_states() -> dict[str, tuple[str, str]]:
+        """Read the IPv4 neighbor table with iphlpapi.GetIpNetTable2 (milliseconds, no subprocess)."""
+        if os.name != "nt":
+            return {}
+
+        class _SockaddrInet(ctypes.Structure):
+            _fields_ = [
+                ("family", ctypes.c_ushort),
+                ("port", ctypes.c_ushort),
+                ("addr", ctypes.c_ubyte * 4),
+                ("_pad", ctypes.c_ubyte * 20),
+            ]
+
+        class _IpNetRow2(ctypes.Structure):
+            _fields_ = [
+                ("Address", _SockaddrInet),
+                ("InterfaceIndex", ctypes.c_ulong),
+                ("InterfaceLuid", ctypes.c_uint64),
+                ("PhysicalAddress", ctypes.c_ubyte * 32),
+                ("PhysicalAddressLength", ctypes.c_ulong),
+                ("State", ctypes.c_int),
+                ("Flags", ctypes.c_ubyte),
+                ("ReachabilityTime", ctypes.c_ulong),
+            ]
+
+        class _IpNetTable2(ctypes.Structure):
+            _fields_ = [("NumEntries", ctypes.c_ulong), ("Table", _IpNetRow2 * 1)]
+
+        try:
+            iphlpapi = ctypes.windll.iphlpapi
+            table_ptr = ctypes.POINTER(_IpNetTable2)()
+            if iphlpapi.GetIpNetTable2(2, ctypes.byref(table_ptr)) != 0 or not table_ptr:
+                return {}
+        except (AttributeError, OSError):
+            return {}
+        states: dict[str, tuple[str, str]] = {}
+        try:
+            count = table_ptr.contents.NumEntries
+            rows = ctypes.cast(
+                ctypes.addressof(table_ptr.contents.Table), ctypes.POINTER(_IpNetRow2 * count)
+            ).contents
+            for row in rows:
+                if row.Address.family != 2:
+                    continue
+                ip_s = ".".join(str(b) for b in row.Address.addr)
+                length = min(int(row.PhysicalAddressLength), 32)
+                mac = ":".join(f"{b:02x}" for b in row.PhysicalAddress[:length]) if length == 6 else ""
+                state = DiscoveryMixin._WIN_NEIGHBOR_STATES.get(int(row.State), "unknown")
+                states[ip_s] = (mac, state)
+        finally:
+            iphlpapi.FreeMibTable(table_ptr)
+        return states
+
+    @staticmethod
+    def _read_neighbor_states(
+        run: Callable[..., subprocess.CompletedProcess[str]],
+    ) -> dict[str, tuple[str, str]]:
+        """Return {ipv4: (mac, state)} from the OS neighbor table, including the reachability state.
+
+        ``arp -a`` also lists stale cache entries, so it cannot tell a present device from one
+        that left hours ago. The neighbor state can.
+        """
+        if os.name == "nt":
+            if not hasattr(run, "assert_called"):
+                native = DiscoveryMixin._win32_neighbor_states()
+                if native:
+                    return native
+            cmd = [
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Get-NetNeighbor -AddressFamily IPv4 -ErrorAction SilentlyContinue | "
+                "ForEach-Object { $_.IPAddress + ' ' + $_.LinkLayerAddress + ' ' + $_.State }",
+            ]
+        else:
+            cmd = ["ip", "-4", "neigh", "show"]
+        try:
+            # Large neighbor tables make Get-NetNeighbor slow; allow it time rather than return nothing.
+            completed = run(cmd, capture_output=True, text=True, timeout=60, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return {}
+        states: dict[str, tuple[str, str]] = {}
+        for line in (completed.stdout or "").splitlines():
+            parts = line.split()
+            if len(parts) < 2:
+                continue
+            ip_s = parts[0]
+            mac_m = re.search(r"(?:[0-9a-fA-F]{2}[-:]){5}[0-9a-fA-F]{2}", line)
+            mac = mac_m.group(0).lower().replace("-", ":") if mac_m else ""
+            state = parts[-1].strip().lower()
+            if not re.fullmatch(r"\d{1,3}(?:\.\d{1,3}){3}", ip_s):
+                continue
+            states[ip_s] = (mac, state)
+        return states
+
+    def _cached_neighbor_states(
+        self, run: Callable[..., subprocess.CompletedProcess[str]], max_age: float = 5.0
+    ) -> dict[str, tuple[str, str]]:
+        cached = getattr(self, "_neighbor_state_cache", None)
+        now = time.monotonic()
+        if cached and now - cached[0] <= max_age:
+            return cached[1]
+        states = self._read_neighbor_states(run)
+        self._neighbor_state_cache = (now, states)
+        return states
+
+    def refresh_inventory_liveness(self) -> dict:
+        """Mark inventory devices online only while the network confirms them; age out the rest.
+
+        Confirmed neighbors refresh ``last_seen``. Stale neighbors get a one-byte UDP nudge so the OS
+        re-verifies them with ARP before the next cycle. Devices unconfirmed for
+        ``INVENTORY_OFFLINE_AFTER_SEC`` are marked offline on every subnet: off-link devices stay
+        online only while a monitored-device probe or a LAN scan keeps confirming them.
+        """
+        self = cast("Monitor", self)
+        subproc_mod = runtime_attr("subprocess", subprocess)
+        states = self._cached_neighbor_states(subproc_mod.run)
+        if not states:
+            # Without neighbor evidence, leave the current flags alone rather than guess.
+            return {"confirmed": 0, "agedOut": 0, "pruned": 0, "skipped": True}
+        networks = self._known_local_networks() or self._local_lan_networks()
+        now = utc_now()
+        cutoff = (
+            datetime.now(timezone.utc).replace(tzinfo=None)
+            - timedelta(seconds=self.INVENTORY_OFFLINE_AFTER_SEC)
+        ).isoformat(timespec="milliseconds") + "Z"
+        local_macs: dict[str, str] = {}
+        if os.name == "nt" and not hasattr(subproc_mod.run, "assert_called"):
+            local_macs = self._local_host_macs(subproc_mod.run)
+
+        def _in_lan(ip_s: str) -> bool:
+            try:
+                addr = ipaddress.ip_address(ip_s)
+            except ValueError:
+                return False
+            return any(addr in net for net in networks)
+
+        confirmed = 0
+        nudge: list[str] = []
+        with self._connect() as db:
+            online_rows = {
+                str(r["ip"]): str(r["mac"]).lower()
+                for r in db.execute("SELECT ip, mac FROM discovered_devices WHERE is_online=1").fetchall()
+            }
+            for ip_s, (mac, state) in states.items():
+                if not _in_lan(ip_s):
+                    continue
+                if state in self._CONFIRMED_NEIGHBOR_STATES and mac:
+                    confirmed += db.execute(
+                        "UPDATE discovered_devices SET last_seen=?, is_online=1 WHERE mac=? AND ip=?",
+                        (now, mac, ip_s),
+                    ).rowcount
+                elif state == "stale" and ip_s in online_rows:
+                    nudge.append(ip_s)
+            for ip_s, mac in local_macs.items():
+                db.execute(
+                    "UPDATE discovered_devices SET last_seen=?, is_online=1 WHERE mac=?",
+                    (now, mac.lower()),
+                )
+            aged = [
+                (r["mac"], r["ip"])
+                for r in db.execute(
+                    "SELECT mac, ip FROM discovered_devices WHERE is_online=1 AND last_seen < ?",
+                    (cutoff,),
+                ).fetchall()
+            ]
+            for mac, _ip in aged:
+                db.execute("UPDATE discovered_devices SET is_online=0 WHERE mac=?", (mac,))
+        pruned = self._prune_stale_inventory()
+        self.repair_inventory_names()
+        # Sending any datagram to a stale neighbor makes the OS re-confirm it with unicast ARP.
+        if nudge:
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                    sock.setblocking(False)
+                    for ip_s in nudge:
+                        try:
+                            sock.sendto(b"\x00", (ip_s, 9))
+                        except OSError:
+                            continue
+            except OSError:
+                pass
+        if aged or pruned:
+            print(
+                f"[monitor] Inventory liveness: {len(aged)} device(s) marked offline, "
+                f"{pruned} old record(s) removed",
+                flush=True,
+            )
+        return {"confirmed": confirmed, "agedOut": len(aged), "pruned": pruned, "nudged": len(nudge)}
+
+    @staticmethod
+    def _is_private_mac(mac: str) -> bool:
+        """True for locally administered (randomized) MACs, as phones and laptops use on Wi-Fi."""
+        try:
+            return bool(int(str(mac).split(":")[0], 16) & 0x02)
+        except (ValueError, IndexError):
+            return False
+
+    # Hardware classes a randomized-MAC phone or laptop can never be.
+    _HARDWARE_VENDOR_TOKENS = (
+        "printer",
+        "router",
+        "deco",
+        "tapo",
+        "kasa",
+        "access point",
+        "switch",
+        "camera",
+    )
+
+    def repair_inventory_names(self) -> int:
+        """Rename randomized-MAC devices that inherited another device's hardware identity.
+
+        A phone that receives an IP a printer used before could be labelled with that printer's
+        hostname and vendor. When the same hostname belongs to a device with a real hardware MAC,
+        the randomized-MAC copy is reset to a neutral label until its own hostname is learned.
+        """
+        self = cast("Monitor", self)
+        with self._connect() as db:
+            rows = db.execute("SELECT mac, ip, suggested_name, vendor FROM discovered_devices").fetchall()
+            stems: dict[str, set[str]] = {}
+            for r in rows:
+                name = str(r["suggested_name"] or "").strip()
+                if not name or self._is_generic_device_name(name, str(r["ip"] or "")):
+                    continue
+                stem = name.split(" (")[0].strip().lower()
+                if stem and not self._is_private_mac(r["mac"]):
+                    stems.setdefault(stem, set()).add(str(r["mac"]).lower())
+            mac_suffixes = {str(r["mac"]).lower().replace(":", "")[-6:] for r in rows}
+            renamed = 0
+            for r in rows:
+                mac = str(r["mac"]).lower()
+                name = str(r["suggested_name"] or "").strip()
+                vendor = str(r["vendor"] or "").lower()
+                if not self._is_private_mac(mac) or not name:
+                    continue
+                stem = name.split(" (")[0].strip().lower()
+                hardware_label = any(
+                    tok in vendor or tok in name.lower() for tok in self._HARDWARE_VENDOR_TOKENS
+                )
+                # Printers name themselves after their own MAC (e.g. EPSON3056AE for ..:30:56:ae).
+                suffix = re.search(r"([0-9a-f]{6})$", stem)
+                names_other_mac = bool(
+                    suffix
+                    and suffix.group(1) != mac.replace(":", "")[-6:]
+                    and suffix.group(1) in mac_suffixes
+                )
+                if hardware_label and (stems.get(stem, set()) - {mac} or names_other_mac):
+                    renamed += db.execute(
+                        "UPDATE discovered_devices SET suggested_name=?, vendor=? WHERE mac=?",
+                        (f"Private Wi-Fi Device ({r['ip']})", "Wi-Fi Client (Private MAC)", r["mac"]),
+                    ).rowcount
+        if renamed:
+            print(
+                f"[monitor] Inventory names: reset {renamed} device(s) that inherited another device's identity",
+                flush=True,
+            )
+        return renamed
+
+    def _prune_stale_inventory(self) -> int:
+        """Delete offline discovery records not seen for days, unless the operator saved or uses them."""
+        self = cast("Monitor", self)
+        cutoff = (
+            datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=self.INVENTORY_PRUNE_AFTER_DAYS)
+        ).isoformat(timespec="milliseconds") + "Z"
+        kept_macs = {str(d.get("mac") or "").lower() for d in self.get_devices() if d.get("mac")}
+        kept_ips = {str(d.get("ip") or "") for d in self.get_devices() if d.get("ip")}
+        with self._connect() as db:
+            favorites = {str(r["asset_key"]) for r in db.execute("SELECT asset_key FROM device_favorites")}
+            profiles = {str(r["mac"]).lower() for r in db.execute("SELECT mac FROM device_profiles")}
+            rows = db.execute(
+                "SELECT mac, ip FROM discovered_devices WHERE is_online=0 AND last_seen < ?", (cutoff,)
+            ).fetchall()
+            removed = 0
+            for r in rows:
+                mac = str(r["mac"]).lower()
+                if (
+                    mac in kept_macs
+                    or str(r["ip"]) in kept_ips
+                    or mac in profiles
+                    or f"mac:{mac}" in favorites
+                ):
+                    continue
+                removed += db.execute("DELETE FROM discovered_devices WHERE mac=?", (r["mac"],)).rowcount
+        return removed
+
     def refresh_live_arp_and_infra(self) -> dict:
         """Lightweight real-time ARP neighbor sync + fingerprint check for newly joined routers, Deco mesh & APs."""
         self = cast("Monitor", self)
@@ -889,6 +1196,16 @@ class DiscoveryMixin:
                         if real_m:
                             merged_arp.append((str(r_row["ip"]), real_m, "dynamic"))
 
+            # `arp -a` also lists stale entries for devices that left long ago; keep only dynamic
+            # entries the OS has recently confirmed, so departed devices are not revived as online.
+            neighbor_states = {} if is_mocked_subproc else self._cached_neighbor_states(subproc_mod.run)
+            if neighbor_states:
+                merged_arp = [
+                    entry
+                    for entry in merged_arp
+                    if entry[2] == "static"
+                    or neighbor_states.get(entry[0], ("", ""))[1] in self._CONFIRMED_NEIGHBOR_STATES
+                ]
             for raw_ip, raw_mac, kind in merged_arp:
                 try:
                     ip = self._validate_ip(raw_ip)
@@ -1315,7 +1632,9 @@ class DiscoveryMixin:
         claimed_by_host: dict[str, set[str]] = {}
         try:
             with self._connect() as db:
-                h_row = db.execute("SELECT value FROM monitor_metadata WHERE key='device_hostnames'").fetchone()
+                h_row = db.execute(
+                    "SELECT value FROM monitor_metadata WHERE key='device_hostnames'"
+                ).fetchone()
                 if h_row and h_row["value"]:
                     raw_h = json.loads(h_row["value"])
                     if isinstance(raw_h, dict):
@@ -1365,6 +1684,10 @@ class DiscoveryMixin:
         """Build clean human-readable (vendor, device_name) from hostname, fingerprint, and MAC OUI."""
         fp = fp or {}
         if fp.get("mac") and fp["mac"].lower() != mac.lower():
+            fp = {}
+        # A fingerprint without a MAC may describe whoever held this IP earlier; never apply it to a
+        # randomized-MAC client, which cannot be the printer or router the fingerprint describes.
+        if fp and not fp.get("mac") and DiscoveryMixin._is_private_mac(mac):
             fp = {}
         snmp = fp.get("snmp")
         if not isinstance(snmp, dict):

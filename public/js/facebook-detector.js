@@ -14,10 +14,7 @@ function renderFacebookEventTiming(detection, browserReceivedAt, dashboardUpdate
   const label = document.getElementById('fbTimingEvent');
   const stages = document.getElementById('fbTimingStages');
   if (!label || !stages) return;
-  const detMac =
-    typeof resolveGameDeviceMac === 'function'
-      ? resolveGameDeviceMac(detection.ip, detection.mac)
-      : detection.mac || '';
+  const detMac = detection.mac || '';
   label.textContent = [detection.gameName, detection.ip, detMac && `MAC ${detMac}`, detection.detectionMethod]
     .filter(Boolean)
     .join(' · ');
@@ -136,7 +133,7 @@ function renderActiveFacebookLivePanel(activeLogs) {
   }
   const structSig = activeLogs
     .map(item => {
-      const mac = typeof resolveGameDeviceMac === 'function' ? resolveGameDeviceMac(item.ip, item.mac) : (item.mac || '');
+      const mac = item.mac || '';
       return [
         item.id,
         item.gameId,
@@ -175,7 +172,7 @@ function renderActiveFacebookLivePanel(activeLogs) {
       <div class="game-panel-rows">
         ${activeLogs
           .map(item => {
-            const mac = typeof resolveGameDeviceMac === 'function' ? resolveGameDeviceMac(item.ip, item.mac) : (item.mac || '');
+            const mac = item.mac || '';
             return `
           <div class="game-panel-row">
             <div class="game-row-info">
@@ -263,15 +260,28 @@ function renderFacebookBlocksPanel(blocks) {
 function renderFacebookSection() {
   const data = getGameActivityData();
   const rawLogs = (data.logs || []).filter(x => x && isFacebookDetection(x.gameId));
-  const fbBlocks = (data.blocks || []).filter(b => b && isFacebookDetection(b.gameId));
+  const fbDeviceIps = new Set(rawLogs.map(x => x.ip).filter(Boolean));
+  const fbBlocks = (data.blocks || []).filter(
+    b =>
+      b &&
+      (isFacebookDetection(b.gameId) ||
+        String(b.gameName || '').toLowerCase().includes('facebook') ||
+        (b.gameId === '*' && b.ip && fbDeviceIps.has(b.ip)))
+  );
   const summary = data.summary || {};
   const fbSummary = data.facebookSummary || {};
 
   const findRule = item =>
     isMonitorOnlyDetection(item.gameId, item) ? null : fbBlocks.find(
-      b => !b.controlStatus && (b.ip === item.ip || b.ip === '*') && (b.gameId === item.gameId || b.gameId === '*')
+      b =>
+        (!b.controlStatus || b.controlStatus === 'active' || b.controlStatus === 'restore_pending') &&
+        (b.ip === item.ip || b.ip === '*') &&
+        (b.gameId === item.gameId || b.gameId === '*')
     ) || null;
-  const isBlockedLog = item => Boolean(item.isBlocked || findRule(item));
+  const isBlockedLog = item => {
+    const rule = findRule(item);
+    return Boolean(item.isBlocked || (rule && rule.controlStatus !== 'restore_pending'));
+  };
 
   const seenIds = new Set();
   const seenActiveDeviceGame = new Set();
@@ -288,7 +298,7 @@ function renderFacebookSection() {
     deduped.push(item);
   }
 
-  const activeUnblocked = deduped.filter(x => x.isActive && !isBlockedLog(x));
+  const activeUnblocked = deduped.filter(x => x.isActive && !x.isDismissed && !x.hintType && !x.portHint && !isBlockedLog(x));
   const appEntries = deduped.filter(x => x.gameId === 'facebook_app');
   const webEntries = deduped.filter(x => x.gameId === 'facebook_web');
   const activeAppCount = activeUnblocked.filter(x => x.gameId === 'facebook_app').length;
@@ -301,7 +311,7 @@ function renderFacebookSection() {
     const hasLog = blockedLogs.some(
       x => (rule.ip === x.ip || rule.ip === '*') && (rule.gameId === x.gameId || rule.gameId === '*')
     );
-    if (rule.controlStatus || !hasLog) {
+    if (!hasLog && (!rule.controlStatus || rule.controlStatus === 'restore_pending')) {
       blockedRuleRows.push({
         id: `rule-${rule.id}`,
         timestamp: rule.createdAt || new Date().toISOString(),
@@ -329,7 +339,7 @@ function renderFacebookSection() {
     for (const item of deduped) {
       if (item.connectedTo) zCounts.set(item.connectedTo, (zCounts.get(item.connectedTo) || 0) + 1);
     }
-    let bestZ = 'No traffic yet';
+    let bestZ = deduped.length ? 'Unknown AP' : 'No traffic yet';
     let bestN = 0;
     for (const [z, n] of zCounts.entries()) {
       if (n > bestN) {
@@ -372,18 +382,19 @@ function renderFacebookSection() {
   setTxt(
     'facebookTerminalPromptText',
     activeCount > 0
-      ? `${activeCount} live Facebook session(s) across ${onlineCount} visible LAN devices (Messenger excluded).`
+      ? `${activeCount} live Facebook session(s) from ${new Set(activeUnblocked.map(item => item.ip).filter(Boolean)).size} observed client IP(s).`
       : 'Waiting for Facebook App or Facebook Website traffic (Messenger chat & calls excluded).'
   );
 
   renderNotificationControl('btnFacebookNotify', 'facebookNotifyStatus', 'Facebook');
   renderFacebookSensorBanner(data, onlineCount);
-  renderDeviceVisibility('fb');
+  renderDeviceVisibility('fb', activeUnblocked);
   renderFacebookBlocksPanel(fbBlocks);
 
   const matchesSearch = item => !facebookActivitySearch || [
-    item.gameName, item.player, item.deviceName, item.ip, item.mac, item.vendor,
-    item.connectedTo, item.zoneLabel, item.matchedIndicator, item.detectionMethod
+    item.gameName, item.player, item.deviceName, item.ip,
+    item.mac,
+    item.vendor, item.connectedTo, item.zoneLabel, item.matchedIndicator, item.detectionMethod
   ].some(value => value && String(value).toLowerCase().includes(facebookActivitySearch));
 
   const liveFiltered = (
@@ -427,7 +438,7 @@ function renderFacebookSection() {
     `${facebookActivityFilter}|${facebookActivitySearch}|${ruleSig}|` +
     ordered
       .map(x => {
-        const mac = typeof resolveGameDeviceMac === 'function' ? resolveGameDeviceMac(x.ip, x.mac) : (x.mac || '');
+        const mac = x.mac || '';
         return `${x.id}:${x.isActive}:${x.isBlocked}:${x.isDismissed}:${x.matchedIndicator}:${x.detectionMethod}:${x.connectedTo}:${mac}`;
       })
       .join(',');
@@ -476,7 +487,7 @@ function renderFacebookSection() {
       const pillCls = isBlocked ? 'critical' : item.isActive || pendingRestore ? 'warning' : 'online';
       const sevLabel = pendingRestore ? 'Restore Pending' : isBlocked ? 'Restricted' : item.isActive ? gameSessionStatus(item) : item.isDismissed ? 'Dismissed' : 'Ended';
       const ts = formatTerminalTime(item.timestamp, 8);
-      const mac = typeof resolveGameDeviceMac === 'function' ? resolveGameDeviceMac(item.ip, item.mac || activeRuleMatch?.mac) : (item.mac || '');
+      const mac = item.mac || '';
       const cleanDevType = item.deviceType && !item.deviceType.startsWith('MAC ') ? ` · ${item.deviceType}` : '';
       const actionsHtml = activeRuleMatch
         ? `<button type="button" class="btn btn-secondary btn-xs game-btn-restore" onclick="unblockGameRule(${inlineString(activeRuleMatch.id)})">Restore Access</button>`
@@ -515,22 +526,71 @@ function renderFacebookSection() {
   container.scrollTop = prevScrollTop;
 }
 
+async function runFacebookScan() {
+  const btn = document.getElementById('btnScanFacebook');
+  const banner = document.getElementById('facebookScanResultBanner');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Refreshing Devices...';
+  }
+  if (banner) {
+    banner.style.display = 'block';
+    banner.innerHTML = `<div class="game-scan-banner"><div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;"><span class="status-pill warning">Scanning LAN</span><span class="game-deck-meta">Refreshing LAN DHCP clients, router logs, and local signals for Facebook activity…</span></div></div>`;
+  }
+  try {
+    const res = await apiJson('/api/gaming/scan', {
+      method: 'POST',
+      body: JSON.stringify({})
+    });
+    if (res && res.gameActivity) applyGameActivitySnapshot(res.gameActivity);
+    const fbActive = Number(res?.gameActivity?.facebookSummary?.activeCount || 0);
+    const devCnt = Number(res?.scannedDevices || 0);
+    if (banner) {
+      banner.style.display = 'block';
+      banner.innerHTML = `
+        <div class="game-scan-banner">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; flex:1;">
+            <span class="status-pill ${fbActive > 0 ? 'warning' : 'online'}">${fbActive > 0 ? `${fbActive} Active Facebook Session(s)` : 'Refresh Complete'}</span>
+            <span style="font-size:0.78rem; color:var(--text-muted);">Synced ${devCnt} LAN client(s) and router logs. Live DNS, TLS SNI &amp; QUIC DPI sensors continue watching in real time.</span>
+          </div>
+          <button type="button" class="btn btn-secondary btn-xs" onclick="document.getElementById('facebookScanResultBanner').style.display='none'">Dismiss</button>
+        </div>
+      `;
+    }
+    renderGamingSection();
+    renderFacebookSection();
+    await loadInitialState();
+  } catch (err) {
+    if (banner) {
+      banner.style.display = 'block';
+      banner.innerHTML = `<div class="game-scan-banner"><div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; flex:1;"><span class="status-pill critical">Refresh Failed</span><span style="font-size:0.78rem; color:var(--text-muted);">${esc(err.message || 'Could not refresh Facebook activity.')}</span></div></div>`;
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Refresh Connected Devices';
+    }
+  }
+}
+
 async function refreshFacebookActivity() {
-  const button = document.getElementById('btnRefreshFacebook');
+  const button = document.getElementById('btnRefreshFacebook') || document.getElementById('btnScanFacebook');
   const status = document.getElementById('facebookRefreshStatus');
-  button.disabled = true;
-  status.hidden = false;
-  status.textContent = 'Fetching the latest activity...';
+  if (button) button.disabled = true;
+  if (status) {
+    status.hidden = false;
+    status.textContent = 'Fetching the latest activity...';
+  }
   const revision = gameActivityRevision;
   try {
     const activity = await apiJson('/api/gaming/activity');
     if (revision === gameActivityRevision) applyGameActivitySnapshot(activity);
     renderFacebookSection();
-    status.textContent = 'Activity refreshed.';
+    if (status) status.textContent = 'Activity refreshed.';
   } catch (error) {
-    status.textContent = `Refresh failed: ${error.message}`;
+    if (status) status.textContent = `Refresh failed: ${error.message}`;
   } finally {
-    button.disabled = false;
+    if (button) button.disabled = false;
   }
 }
 

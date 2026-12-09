@@ -313,26 +313,18 @@ class HostGameSensor:
             # while allowing genuine local QUIC/TLS SNI handshakes on `self.dns_host`!
             if is_self_client and proto == "DNS":
                 return
-            if dom:
-                if proto in {"QUIC SNI", "TLS SNI"}:
-                    if FacebookActivityDetector.should_suppress_for_messenger(
-                        client_ip, dom, {"id": game_id}, ttl_sec=25.0
-                    ):
-                        return
-                    if dom == "gateway.facebook.com" and is_self_client:
-                        return
-                else:
-                    confirmed, confirmed_dom = FacebookActivityDetector.confirm_live_network_signal(
-                        client_ip, dom, {"id": game_id, "name": payload.get("gameName") or game_id}
-                    )
-                    if confirmed is None:
-                        return
-                    if FacebookActivityDetector.pop_retracted_web_for_app(client_ip):
-                        threading.Thread(
-                            target=self._retract_false_detection, args=(client_ip, "facebook_web"), daemon=True
-                        ).start()
-                    game_id = confirmed["id"]
-                    payload = {**payload, "gameId": game_id, "domain": confirmed_dom}
+            if dom and not payload.get("facebookConfirmed"):
+                confirmed, confirmed_dom = FacebookActivityDetector.confirm_live_network_signal(
+                    client_ip, dom, {"id": game_id, "name": payload.get("gameName") or game_id}
+                )
+                if confirmed is None:
+                    return
+                game_id = confirmed["id"]
+                payload = {**payload, "gameId": game_id, "domain": confirmed_dom}
+            if FacebookActivityDetector.pop_retracted_web_for_app(client_ip):
+                threading.Thread(
+                    target=self._retract_false_detection, args=(client_ip, "facebook_web"), daemon=True
+                ).start()
         report_cooldown = 15.0 if game_id in FACEBOOK_IDS else 3.5
         if self._should_report(client_ip, game_id, cooldown=report_cooldown):
             print(
@@ -454,6 +446,10 @@ class HostGameSensor:
                 self.hotspot_ip = _detect_hotspot_ip()
                 if self._auto_dns_host and self.hotspot_ip and "0.0.0.0" not in self._bound_dns_ips:
                     self._ensure_dns_listeners(self.hotspot_ip)
+                if self._wireshark_engine is not None:
+                    self._wireshark_engine.self_ips = {
+                        x for x in (self.dns_host, self.hotspot_ip) if x
+                    }
                 self._send_sensor_heartbeat()
                 last_heartbeat = now
             elif self._network_changes_enabled:
@@ -556,20 +552,10 @@ class HostGameSensor:
         return int(getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)) if sys.platform == "win32" else 0
 
     def _scan_host_processes(self, running_procs: list[str]) -> None:
-        current = host_game_processes(self.dns_host, running_procs) if self.dns_host else {}
-        if self.dns_host and not self._endpoint_player:
-            fb_tabs = list_facebook_browser_windows()
-            if fb_tabs:
-                current.setdefault(
-                    (self.dns_host, "facebook_web"),
-                    {
-                        "ip": self.dns_host,
-                        "gameId": "facebook_web",
-                        "domain": "www.facebook.com",
-                        "matchedIndicator": f"Browser tab: {fb_tabs[0]}",
-                        "detectionMethod": "Windows Browser Tab",
-                    },
-                )
+        current = {}
+        if self.dns_host:
+            tabs = [] if self._endpoint_player else list_facebook_browser_windows()
+            current = host_game_processes(self.dns_host, running_procs, browser_tabs=tabs)
         observed_at = time.time_ns() // 1_000_000
         last_report = self._last_process_report
         for key in last_report.keys() - current.keys():
@@ -1207,7 +1193,42 @@ class HostGameSensor:
                 matched_domain = ""
                 sig = None
                 for dm in re.findall(r"\b[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+){1,5}\b", text):
+                    if FacebookActivityDetector.is_messenger_domain(dm):
+                        retract_gid = FacebookActivityDetector.record_messenger_and_check_retract(
+                            client_ip, dm
+                        )
+                        if retract_gid:
+                            threading.Thread(
+                                target=self._retract_false_detection,
+                                args=(client_ip, retract_gid),
+                                daemon=True,
+                            ).start()
+                        continue
+                    if FacebookActivityDetector.is_feed_asset_domain(dm):
+                        prom_sig, prom_dom = FacebookActivityDetector.confirm_live_network_signal(
+                            client_ip, dm, None
+                        )
+                        if prom_sig is not None:
+                            sig = prom_sig
+                            matched_domain = prom_dom
+                            break
+                        continue
                     cand = GameDetectorMixin._match_game_signature(domain=dm)
+                    if cand and cand["id"] in FACEBOOK_IDS:
+                        cand, dm_conf = FacebookActivityDetector.confirm_live_network_signal(
+                            client_ip, dm, cand
+                        )
+                        if cand is None:
+                            continue
+                        if FacebookActivityDetector.pop_retracted_web_for_app(client_ip):
+                            threading.Thread(
+                                target=self._retract_false_detection,
+                                args=(client_ip, "facebook_web"),
+                                daemon=True,
+                            ).start()
+                        sig = cand
+                        matched_domain = dm_conf
+                        break
                     if GameDetectorMixin.should_suppress_for_messenger(client_ip, dm, cand):
                         continue
                     if cand:

@@ -143,6 +143,8 @@ class AccuracyUpgradesTests(MonitorTestCase):
         # Simulated DoH (:443) frame from LAN client 192.168.10.43 -> 8.8.8.8:443
         doh_frame = _build_eth_ipv4_tcp_frame("192.168.10.43", "8.8.8.8", 51235, 443, b"y" * 500)
 
+        unanswered = _build_eth_ipv4_tcp_frame("192.168.10.42", "192.168.10.99", 51236, 80, b"probe")
+        engine._record_passive_frame_metrics(unanswered, 1, now)
         engine._record_passive_frame_metrics(dot_frame, 1, now)
         engine._record_passive_frame_metrics(doh_frame, 1, now + 0.5)
 
@@ -150,6 +152,7 @@ class AccuracyUpgradesTests(MonitorTestCase):
             snap = engine.status_snapshot()
 
         talkers = {t["ip"]: t for t in snap["topTalkers"]}
+        self.assertNotIn("192.168.10.99", talkers)
         self.assertIn("192.168.10.42", talkers)
         self.assertIn("192.168.10.43", talkers)
         self.assertGreater(talkers["192.168.10.43"]["txBytes"], talkers["192.168.10.42"]["txBytes"])
