@@ -105,7 +105,9 @@
 
 /* ---------- Detection pop-ups: compact, bottom-right, never more than two ---------- */
 .game-toast-container { max-width: 320px; gap: 8px; }
-.game-toast-card { padding: 10px 12px; }
+/* Solid surface: the futuristic theme's translucent --bg-card let page text show through. */
+.game-toast-card { padding: 10px 12px; background: #0c1423; }
+[data-theme="light"] .game-toast-card { background: #ffffff; }
 .game-toast-meta { margin-bottom: 8px; font-size: 0.82rem; }
 .game-toast-title { font-size: 0.95rem; }
 
@@ -226,3 +228,13 @@
   .device-list-table .row-actions-group { justify-content: flex-start; flex-wrap: wrap; }
   .device-list-table td .status-pill { white-space: nowrap; }
 }
+
+/* ---------- Internet page: the health ring sits at the top of its column ---------- */
+/* It used to float in the middle of a ~750px tall box beside the speed-test column. */
+@media (min-width: 1201px) {
+  .isp-grid-layout { align-items: start; }
+  .isp-score-card { justify-content: flex-start; padding: 24px 20px; }
+}
+
+/* Detector "today" cards: one-line sub text that keeps the normal sub size. */
+.kpi-sub-ellipsis { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

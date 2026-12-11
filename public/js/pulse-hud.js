@@ -125,7 +125,7 @@
   });
 
   // Rebuild the sidebar logo as a solid 3D badge: front and back faces with a seamless rim of
-  // thin hexagon slices (cut from the logo's own alpha) between them, so it has real thickness.
+  // thin logo-shaped slices (cut from the logo's own alpha) between them, so it has real thickness.
   function buildThickLogo() {
     const logo = document.querySelector('.side .brand > img');
     if (!logo) return;
@@ -167,11 +167,6 @@
     // The back face is turned around so it reads correctly from behind instead of mirrored.
     spin.appendChild(face('logo-face', `rotateY(180deg) translateZ(${half}px)`));
 
-    const sheen = document.createElement('span');
-    sheen.className = 'logo-sheen';
-    sheen.style.transform = `translateZ(${(half + 0.05).toFixed(2)}px)`;
-    spin.appendChild(sheen);
-
     holder.appendChild(spin);
     logo.replaceWith(holder);
   }
@@ -181,6 +176,8 @@
   buildThickLogo();
   document.addEventListener('DOMContentLoaded', () => {
     renderPulseHud();
-    setInterval(renderPulseHud, REFRESH_MS);
+    // Skip the work while the tab is in the background; refresh as soon as it is shown again.
+    setInterval(() => { if (!document.hidden) renderPulseHud(); }, REFRESH_MS);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) renderPulseHud(); });
   });
 })();

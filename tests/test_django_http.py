@@ -46,6 +46,23 @@ class DjangoDashboardTests(unittest.TestCase):
         active.start()
         self.addCleanup(active.stop)
 
+    def test_static_assets_revalidate_but_api_is_never_cached(self):
+        first = self.client.get("/js/state.js")
+        self.assertEqual(first.status_code, 200)
+        etag = first.headers["ETag"]
+        self.assertIn("no-cache", first.headers["Cache-Control"])
+        self.assertNotIn("no-store", first.headers["Cache-Control"])
+
+        repeat = self.client.get("/js/state.js", HTTP_IF_NONE_MATCH=etag)
+        self.assertEqual(repeat.status_code, 304)
+        self.assertEqual(repeat.content, b"")
+
+        stale = self.client.get("/js/state.js", HTTP_IF_NONE_MATCH='"old-etag"')
+        self.assertEqual(stale.status_code, 200)
+        self.assertTrue(stale.content)
+
+        self.assertIn("no-store", self.client.get("/api/status").headers["Cache-Control"])
+
     def test_dashboard_api_and_write_guards(self):
         self.assertEqual(self.client.get("/").status_code, 200)
         self.assertEqual(self.client.get("/api/status").json(), {"online": True})

@@ -802,67 +802,165 @@ function renderLiveIspTelemetry() {
   }
 }
 
+let wanChartHoverX = null;
+
 function drawWanLiveChart(pts = appState.isp?.liveThroughput?.history || []) {
   const canvas = document.getElementById('wanLiveCanvas');
   if (!canvas || !canvas.offsetParent) return;
+  bindWanChartHover(canvas);
   const dpr = window.devicePixelRatio || 1;
-  const w = canvas.clientWidth;
-  const h = canvas.clientHeight;
-  if (canvas.width !== Math.round(w * dpr)) {
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
+  const cssW = canvas.clientWidth;
+  const cssH = canvas.clientHeight;
+  if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
   }
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
+  ctx.clearRect(0, 0, cssW, cssH);
 
+  const ink = chartThemeInks();
   const css = getComputedStyle(document.documentElement);
   const rxColor = css.getPropertyValue('--accent-cyan').trim() || '#00bceb';
   const txColor = css.getPropertyValue('--accent-amber').trim() || '#f59e0b';
-  const gridColor = css.getPropertyValue('--border-subtle').trim() || 'rgba(148,163,184,0.3)';
-  const textColor = css.getPropertyValue('--text-dim').trim() || '#94a3b8';
+  const isCvd = document.documentElement.getAttribute('data-cvd') === 'true';
 
-  const maxVal = Math.max(1, ...pts.map(p => Math.max(p.rx, p.tx))) * 1.15;
+  const padL = 62;
+  const padR = 8;
+  const padT = 8;
+  const padB = 22;
+  const w = cssW - padL - padR;
+  const h = cssH - padT - padB;
+  const peak = Math.max(0, ...pts.map(p => Math.max(p.rx || 0, p.tx || 0)));
+  const maxVal = niceAxisMax(Math.max(peak * 1.08, 1), 2);
 
-  ctx.strokeStyle = gridColor;
+  // Grid: baseline, middle and top, with clean values on the left.
+  ctx.font = CHART_FONT;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
   ctx.lineWidth = 1;
-  ctx.font = '10px JetBrains Mono, monospace';
-  ctx.fillStyle = textColor;
   for (let i = 0; i <= 2; i++) {
-    const y = Math.round((h - 4) * (i / 2)) + 0.5;
+    const y = Math.round(padT + (h * i) / 2) + 0.5;
+    ctx.strokeStyle = i === 2 ? ink.axis : ink.grid;
     ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(w, y);
+    ctx.moveTo(padL, y);
+    ctx.lineTo(padL + w, y);
     ctx.stroke();
+    ctx.fillStyle = ink.text;
+    ctx.fillText(i === 2 ? '0' : fmtMbps((maxVal * (2 - i)) / 2), padL - 8, y);
   }
-  ctx.fillText(fmtMbps(maxVal), 4, 11);
 
-  if (pts.length < 2) return;
-  const step = w / 119;
-  const offset = w - (pts.length - 1) * step;
-  const drawLine = (key, color, fill, dash) => {
+  // Time axis: the window always spans the last 120 samples (one per second), "now" on the right.
+  const slotsTotal = 119;
+  const step = w / slotsTotal;
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = ink.text;
+  [[0, '2 min ago', 'left'], [slotsTotal / 2, '1 min ago', 'center'], [slotsTotal, 'now', 'right']].forEach(([slot, label, align]) => {
+    ctx.textAlign = align;
+    ctx.fillText(label, padL + slot * step, cssH - 5);
+  });
+
+  if (pts.length < 2) {
+    wanChartHoverX = null;
+    return;
+  }
+  const offset = padL + w - (pts.length - 1) * step;
+  const xAt = i => offset + i * step;
+  const yAt = v => padT + h - (Math.min(v || 0, maxVal) / maxVal) * h;
+
+  const drawLine = (key, color, wash, dash) => {
+    if (wash) {
+      const grad = ctx.createLinearGradient(0, padT, 0, padT + h);
+      grad.addColorStop(0, `${color}33`);
+      grad.addColorStop(1, `${color}00`);
+      ctx.beginPath();
+      ctx.moveTo(xAt(0), padT + h);
+      pts.forEach((p, i) => ctx.lineTo(xAt(i), yAt(p[key])));
+      ctx.lineTo(xAt(pts.length - 1), padT + h);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+    }
     ctx.beginPath();
-    pts.forEach((p, i) => {
-      const x = offset + i * step;
-      const y = h - 4 - (p[key] / maxVal) * (h - 8);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
+    pts.forEach((p, i) => (i === 0 ? ctx.moveTo(xAt(i), yAt(p[key])) : ctx.lineTo(xAt(i), yAt(p[key]))));
     ctx.setLineDash(dash);
     ctx.strokeStyle = color;
     ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
     ctx.stroke();
     ctx.setLineDash([]);
-    if (fill) {
-      ctx.lineTo(offset + (pts.length - 1) * step, h);
-      ctx.lineTo(offset, h);
-      ctx.closePath();
-      ctx.globalAlpha = 0.12;
-      ctx.fillStyle = color;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    }
+    const last = pts[pts.length - 1];
+    ctx.fillStyle = color;
+    ctx.strokeStyle = ink.surface;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(xAt(pts.length - 1), yAt(last[key]), 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
   };
+  drawLine('tx', txColor, false, isCvd ? [5, 3] : []);
   drawLine('rx', rxColor, true, []);
-  drawLine('tx', txColor, false, [5, 3]); // dashed = upload (colour-blind safe)
+
+  // Hover readout: hairline + values for the nearest second.
+  const tip = document.getElementById('wanLiveTip');
+  if (wanChartHoverX == null || wanChartHoverX < padL || wanChartHoverX > padL + w) {
+    if (tip) tip.hidden = true;
+    return;
+  }
+  const i = Math.max(0, Math.min(pts.length - 1, Math.round((wanChartHoverX - offset) / step)));
+  if (xAt(i) < padL - 1) {
+    if (tip) tip.hidden = true;
+    return;
+  }
+  const x = Math.round(xAt(i)) + 0.5;
+  ctx.strokeStyle = ink.cross;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x, padT);
+  ctx.lineTo(x, padT + h);
+  ctx.stroke();
+  [['tx', txColor], ['rx', rxColor]].forEach(([key, color]) => {
+    ctx.fillStyle = color;
+    ctx.strokeStyle = ink.surface;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x, yAt(pts[i][key]), 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  });
+  if (tip) {
+    const p = pts[i];
+    const when = new Date(p.t);
+    tip.innerHTML = `<div class="wan-tip-time">${Number.isNaN(when.getTime()) ? '' : esc(when.toLocaleTimeString())}</div>
+      <div><span class="chart-line-key" style="background:${esc(rxColor)}"></span>Download <strong>${esc(fmtMbps(p.rx))}</strong></div>
+      <div><span class="chart-line-key" style="background:${esc(txColor)}"></span>Upload <strong>${esc(fmtMbps(p.tx))}</strong></div>`;
+    tip.hidden = false;
+    const tipW = tip.offsetWidth || 160;
+    const left = x + 12 + tipW > cssW ? x - 12 - tipW : x + 12;
+    tip.style.left = `${Math.round(canvas.offsetLeft + left)}px`;
+    tip.style.top = `${Math.round(canvas.offsetTop + padT)}px`;
+  }
+}
+
+function bindWanChartHover(canvas) {
+  if (canvas.dataset.hoverBound) return;
+  canvas.dataset.hoverBound = '1';
+  if (!document.getElementById('wanLiveTip')) {
+    const tip = document.createElement('div');
+    tip.id = 'wanLiveTip';
+    tip.className = 'wan-live-tip';
+    tip.hidden = true;
+    canvas.insertAdjacentElement('afterend', tip);
+  }
+  const move = clientX => {
+    wanChartHoverX = clientX - canvas.getBoundingClientRect().left;
+    drawWanLiveChart();
+  };
+  canvas.addEventListener('mousemove', e => move(e.clientX));
+  canvas.addEventListener('touchstart', e => e.touches[0] && move(e.touches[0].clientX), { passive: true });
+  canvas.addEventListener('mouseleave', () => {
+    wanChartHoverX = null;
+    drawWanLiveChart();
+  });
 }

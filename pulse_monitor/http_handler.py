@@ -176,11 +176,16 @@ class RequestHandler(View):
         target = (PUBLIC_DIR / rel_path).resolve()
         if not target.is_relative_to(PUBLIC_DIR.resolve()) or not target.is_file():
             return False
-        self.response = HttpResponse(
-            target.read_bytes(),
-            content_type=content_type,
-            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
-        )
+        # Revalidate instead of never storing: an unchanged file costs an empty 304, an edited file is
+        # picked up on the next load, and Chrome can reuse its compiled-script cache between loads.
+        st = target.stat()
+        etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+        headers = {"Cache-Control": "private, no-cache", "ETag": etag, "X-Content-Type-Options": "nosniff"}
+        if etag in (self.request.headers.get("If-None-Match") or ""):
+            self.response = HttpResponse(status=304, headers=headers)
+        else:
+            self.response = HttpResponse(target.read_bytes(), content_type=content_type, headers=headers)
+        self.response.pulse_revalidate = True
         return True
 
     def _send_page(self, path: str, message: str = "", filter_by: str = "all") -> None:
@@ -263,7 +268,7 @@ class RequestHandler(View):
                 )
             elif path in {"/api/mobile/summary", "/api/summary", "/api/v1/summary"}:
                 self._send_json(mon.get_mobile_summary())
-            elif path in {"/vertex-sentry.png", "/vertex-sentry-192.png", "/favicon.ico"}:
+            elif path in {"/vertex-sentry.png", "/vertex-sentry-192.png", "/vertex-sentry-mark.png", "/favicon.ico"}:
                 asset = "vertex-sentry-192.png" if path == "/favicon.ico" else path.lstrip("/")
                 if not self._send_static_file(asset, "image/png"):
                     self._send_error_json("Not found", 404)

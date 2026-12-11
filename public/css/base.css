@@ -916,6 +916,9 @@ code, pre, .mono {
   pointer-events: none;
 }
 
+/* The spinner kept turning (and repainting) for the whole session behind the hidden overlay. */
+.app-boot-overlay.is-hidden * { animation: none; }
+
 .app-boot-card {
   width: 100%;
   max-width: 470px;

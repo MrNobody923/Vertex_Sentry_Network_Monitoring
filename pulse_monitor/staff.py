@@ -16,6 +16,7 @@ PUBLIC_BRAND_ASSETS = frozenset(
     {
         "/favicon.ico",
         "/vertex-sentry-192.png",
+        "/vertex-sentry-mark.png",
         "/vertex-sentry.png",
         "/manifest.json",
     }
@@ -117,7 +118,9 @@ class StaffAccess(MiddlewareMixin):
         return None
 
     def process_response(self, request, response):
-        add_never_cache_headers(response)
+        # Static assets carry their own ETag + no-cache revalidation (see _send_static_file).
+        if not getattr(response, "pulse_revalidate", False):
+            add_never_cache_headers(response)
         if (
             request.method not in {"GET", "HEAD", "OPTIONS"}
             and getattr(getattr(request, "user", None), "is_superuser", False)

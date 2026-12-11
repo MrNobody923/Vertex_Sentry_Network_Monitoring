@@ -19,18 +19,38 @@ function normalizeKumaTargetId(targetId) {
   return targetId || 'all';
 }
 
-// CVD-safe (Okabe-Ito / IBM) & theme-adaptive target colors + line dash styles
+// Series colors, fixed per target (never by position). The three internet targets take
+// blue / orange / aqua, which pass every-pair colour-blind (ΔE ≥ 12.6) and normal-vision
+// (ΔE ≥ 19.4) separation in both themes; no fourth hue can, so the local Main Router hop is a
+// neutral slate line. Dark steps are tuned for the dark surface, not flipped from light.
 function getTargetAccessibleColor(targetId, fallbackColor) {
   const isLight =
     document.documentElement.getAttribute('data-theme') === 'light';
   const id = String(targetId || '').toLowerCase();
-  if (id.includes('cloudflare')) return isLight ? '#c2410c' : '#fb923c'; // Vermilion-Orange
-  if (id.includes('dns')) return isLight ? '#0f766e' : '#14b8a6'; // Bluish-Teal
-  if (id.includes('google')) return isLight ? '#1d4ed8' : '#3b82f6'; // Royal/Sky Blue
+  if (id.includes('cloudflare')) return isLight ? '#f47230' : '#e76624'; // orange
+  if (id.includes('dns')) return isLight ? '#00b894' : '#00a888'; // aqua
+  if (id.includes('google')) return isLight ? '#257de0' : '#338ced'; // blue
   if (id.includes('gateway') || id.includes('router'))
-    return isLight ? '#6d28d9' : '#a78bfa'; // Violet-Purple
-  return fallbackColor || (isLight ? '#0f766e' : '#14b8a6');
+    return isLight ? '#525f73' : '#a8b4c6'; // neutral slate: the local hop
+  return fallbackColor || (isLight ? '#525f73' : '#a8b4c6');
 }
+
+// Round an axis maximum up to a clean value with 4 even steps (0, 25, 50 … / 0, 250, 500 …).
+function niceAxisMax(raw, steps = 4) {
+  const target = Math.max(1, raw) / steps;
+  const mag = 10 ** Math.floor(Math.log10(target));
+  const step = [1, 2, 2.5, 5, 10].map(m => m * mag).find(v => v >= target) || 10 * mag;
+  return step * steps;
+}
+
+function chartThemeInks() {
+  const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+  return isLight
+    ? { surface: '#ffffff', grid: 'rgba(15, 23, 42, 0.08)', axis: 'rgba(15, 23, 42, 0.22)', text: '#5b6b82', cross: 'rgba(15, 23, 42, 0.35)' }
+    : { surface: '#0c1423', grid: 'rgba(148, 163, 184, 0.10)', axis: 'rgba(148, 163, 184, 0.28)', text: '#8193b2', cross: 'rgba(226, 232, 240, 0.4)' };
+}
+
+const CHART_FONT = '500 11px Outfit, "Segoe UI", system-ui, sans-serif';
 
 function getTargetLineDash(targetId, idx) {
   const id = String(targetId || '').toLowerCase();
@@ -347,7 +367,7 @@ function renderPingGraphSection() {
           <div class="kuma-card" style="cursor:pointer;" onclick="selectKumaTarget(${inlineString(t.id)})">
             <div class="kuma-header">
               <div>
-                <strong style="color:${esc(tColor)};">● ${esc(t.name)}</strong>
+                <span class="chart-line-key" style="background:${esc(tColor)};" aria-hidden="true"></span><strong>${esc(t.name)}</strong>
                 <small style="color:var(--text-dim); margin-left:6px;">${esc(t.host || t.ip || '')}</small>
               </div>
               <div class="mono" style="font-size:0.82rem;">
@@ -375,12 +395,8 @@ function renderPingGraphSection() {
         const hidden = hiddenChartSeries.has(t.id);
         const tColor = getTargetAccessibleColor(t.id, t.color);
         return `
-          <button type="button" class="legend-pill" style="opacity:${
-            hidden ? 0.45 : 1
-          };" onclick="toggleChartSeries(${inlineString(t.id)})">
-            <span style="width:10px; height:10px; border-radius:50%; background:${esc(
-              tColor
-            )}; display:inline-block;"></span>
+          <button type="button" class="legend-pill${hidden ? ' is-off' : ''}" aria-pressed="${!hidden}" title="${hidden ? 'Show' : 'Hide'} this line" onclick="toggleChartSeries(${inlineString(t.id)})">
+            <span class="chart-line-key" style="background:${esc(tColor)};" aria-hidden="true"></span>
             ${esc(t.name)}
           </button>
         `;
@@ -710,8 +726,8 @@ function updatePingChartHoverFromCoords() {
   const rect = canvas.getBoundingClientRect();
   if (!rect.width || !rect.height) return;
 
-  const scaleX = canvas.width / rect.width;
-  const scaleY = canvas.height / rect.height;
+  const scaleX = (lastPingChartLayout.cssW || rect.width) / rect.width;
+  const scaleY = (lastPingChartLayout.cssH || rect.height) / rect.height;
   const mx = (pingChartHover.clientX - rect.left) * scaleX;
   const my = (pingChartHover.clientY - rect.top) * scaleY;
 
@@ -785,7 +801,7 @@ function renderPingChartTooltip(canvasRect, scaleX, cssY) {
       const pingText = val != null ? `${val} ms` : 'Timeout';
       const curBadge =
         isLatest && val != null
-          ? `<small style="color:var(--accent-green); font-weight:700;">CURRENT</small>`
+          ? ''
           : curMs != null
           ? `<small>Now: ${curMs} ms</small>`
           : '';
@@ -793,7 +809,7 @@ function renderPingChartTooltip(canvasRect, scaleX, cssY) {
       return `
         <div class="sla-tip-row ${focused ? 'focused' : ''}">
           <span class="sla-tip-name">
-            <span class="sla-tip-dot" style="background:${esc(color)};"></span>
+            <span class="chart-line-key" style="background:${esc(color)};"></span>
             ${esc(t.name)}
           </span>
           <span class="sla-tip-vals">
@@ -807,10 +823,8 @@ function renderPingChartTooltip(canvasRect, scaleX, cssY) {
 
   tipEl.innerHTML = `
     <div class="sla-tip-head">
-      <span>Time: <strong class="mono" style="color:var(--text-main);">${esc(tsLabel)}</strong></span>
-      <span class="status-pill ${isLatest ? 'online' : 'new'}" style="font-size:0.62rem; padding:1px 6px;">${
-    isLatest ? 'LIVE / CURRENT' : 'SAMPLE'
-  }</span>
+      <strong style="color:var(--text-main); font-variant-numeric: tabular-nums;">${esc(tsLabel)}</strong>
+      ${isLatest ? '<span class="status-pill online">Latest</span>' : ''}
     </div>
     <div class="sla-tip-rows">${rowsHtml}</div>
   `;
@@ -839,138 +853,152 @@ function renderPingChartCanvas(skipHoverRecompute = false) {
   const canvas = document.getElementById('pingChartCanvas');
   if (!canvas || !lastPingChartData) return;
   const { targets, timeseries } = lastPingChartData;
-  const ctx = canvas.getContext('2d');
   if (!canvas.parentElement) return;
   const rect = canvas.parentElement.getBoundingClientRect();
-  const targetW = Math.max(400, Math.round(rect.width) || 700);
-  const targetH = 240;
-  if (canvas.width !== targetW) canvas.width = targetW;
-  if (canvas.height !== targetH) canvas.height = targetH;
+  // Draw in CSS pixels on a device-pixel backing store so lines and text stay crisp.
+  const cssW = Math.max(320, Math.round(rect.width) || 700);
+  const cssH = Math.max(160, Math.round(rect.height) || 240);
+  const dpr = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) {
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cssW, cssH);
 
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
   const timestamps = timeseries.timestamps || [];
-  const padL = 48;
-  const padR = 20;
-  const padT = 18;
-  const padB = 30;
-  const w = canvas.width - padL - padR;
-  const h = canvas.height - padT - padB;
+  const padL = 46;
+  const padR = 14;
+  const padT = 14;
+  const padB = 28;
+  const w = cssW - padL - padR;
+  const h = cssH - padT - padB;
+  const ink = chartThemeInks();
+  const isCvd = document.documentElement.getAttribute('data-cvd') === 'true';
 
   const activeTargets =
     selectedKumaTarget !== 'all'
       ? targets.filter(t => t.id === selectedKumaTarget)
       : targets.filter(t => !hiddenChartSeries.has(t.id));
 
-  let maxVal = 50;
+  let peak = 0;
   activeTargets.forEach(t => {
     (timeseries[t.id] || []).forEach(v => {
-      if (v != null && v > maxVal) maxVal = v;
+      if (v != null && v > peak) peak = v;
     });
   });
-  maxVal = Math.ceil(maxVal * 1.2);
+  const maxVal = niceAxisMax(Math.max(peak * 1.08, 20));
+  const xAt = idx => padL + (timestamps.length > 1 ? (w * idx) / (timestamps.length - 1) : w / 2);
+  const yAt = val => padT + h - (Math.min(val, maxVal) / maxVal) * h;
 
-  // Horizontal grid lines & Y-axis labels (theme-adaptive contrast)
-  const isLight =
-    document.documentElement.getAttribute('data-theme') === 'light';
-  const isCvd =
-    document.documentElement.getAttribute('data-cvd') === 'true';
-  ctx.strokeStyle = isLight
-    ? 'rgba(15, 23, 42, 0.1)'
-    : 'rgba(148, 163, 184, 0.16)';
-  ctx.fillStyle = isLight ? '#334155' : '#cbd5e1';
-  ctx.font = '600 11px JetBrains Mono, monospace';
+  // Hairline grid, solid, with right-aligned clean tick values; the unit sits on the top tick.
+  ctx.font = CHART_FONT;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'right';
+  ctx.lineWidth = 1;
   for (let i = 0; i <= 4; i++) {
-    const y = padT + (h * i) / 4;
-    const val = Math.round(maxVal * (1 - i / 4));
+    const val = (maxVal * (4 - i)) / 4;
+    const y = Math.round(padT + (h * i) / 4) + 0.5;
+    ctx.strokeStyle = i === 4 ? ink.axis : ink.grid;
     ctx.beginPath();
     ctx.moveTo(padL, y);
     ctx.lineTo(padL + w, y);
     ctx.stroke();
-    ctx.fillText(`${val} ms`, 4, y + 4);
+    ctx.fillStyle = ink.text;
+    ctx.fillText(i === 0 ? `${val.toLocaleString()} ms` : val.toLocaleString(), padL - 8, y);
   }
 
   if (timestamps.length === 0) {
     lastPingChartLayout = {
-      padL, padR, padT, padB, w, h, maxVal, timestamps, activeTargets, timeseries, points: []
+      padL, padR, padT, padB, w, h, maxVal, cssW, cssH, timestamps, activeTargets, timeseries, points: []
     };
-    ctx.fillText('Collecting live ping telemetry samples...', padL + 20, padT + h / 2);
+    ctx.textAlign = 'center';
+    ctx.fillText('Collecting ping samples…', padL + w / 2, padT + h / 2);
     hidePingChartTooltip();
     return;
   }
 
-  // X-axis time labels
-  const step = Math.max(1, Math.floor(timestamps.length / 6));
-  for (let idx = 0; idx < timestamps.length; idx += step) {
-    const x =
-      padL + (timestamps.length > 1 ? (w * idx) / (timestamps.length - 1) : w / 2);
-    ctx.fillStyle = isLight ? '#475569' : '#94a3b8';
-    ctx.fillText(timestamps[idx] || '', Math.max(padL, x - 22), padT + h + 20);
+  // Time axis: ~6 evenly spaced labels, first/last pinned to the plot edges.
+  ctx.textBaseline = 'alphabetic';
+  const slots = Math.min(6, timestamps.length);
+  const labelIdx = new Set();
+  for (let k = 0; k < slots; k++) {
+    labelIdx.add(Math.round((k * (timestamps.length - 1)) / Math.max(1, slots - 1)));
   }
+  ctx.fillStyle = ink.text;
+  [...labelIdx].forEach(idx => {
+    const x = xAt(idx);
+    ctx.textAlign = idx === 0 ? 'left' : idx === timestamps.length - 1 ? 'right' : 'center';
+    ctx.fillText(String(timestamps[idx] || ''), idx === 0 ? padL : x, padT + h + 19);
+  });
 
   const allPoints = [];
+  const singleSeries = activeTargets.length === 1;
 
-  // Draw Uptime Kuma style smooth area & line curves (CVD-accessible colors + dash patterns)
   activeTargets.forEach((t, seriesIdx) => {
     const series = timeseries[t.id] || [];
-    const pts = [];
+    const color = getTargetAccessibleColor(t.id, t.color);
+    // Split into runs so a timeout breaks the line instead of being bridged over.
+    const runs = [];
+    let run = [];
     series.forEach((val, idx) => {
-      if (val == null) return;
-      const x =
-        padL + (timestamps.length > 1 ? (w * idx) / (timestamps.length - 1) : w / 2);
-      const y = padT + h - (Math.min(val, maxVal) / maxVal) * h;
-      const pt = { x, y, val, idx, targetId: t.id };
-      pts.push(pt);
+      if (val == null) {
+        if (run.length) runs.push(run);
+        run = [];
+        return;
+      }
+      const pt = { x: xAt(idx), y: yAt(val), val, idx, targetId: t.id };
+      run.push(pt);
       allPoints.push(pt);
     });
-    if (pts.length === 0) return;
+    if (run.length) runs.push(run);
+    if (!runs.length) return;
 
-    const color = getTargetAccessibleColor(t.id, t.color);
+    // A soft wash under the line only when one series is shown; overlapping fills turn to mud.
+    if (singleSeries) {
+      const grad = ctx.createLinearGradient(0, padT, 0, padT + h);
+      grad.addColorStop(0, `${color}26`);
+      grad.addColorStop(1, `${color}00`);
+      ctx.fillStyle = grad;
+      runs.forEach(r => {
+        ctx.beginPath();
+        ctx.moveTo(r[0].x, padT + h);
+        r.forEach(p => ctx.lineTo(p.x, p.y));
+        ctx.lineTo(r[r.length - 1].x, padT + h);
+        ctx.closePath();
+        ctx.fill();
+      });
+    }
 
-    // Filled gradient area under curve
-    const grad = ctx.createLinearGradient(0, padT, 0, padT + h);
-    grad.addColorStop(0, `${color}30`);
-    grad.addColorStop(1, `${color}03`);
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.moveTo(pts[0].x, padT + h);
-    pts.forEach(p => ctx.lineTo(p.x, p.y));
-    ctx.lineTo(pts[pts.length - 1].x, padT + h);
-    ctx.closePath();
-    ctx.fill();
-
-    // Main line (with distinct dash patterns when CVD mode is active)
     ctx.strokeStyle = color;
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
     ctx.setLineDash(isCvd ? getTargetLineDash(t.id, seriesIdx) : []);
-    ctx.beginPath();
-    pts.forEach((p, i) => {
-      if (i === 0) ctx.moveTo(p.x, p.y);
-      else ctx.lineTo(p.x, p.y);
+    runs.forEach(r => {
+      ctx.beginPath();
+      r.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      if (r.length === 1) ctx.lineTo(r[0].x + 0.01, r[0].y);
+      ctx.stroke();
     });
-    ctx.stroke();
     ctx.setLineDash([]);
 
-    // Plotted dots
-    pts.forEach(p => {
+    // End-dot on the latest sample, ringed in the surface color.
+    const last = runs[runs.length - 1][runs[runs.length - 1].length - 1];
+    if (last.idx === timestamps.length - 1) {
       ctx.fillStyle = color;
+      ctx.strokeStyle = ink.surface;
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 3.2, 0, Math.PI * 2);
+      ctx.arc(last.x, last.y, 4, 0, Math.PI * 2);
       ctx.fill();
-    });
+      ctx.stroke();
+    }
   });
 
   lastPingChartLayout = {
-    padL,
-    padR,
-    padT,
-    padB,
-    w,
-    h,
-    maxVal,
-    timestamps,
-    activeTargets,
-    timeseries,
-    points: allPoints
+    padL, padR, padT, padB, w, h, maxVal, cssW, cssH, timestamps, activeTargets, timeseries, points: allPoints
   };
 
   if (pingChartHover.active && !skipHoverRecompute) {
@@ -978,34 +1006,15 @@ function renderPingChartCanvas(skipHoverRecompute = false) {
     return;
   }
 
-  // Draw hover crosshair & highlighted dots when hovering on dots or graph
+  // Hover: a solid hairline at the hovered sample and ringed markers on every series.
   if (pingChartHover.active && pingChartHover.idx != null && pingChartHover.idx < timestamps.length) {
-    const colX =
-      padL +
-      (timestamps.length > 1 ? (w * pingChartHover.idx) / (timestamps.length - 1) : w / 2);
-
-    ctx.save();
-    ctx.strokeStyle = isLight ? 'rgba(0, 118, 168, 0.55)' : 'rgba(56, 189, 248, 0.6)';
-    ctx.lineWidth = 1.25;
-    ctx.setLineDash([4, 3]);
+    const colX = Math.round(xAt(pingChartHover.idx)) + 0.5;
+    ctx.strokeStyle = ink.cross;
+    ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(colX, padT);
     ctx.lineTo(colX, padT + h);
     ctx.stroke();
-
-    const focusedPt = pingChartHover.targetId
-      ? allPoints.find(
-          p => p.idx === pingChartHover.idx && p.targetId === pingChartHover.targetId
-        )
-      : null;
-
-    if (focusedPt) {
-      ctx.beginPath();
-      ctx.moveTo(padL, focusedPt.y);
-      ctx.lineTo(focusedPt.x, focusedPt.y);
-      ctx.stroke();
-    }
-    ctx.restore();
 
     allPoints
       .filter(p => p.idx === pingChartHover.idx)
@@ -1013,17 +1022,11 @@ function renderPingChartCanvas(skipHoverRecompute = false) {
         const targetObj = activeTargets.find(t => t.id === p.targetId);
         const color = getTargetAccessibleColor(p.targetId, targetObj ? targetObj.color : null);
         const isFocused = pingChartHover.targetId === p.targetId;
-        if (isFocused) {
-          ctx.fillStyle = `${color}38`;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, 9.5, 0, Math.PI * 2);
-          ctx.fill();
-        }
         ctx.fillStyle = color;
-        ctx.strokeStyle = isLight ? '#ffffff' : '#0f1b2d';
+        ctx.strokeStyle = ink.surface;
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, isFocused ? 5.6 : 4.5, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, isFocused ? 5.5 : 4.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       });

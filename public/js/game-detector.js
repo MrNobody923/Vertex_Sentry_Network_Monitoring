@@ -237,6 +237,56 @@ function resolveGameDeviceMac(ip, fallbackMac = '') {
   return '';
 }
 
+// Placeholders the backend writes when the router cannot say which AP a device uses.
+const UNKNOWN_DETECTOR_LINKS = new Set(['', 'connection unknown', 'unknown ap', 'no traffic yet']);
+
+function detectorActionsHtml(item, ruleMatch) {
+  if (ruleMatch) {
+    return `<button type="button" class="btn btn-secondary btn-xs game-btn-restore" onclick="unblockGameRule(${inlineString(ruleMatch.id)})">Restore access</button>`;
+  }
+  if (!item.isActive) return '';
+  const id = inlineString(item.id);
+  const ip = inlineString(item.ip);
+  const gameId = inlineString(item.gameId);
+  const controls = isMonitorOnlyDetection(item.gameId, item)
+    ? (isVipProtectedItem(item) ? '<span class="status-pill online">VIP · Protected</span>' : '')
+    : `<button type="button" class="btn btn-secondary btn-xs game-btn-danger" title="Limit this device's bandwidth" onclick="shutOffGameSession(${id}, ${ip}, ${gameId}, 'device_throttle')">Limit speed</button>`
+      + `<button type="button" class="btn btn-secondary btn-xs game-btn-warn" title="Block this device's network access" onclick="shutOffGameSession(${id}, ${ip}, ${gameId}, 'device_wifi_cut')">Block</button>`;
+  return `${controls}<button type="button" class="btn btn-secondary btn-xs det-btn-quiet" title="Hide this detection" onclick="dismissGameSession(${id})">Dismiss</button>`;
+}
+
+// One detections-list row; shared by the Game and Facebook detectors.
+function detectorRowHtml(item, { ruleMatch, rowCls, pillCls, label, mac = '', timeAttr = '' }) {
+  const devType = item.deviceType && !String(item.deviceType).startsWith('MAC ') ? item.deviceType : '';
+  const meta = [`<span class="mono">${esc(item.ip)}</span>`, mac && `<span class="mono">${esc(mac)}</span>`, devType && esc(devType)]
+    .filter(Boolean)
+    .join(' · ');
+  const metaTitle = [item.ip, mac, devType].filter(Boolean).join(' · ');
+  const link = String(item.connectedTo || '').trim();
+  const showLink = !UNKNOWN_DETECTOR_LINKS.has(link.toLowerCase());
+  const signal = String(item.matchedIndicator || '').trim();
+  return `
+        <div class="game-activity-row ${rowCls}">
+          <div class="game-col-status">
+            <span class="status-pill ${pillCls}">${esc(label)}</span>
+            <span class="game-col-time"${timeAttr}>${esc(formatTerminalTime(item.timestamp, 8))}</span>
+          </div>
+          <div class="game-col-title">
+            <div class="game-title-main" title="${esc(item.gameName)}">${esc(item.gameName)}</div>
+            <div class="game-title-method">${esc(item.detectionMethod || 'Network Detection')}</div>
+            ${signal ? `<code class="det-signal" title="Matched signal: ${esc(signal)}">${esc(signal)}</code>` : ''}
+          </div>
+          <div class="game-col-device">
+            <div class="game-device-main det-one-line" title="${esc(item.deviceName)}">${esc(shortDeviceName(item.deviceName, item.ip))}</div>
+            <div class="game-device-sub det-one-line" title="${esc(metaTitle)}">${meta}</div>
+            ${item.player ? `<div class="game-device-sub det-one-line">Windows account ${esc(item.player)}</div>` : ''}
+            ${showLink ? `<div class="game-device-sub det-one-line" title="${esc(link)}">Via ${esc(link)}</div>` : ''}
+          </div>
+          <div class="game-row-actions">${detectorActionsHtml(item, ruleMatch)}</div>
+        </div>
+      `;
+}
+
 function renderActiveGamesLivePanel(activeLogs) {
   const panel = document.getElementById('activeGamesLivePanel');
   if (!panel) return;
@@ -441,9 +491,7 @@ function renderGamingSection() {
     if (el) el.textContent = v;
   };
   setTxt('gameStatActive', activeCount);
-  setTxt('gameStatTotal', totalCount);
-  setTxt('gameStatTopGame', summary.topGame || 'None yet');
-  setTxt('gameStatTopZone', summary.topZone || 'No traffic yet');
+  // Sessions / top game / top device today come from the Daily report (activity-daily.js).
   setTxt('gameTabAllCount', deduped.length);
   setTxt('gameTabActiveCount', activeCount);
   setTxt('gameTabOpenCount', openGames.length);
@@ -557,43 +605,13 @@ function renderGamingSection() {
         || (item.portHint ? 'Port hint' : '');
       const pillCls = isBlocked ? 'critical' : item.isActive || pendingRestore ? 'warning' : hint ? 'new' : 'online';
       const sevLabel = pendingRestore ? 'Restore Pending' : isBlocked ? 'Restricted' : hint || (item.isActive ? gameSessionStatus(item) : item.isDismissed ? 'Dismissed' : 'Ended');
-      const ts = formatTerminalTime(item.timestamp, 8);
-      const itemMac = resolveGameDeviceMac(item.ip, item.mac || activeRuleMatch?.mac);
-      const devType = item.deviceType && !item.deviceType.startsWith('MAC ') ? ` · ${item.deviceType}` : '';
-      const actionsHtml = activeRuleMatch
-        ? `<button type="button" class="btn btn-secondary btn-xs game-btn-restore" onclick="unblockGameRule(${inlineString(
-            activeRuleMatch.id
-          )})">Restore Access</button>`
-        : item.isActive ? `${isMonitorOnlyDetection(item.gameId, item) ? (isVipProtectedItem(item) ? '<span class="status-pill online">VIP · Protected</span>' : '') : `<button type="button" class="btn btn-secondary btn-xs game-btn-danger" onclick="shutOffGameSession(${inlineString(
-            item.id
-          )}, ${inlineString(item.ip)}, ${inlineString(
-            item.gameId
-          )}, 'device_throttle')">Limit Bandwidth</button><button type="button" class="btn btn-secondary btn-xs game-btn-warn" onclick="shutOffGameSession(${inlineString(
-            item.id
-          )}, ${inlineString(item.ip)}, ${inlineString(
-            item.gameId
-          )}, 'device_wifi_cut')">Block Device Access</button>`}
-          <button type="button" class="btn btn-secondary btn-xs" onclick="dismissGameSession(${inlineString(item.id)})">Dismiss</button>` : '';
-
-      return `
-        <div class="game-activity-row ${rowCls}">
-          <div class="game-col-status">
-            <span class="status-pill ${pillCls}">${esc(sevLabel)}</span>
-            <span class="game-col-time">${esc(ts)}</span>
-          </div>
-          <div class="game-col-title">
-            <div class="game-title-main" title="${esc(item.gameName)}">${esc(item.gameName)}</div>
-            <div class="game-title-method">${esc(item.detectionMethod || 'Network Detection')}</div>
-          </div>
-          <div class="game-col-device">
-            <div class="game-device-main">${esc(item.deviceName)}</div>
-            <div class="game-device-sub"><span class="mono">${esc(item.ip)}</span>${itemMac ? ` · <span class="mono">${esc(itemMac)}</span>` : ''}${esc(devType)}</div>
-            ${item.player ? `<div class="game-device-sub">Windows account ${esc(item.player)}</div>` : ''}
-            <div class="game-device-sub">${esc(item.connectedTo || 'Connection unknown')} · Signal: <code>${esc(item.matchedIndicator || '—')}</code></div>
-          </div>
-          <div class="game-row-actions">${actionsHtml}</div>
-        </div>
-      `;
+      return detectorRowHtml(item, {
+        ruleMatch: activeRuleMatch,
+        rowCls,
+        pillCls,
+        label: sevLabel,
+        mac: resolveGameDeviceMac(item.ip, item.mac || activeRuleMatch?.mac),
+      });
     })
     .join('');
 

@@ -91,8 +91,14 @@ if TYPE_CHECKING:
 
 # Riot titles that share Riot's login, store and CDN hosts with the generic "Riot Games" signature.
 _RIOT_GENERIC_ID = "riot_games"
-_RIOT_TITLE_IDS = ("wildrift", "tft", "lol", "valorant")
+_RIOT_TITLE_IDS = ("wildrift", "tft", "lol", "valorant", "runeterra")
 _RIOT_TITLE_STICKY_SEC = 30 * 60
+# Per-product patch/config hosts such as lol.secure.dyn.riotcdn.net. Every Riot client (the PC Riot
+# Client, Riot Mobile, Wild Rift) looks up several of these at start-up, so one on its own is weak
+# evidence: it names a product the device may never open.
+_RIOT_PRODUCT_CDN_RE = re.compile(r"^[a-z0-9-]+\.(?:secure\.)?dyn\.riotcdn\.net$")
+# Product-CDN lookups for two or more titles inside this window are a client prefetch, not play.
+_RIOT_CDN_BURST_SEC = 120
 
 
 class GameDetectorMixin:
@@ -631,8 +637,8 @@ class GameDetectorMixin:
             "lastDnsClientIp": tel.get("lastDnsClientIp") or "",
             "lastDnsDomain": tel.get("lastDnsDomain") or "",
             "lastDnsAt": tel.get("lastDnsAt"),
-            "recentDnsQueries": list(tel.get("recentDnsQueries") or []),
-            "dnsClientDomains": dict(tel.get("dnsClientDomains") or {}),
+            # recentDnsQueries / dnsClientDomains stay in the sensor telemetry only: no page reads them,
+            # and at ~66 KB they made up most of every status push to the browser.
             "localDhcpDnsServers": local_dns,
             "bypassingExternalDns": bypass_dns,
             "dnsInterceptReady": dns_intercept_ready,
@@ -1122,6 +1128,7 @@ class GameDetectorMixin:
         now = utc_now()
         policy = self.get_gaming_policy()
         if game["id"] == _RIOT_GENERIC_ID or game["id"] in _RIOT_TITLE_IDS:
+            game = self._classify_riot_hit(client_ip, game, indicator, bool(ctx.get("isMobile")))
             game = self._settle_riot_title(client_ip, game)
 
         if not monitor_only and self._match_active_block_rule(client_ip, game["id"]) is not None:
@@ -1428,6 +1435,144 @@ class GameDetectorMixin:
             "detection": None if dismissed else entry,
             **({"gameActivity": self.get_game_activity(60)} if include_activity else {}),
         }
+
+    def _classify_riot_hit(self, client_ip: str, game: dict, indicator: str, is_mobile: bool) -> dict:
+        """Decide which Riot game a Riot lookup belongs to, treating product-CDN lookups as weak evidence.
+
+        Wild Rift on a phone also looks up lol., valorant. and bacon.secure.dyn.riotcdn.net, which used to
+        open League of Legends, Valorant and Runeterra rows beside the real game. The rules:
+        - A title's own game host (for example wr.pvp.net) is strong. It is remembered for the sticky window
+          and folds the device's open CDN-only rows for other Riot titles into this title.
+        - A CDN lookup while another title has strong evidence on the device is filed under that title.
+        - A CDN lookup for a PC-only title (League of Legends, Valorant) from a phone is generic Riot traffic.
+        - CDN lookups for two or more titles within _RIOT_CDN_BURST_SEC are a prefetch: generic Riot traffic.
+        """
+        self = cast("Monitor", self)
+        if game["id"] not in _RIOT_TITLE_IDS:
+            return game
+        now = time.monotonic()
+        strong_hits: dict[tuple[str, str], float] = self.__dict__.setdefault("_riot_strong_hits", {})
+        cdn_hits: dict[str, dict[str, float]] = self.__dict__.setdefault("_riot_cdn_hits", {})
+        if not _RIOT_PRODUCT_CDN_RE.match(str(indicator or "").strip().lower().rstrip(".")):
+            strong_hits[(client_ip, game["id"])] = now
+            self._merge_weak_riot_rows(client_ip, game)
+            return game
+
+        generic = self._match_game_signature(game_id=_RIOT_GENERIC_ID) or game
+        recent_cdn = {
+            gid: ts for gid, ts in cdn_hits.get(client_ip, {}).items() if now - ts <= _RIOT_CDN_BURST_SEC
+        }
+        siblings = [gid for gid in recent_cdn if gid != game["id"]]
+        recent_cdn[game["id"]] = now
+        cdn_hits[client_ip] = recent_cdn
+
+        strong_titles = sorted(
+            (
+                (ts, gid)
+                for (ip, gid), ts in strong_hits.items()
+                if ip == client_ip and now - ts <= _RIOT_TITLE_STICKY_SEC
+            ),
+            reverse=True,
+        )
+        if strong_titles:
+            if any(gid == game["id"] for _, gid in strong_titles):
+                return game
+            return self._match_game_signature(game_id=strong_titles[0][1]) or game
+        if is_mobile and not game.get("isMobile"):
+            return generic
+        if siblings:
+            self._merge_weak_riot_rows(client_ip, generic)
+            return generic
+        return game
+
+    def _merge_weak_riot_rows(self, client_ip: str, target: dict) -> None:
+        """Fold the device's open Riot title rows that rest only on product-CDN lookups into target.
+
+        The first such row is renamed to target (keeping its start time) when target has no open row;
+        the rest are removed with their alerts, since they never showed the title was being played.
+        """
+        self = cast("Monitor", self)
+        now = time.monotonic()
+        strong_hits: dict[tuple[str, str], float] = self.__dict__.get("_riot_strong_hits", {})
+        candidates = [gid for gid in _RIOT_TITLE_IDS if gid != target["id"]]
+        placeholders = ",".join("?" for _ in candidates)
+        renamed: list[tuple[str, str, str]] = []
+        removed: list[str] = []
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute(
+                f"""SELECT id, game_id, game_name, player, matched_indicator FROM game_activity_logs
+                    WHERE ip=? AND is_active=1 AND is_blocked=0 AND is_dismissed=0
+                      AND game_id IN ({placeholders})
+                    ORDER BY timestamp ASC""",
+                (client_ip, *candidates),
+            ).fetchall()
+            weak = [
+                r
+                for r in rows
+                if _RIOT_PRODUCT_CDN_RE.match(str(r["matched_indicator"] or "").strip().lower().rstrip("."))
+                and now - strong_hits.get((client_ip, r["game_id"]), float("-inf")) > _RIOT_TITLE_STICKY_SEC
+            ]
+            if not weak:
+                return
+            target_open = db.execute(
+                "SELECT 1 FROM game_activity_logs WHERE ip=? AND game_id=? AND is_active=1 LIMIT 1",
+                (client_ip, target["id"]),
+            ).fetchone()
+            for r in weak:
+                old_key = self._game_alert_key(client_ip, r["game_id"], r["player"])
+                if target_open is None:
+                    db.execute(
+                        """UPDATE game_activity_logs SET game_id=?, game_name=?, game_category=?, game_icon=?
+                           WHERE id=?""",
+                        (target["id"], target["name"], target["category"], target["icon"], r["id"]),
+                    )
+                    renamed.append(
+                        (
+                            old_key,
+                            self._game_alert_key(client_ip, target["id"], r["player"]),
+                            str(r["game_name"] or ""),
+                        )
+                    )
+                    target_open = True
+                else:
+                    db.execute("DELETE FROM game_activity_logs WHERE id=?", (r["id"],))
+                    removed.append(old_key)
+
+        def _retitle(alert: dict, new_key: str, old_name: str) -> dict:
+            updated = {**alert, "key": new_key, "gameName": target["name"]}
+            updated["errorCode"] = f"GAME_{target['id'].upper()}"
+            for field in ("title", "message"):
+                if old_name and isinstance(updated.get(field), str):
+                    updated[field] = updated[field].replace(old_name, target["name"])
+            return updated
+
+        with self.lock:
+            changed = False
+            for old_key in removed:
+                if self.active_alerts.pop(old_key, None) is not None:
+                    changed = True
+            for old_key, new_key, old_name in renamed:
+                alert = self.active_alerts.pop(old_key, None)
+                if alert is not None:
+                    self.active_alerts[new_key] = _retitle(alert, new_key, old_name)
+                    changed = True
+            gone = set(removed)
+            new_keys = {old: (new, name) for old, new, name in renamed}
+            cfg_alerts = self.config.get("alerts", [])
+            kept = []
+            for cfg_alert in cfg_alerts:
+                key = cfg_alert.get("key")
+                if key in gone:
+                    changed = True
+                    continue
+                if key in new_keys:
+                    cfg_alert = _retitle(cfg_alert, *new_keys[key])
+                    changed = True
+                kept.append(cfg_alert)
+            if changed:
+                self.config["alerts"] = kept
+                self.save_config()
 
     def _settle_riot_title(self, client_ip: str, game: dict) -> dict:
         """Keep one Riot game per device instead of a generic "Riot Games" row beside the real title.
@@ -1901,7 +2046,8 @@ class GameDetectorMixin:
                 m_ip = re.search(r"\s*\((\d{1,3}(?:\.\d{1,3}){3})\)\s*$", row_name)
                 if m_ip and m_ip.group(1) != row_ip:
                     row_name = f"{row_name[:m_ip.start()].strip()} ({row_ip})"
-            if self._is_exempt_boss_device(row_ip, row_mac, row_name):
+            # Pass the profiles loaded above: without them each row re-read the profiles table.
+            if self._is_exempt_boss_device(row_ip, row_mac, row_name, profiles):
                 continue
             logs.append(
                 {

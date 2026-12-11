@@ -1,0 +1,263 @@
+/* Game & Facebook detectors — HUD layer.
+ * Loaded last and scoped to the two detector pages. Static only: no new animation.
+ * Structure (tone accents, tags, edges) applies to both themes; glows are dark-theme only.
+ * Deleting this file restores the previous look exactly.
+ */
+
+/* ---------- Top KPI cards: one tone per card, lit top edge, tinted corner ---------- */
+:is(#gamingSection, #facebookSection) .game-kpi-strip .kpi-card {
+  --tone: var(--accent-cyan);
+  position: relative;
+  overflow: hidden;
+  border-color: color-mix(in srgb, var(--tone) 26%, var(--border-subtle));
+  background:
+    radial-gradient(120% 100% at 0% 0%, color-mix(in srgb, var(--tone) 9%, transparent), transparent 62%),
+    var(--bg-card);
+}
+:is(#gamingSection, #facebookSection) .game-kpi-strip .kpi-card:nth-child(1) { --tone: var(--accent-amber); }
+:is(#gamingSection, #facebookSection) .game-kpi-strip .kpi-card:nth-child(2) { --tone: var(--accent-cyan); }
+:is(#gamingSection, #facebookSection) .game-kpi-strip .kpi-card:nth-child(3) { --tone: var(--accent-purple); }
+:is(#gamingSection, #facebookSection) .game-kpi-strip .kpi-card:nth-child(4) { --tone: var(--accent-green); }
+
+:is(#gamingSection, #facebookSection) .game-kpi-strip .kpi-card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background: linear-gradient(90deg, var(--tone), color-mix(in srgb, var(--tone) 30%, transparent) 55%, transparent);
+  pointer-events: none;
+}
+:is(#gamingSection, #facebookSection) .game-kpi-strip .kpi-card:hover {
+  border-color: color-mix(in srgb, var(--tone) 55%, transparent);
+}
+:is(#gamingSection, #facebookSection) .game-kpi-tag {
+  color: var(--tone, var(--text-dim));
+  border-color: color-mix(in srgb, var(--tone, var(--text-dim)) 40%, transparent);
+  background: color-mix(in srgb, var(--tone, var(--text-dim)) 8%, transparent);
+}
+:is(#gamingSection, #facebookSection) .game-kpi-strip .kpi-label { letter-spacing: 0.09em; }
+
+/* ---------- Detections list: console shell ---------- */
+:is(#gamingSection, #facebookSection) .game-table-shell {
+  border-color: color-mix(in srgb, var(--accent-cyan) 18%, var(--border-subtle));
+}
+:is(#gamingSection, #facebookSection) .game-table-toolbar {
+  border-bottom-color: color-mix(in srgb, var(--accent-cyan) 22%, var(--border-subtle));
+}
+:is(#gamingSection, #facebookSection) .game-col-time { letter-spacing: 0.04em; }
+:is(#gamingSection, #facebookSection) .game-device-sub code {
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--status-info-border);
+  background: var(--status-info-bg);
+  color: var(--status-info-text);
+  font-size: 0.78rem;
+}
+:is(#gamingSection, #facebookSection) .game-table-count {
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+}
+
+/* ---------- Daily report: HUD panel ---------- */
+:is(#gamingSection, #facebookSection) .daily-report { position: relative; }
+:is(#gamingSection, #facebookSection) .daily-report::before {
+  content: "";
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  top: -1px;
+  height: 1px;
+  background: var(--fx-edge);
+  pointer-events: none;
+}
+:is(#gamingSection, #facebookSection) .daily-title h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-family: var(--font-display, inherit);
+}
+:is(#gamingSection, #facebookSection) .daily-title h3::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  transform: rotate(45deg);
+  background: var(--accent-cyan);
+}
+
+/* Daily KPIs share the card tones: sessions cyan, devices purple, time cyan, live/blocked amber. */
+:is(#gamingSection, #facebookSection) .daily-kpi {
+  --tone: var(--accent-cyan);
+  position: relative;
+  overflow: hidden;
+  border-color: color-mix(in srgb, var(--tone) 20%, var(--border-subtle));
+}
+:is(#gamingSection, #facebookSection) .daily-kpi:nth-child(2) { --tone: var(--accent-purple); }
+:is(#gamingSection, #facebookSection) .daily-kpi:nth-child(4) { --tone: var(--accent-amber); }
+:is(#gamingSection, #facebookSection) .daily-kpi::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--tone);
+  opacity: 0.8;
+}
+
+/* Section panels get a small tone marker in front of their heading. */
+:is(#gamingSection, #facebookSection) .daily-panel h4 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+:is(#gamingSection, #facebookSection) .daily-panel h4::before {
+  content: "";
+  width: 3px;
+  height: 11px;
+  border-radius: 2px;
+  background: var(--accent-cyan);
+}
+:is(#gamingSection, #facebookSection) .daily-table th {
+  border-bottom: 1px solid color-mix(in srgb, var(--accent-cyan) 25%, var(--border-subtle));
+}
+:is(#gamingSection, #facebookSection) .daily-chip.active {
+  background: var(--status-info-bg);
+}
+
+/* ---------- Dark theme only: glows and HUD corners ---------- */
+html:not([data-theme="light"]) :is(#gamingSection, #facebookSection) .game-kpi-strip .kpi-card::before {
+  box-shadow: 0 0 12px 1px var(--tone);
+}
+html:not([data-theme="light"]) :is(#gamingSection, #facebookSection) .game-kpi-strip .kpi-card:hover {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--tone) 18%, transparent),
+    0 14px 40px -18px color-mix(in srgb, var(--tone) 45%, transparent);
+}
+
+html:not([data-theme="light"]) :is(#gamingSection, #facebookSection) .game-table-toolbar {
+  background:
+    repeating-linear-gradient(0deg, rgba(34, 211, 238, 0.022) 0 1px, transparent 1px 3px),
+    var(--table-head-bg);
+}
+html:not([data-theme="light"]) :is(#gamingSection, #facebookSection) .game-activity-row.is-live {
+  background: linear-gradient(90deg, rgba(251, 191, 36, 0.09), rgba(251, 191, 36, 0.02) 45%, transparent);
+  box-shadow: inset 14px 0 18px -16px rgba(251, 191, 36, 0.55);
+}
+html:not([data-theme="light"]) :is(#gamingSection, #facebookSection) .game-activity-row.is-blocked {
+  background: linear-gradient(90deg, rgba(251, 90, 122, 0.1), rgba(251, 90, 122, 0.02) 45%, transparent);
+  box-shadow: inset 14px 0 18px -16px rgba(251, 90, 122, 0.6);
+}
+
+html:not([data-theme="light"]) :is(#gamingSection, #facebookSection) .daily-report {
+  --hud-c: rgba(34, 211, 238, 0.5);
+  background:
+    linear-gradient(var(--hud-c), var(--hud-c)) left 8px top 8px / 12px 1.5px no-repeat,
+    linear-gradient(var(--hud-c), var(--hud-c)) left 8px top 8px / 1.5px 12px no-repeat,
+    linear-gradient(var(--hud-c), var(--hud-c)) right 8px bottom 8px / 12px 1.5px no-repeat,
+    linear-gradient(var(--hud-c), var(--hud-c)) right 8px bottom 8px / 1.5px 12px no-repeat,
+    linear-gradient(180deg, rgba(34, 211, 238, 0.04), transparent 160px),
+    var(--box-inner-bg);
+}
+html:not([data-theme="light"]) :is(#gamingSection, #facebookSection) .daily-title h3::before {
+  box-shadow: 0 0 10px 1px var(--accent-cyan);
+}
+html:not([data-theme="light"]) :is(#gamingSection, #facebookSection) .daily-kpi::before {
+  box-shadow: 0 0 10px 1px var(--tone);
+}
+html:not([data-theme="light"]) :is(#gamingSection, #facebookSection) .daily-kpi-value {
+  text-shadow: 0 0 16px color-mix(in srgb, currentColor 40%, transparent);
+}
+html:not([data-theme="light"]) :is(#gamingSection, #facebookSection) .daily-panel h4::before {
+  box-shadow: 0 0 8px var(--accent-cyan);
+}
+html:not([data-theme="light"]) :is(#gamingSection, #facebookSection) .daily-chip.active {
+  box-shadow: 0 0 12px -4px var(--accent-cyan);
+}
+html:not([data-theme="light"]) :is(#gamingSection, #facebookSection) .daily-board li:nth-child(-n + 3) .daily-rank {
+  box-shadow: 0 0 10px -2px currentColor, 0 0 0 2px rgba(255, 255, 255, 0.06);
+}
+
+/* ---------- Detection rows: tidy layout (both themes) ---------- */
+:is(#gamingSection, #facebookSection) .game-activity-row {
+  grid-template-columns: 118px minmax(190px, 1fr) minmax(220px, 1.25fr) auto;
+  align-items: start;
+  padding: 12px 14px;
+}
+:is(#gamingSection, #facebookSection) .game-row-actions {
+  align-self: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+:is(#gamingSection, #facebookSection) .det-one-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+:is(#gamingSection, #facebookSection) .det-signal {
+  display: inline-block;
+  max-width: 100%;
+  margin-top: 6px;
+  padding: 1px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--status-info-border);
+  background: var(--status-info-bg);
+  color: var(--status-info-text);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.74rem;
+  line-height: 1.6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+/* Row actions: outlined and quiet at rest, filled on hover or keyboard focus. */
+:is(#gamingSection, #facebookSection) .game-row-actions .btn {
+  white-space: nowrap;
+  background: transparent !important;
+  font-weight: 600;
+}
+:is(#gamingSection, #facebookSection) .game-row-actions .game-btn-danger:is(:hover, :focus-visible) {
+  background: #dc2626 !important;
+  border-color: #ef4444 !important;
+  color: #ffffff !important;
+}
+:is(#gamingSection, #facebookSection) .game-row-actions .game-btn-warn:is(:hover, :focus-visible) {
+  background: var(--status-warn-bg) !important;
+}
+:is(#gamingSection, #facebookSection) .game-row-actions .det-btn-quiet {
+  border-color: transparent !important;
+  color: var(--text-dim) !important;
+}
+:is(#gamingSection, #facebookSection) .game-row-actions .det-btn-quiet:is(:hover, :focus-visible) {
+  border-color: var(--border-subtle) !important;
+  color: var(--text-main) !important;
+}
+
+@media (max-width: 980px) {
+  :is(#gamingSection, #facebookSection) .game-activity-row {
+    grid-template-columns: 1fr;
+  }
+  :is(#gamingSection, #facebookSection) .game-row-actions {
+    flex-wrap: wrap;
+  }
+}
+
+/* Facebook header: the Messenger exclusion as a small inline tag. */
+#facebookSection .fb-excluded-note {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid var(--status-up-border);
+  background: var(--status-up-bg);
+  color: var(--status-up-text);
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+  cursor: help;
+}

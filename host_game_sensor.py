@@ -191,6 +191,8 @@ class HostGameSensor:
     ) -> None:
         self._direct_monitor = direct_monitor
         self._last_hb_broadcast_sig: tuple | None = None
+        self._last_hb_broadcast_state: tuple | None = None
+        self._last_hb_broadcast_at = 0.0
         self._auto_dns_host = not dns_host or dns_host.strip().lower() == "auto"
         self.dns_host = _detect_local_lan_ip(upstream_dns) if self._auto_dns_host else dns_host.strip()
         self.hotspot_ip = _detect_hotspot_ip()
@@ -406,8 +408,20 @@ class HostGameSensor:
                     int((ws_status or {}).get("packetsMatched") or 0),
                     int((ws_status or {}).get("packetsCaptured") or 0) // 250,
                 )
-                if sig != self._last_hb_broadcast_sig:
+                # The counters change on nearly every 2 s heartbeat; a full status push each time kept
+                # browsers re-parsing and re-rendering. Push state changes at once, counters every 10 s.
+                state = (
+                    bool(hb_payload.get("dnsForwardingEnabled")),
+                    len(hb_payload["dnsClients"]),
+                    bool((ws_status or {}).get("active")),
+                )
+                now = time.monotonic()
+                if sig != self._last_hb_broadcast_sig and (
+                    state != self._last_hb_broadcast_state or now - self._last_hb_broadcast_at >= 10.0
+                ):
                     self._last_hb_broadcast_sig = sig
+                    self._last_hb_broadcast_state = state
+                    self._last_hb_broadcast_at = now
                     self._direct_monitor.broadcast(
                         "sensor_status",
                         {

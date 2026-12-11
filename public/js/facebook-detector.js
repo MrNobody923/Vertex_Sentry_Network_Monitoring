@@ -333,23 +333,6 @@ function renderFacebookSection() {
   const totalCount = fbSummary.totalCount ?? deduped.filter(item => !item.hintType && !item.portHint).length;
   const onlineCount = summary.onlineDevicesCount ?? (Array.isArray(data.onlineDevices) ? data.onlineDevices.length : 0);
 
-  let topZone = fbSummary.topZone || '';
-  if (!topZone || topZone === 'No traffic yet') {
-    const zCounts = new Map();
-    for (const item of deduped) {
-      if (item.connectedTo) zCounts.set(item.connectedTo, (zCounts.get(item.connectedTo) || 0) + 1);
-    }
-    let bestZ = deduped.length ? 'Unknown AP' : 'No traffic yet';
-    let bestN = 0;
-    for (const [z, n] of zCounts.entries()) {
-      if (n > bestN) {
-        bestZ = z;
-        bestN = n;
-      }
-    }
-    topZone = bestZ;
-  }
-
   const setTxt = (id, v) => {
     const el = document.getElementById(id);
     if (el) el.textContent = v;
@@ -358,8 +341,7 @@ function renderFacebookSection() {
   setTxt('fbStatActive', activeCount);
   setTxt('fbStatSplit', activeCount > 0 ? `${activeAppCount} App · ${activeWebCount} Web` : `${appEntries.length} App · ${webEntries.length} Web`);
   setTxt('fbStatSplitSub', activeCount > 0 ? 'Currently active App vs Browser sessions' : 'Recorded App vs Browser detections');
-  setTxt('fbStatTotal', totalCount);
-  setTxt('fbStatTopZone', topZone);
+  // Sessions / top device today come from the Daily report (activity-daily.js).
 
   setTxt('fbTabActiveCount', activeCount);
   setTxt('fbTabAppCount', appEntries.length);
@@ -486,41 +468,14 @@ function renderFacebookSection() {
       const rowCls = isBlocked ? 'is-blocked' : item.isActive ? 'is-live' : '';
       const pillCls = isBlocked ? 'critical' : item.isActive || pendingRestore ? 'warning' : 'online';
       const sevLabel = pendingRestore ? 'Restore Pending' : isBlocked ? 'Restricted' : item.isActive ? gameSessionStatus(item) : item.isDismissed ? 'Dismissed' : 'Ended';
-      const ts = formatTerminalTime(item.timestamp, 8);
-      const mac = item.mac || '';
-      const cleanDevType = item.deviceType && !item.deviceType.startsWith('MAC ') ? ` · ${item.deviceType}` : '';
-      const actionsHtml = activeRuleMatch
-        ? `<button type="button" class="btn btn-secondary btn-xs game-btn-restore" onclick="unblockGameRule(${inlineString(activeRuleMatch.id)})">Restore Access</button>`
-        : item.isActive ? `${isMonitorOnlyDetection(item.gameId, item) ? (isVipProtectedItem(item) ? '<span class="status-pill online">VIP · Protected</span>' : '') : `<button type="button" class="btn btn-secondary btn-xs game-btn-danger" onclick="shutOffGameSession(${inlineString(
-            item.id
-          )}, ${inlineString(item.ip)}, ${inlineString(
-            item.gameId
-          )}, 'device_throttle')">Limit Bandwidth</button><button type="button" class="btn btn-secondary btn-xs game-btn-warn" onclick="shutOffGameSession(${inlineString(
-            item.id
-          )}, ${inlineString(item.ip)}, ${inlineString(
-            item.gameId
-          )}, 'device_wifi_cut')">Block Device Access</button>`}
-          <button type="button" class="btn btn-secondary btn-xs" onclick="dismissGameSession(${inlineString(item.id)})">Dismiss</button>` : '';
-
-      return `
-        <div class="game-activity-row ${rowCls}">
-          <div class="game-col-status">
-            <span class="status-pill ${pillCls}">${esc(sevLabel)}</span>
-            <span class="game-col-time" data-fb-row-ts="${esc(item.id || '')}">${esc(ts)}</span>
-          </div>
-          <div class="game-col-title">
-            <div class="game-title-main" title="${esc(item.gameName)}">${esc(item.gameName)}</div>
-            <div class="game-title-method">${esc(item.detectionMethod || 'Network Detection')}</div>
-          </div>
-          <div class="game-col-device">
-            <div class="game-device-main">${esc(item.deviceName)}</div>
-            <div class="game-device-sub"><span class="mono">${esc(item.ip)}</span>${mac ? ` · <span class="mono">${esc(mac)}</span>` : ''}${esc(cleanDevType)}</div>
-            ${item.player ? `<div class="game-device-sub">Windows account ${esc(item.player)}</div>` : ''}
-            <div class="game-device-sub">${esc(item.connectedTo || 'Connection unknown')} · Signal: <code>${esc(item.matchedIndicator || '—')}</code></div>
-          </div>
-          <div class="game-row-actions">${actionsHtml}</div>
-        </div>
-      `;
+      return detectorRowHtml(item, {
+        ruleMatch: activeRuleMatch,
+        rowCls,
+        pillCls,
+        label: sevLabel,
+        mac: item.mac || '',
+        timeAttr: ` data-fb-row-ts="${esc(item.id || '')}"`,
+      });
     })
     .join('');
 

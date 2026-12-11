@@ -87,6 +87,7 @@ for route in (
     "index.html",
     "manifest.json",
     "vertex-sentry-192.png",
+    "vertex-sentry-mark.png",
     "vertex-sentry.png",
 ):
     register(re.escape(route), ["get"])

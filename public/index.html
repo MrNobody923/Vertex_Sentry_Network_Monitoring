@@ -11,6 +11,18 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/png" sizes="192x192" href="/vertex-sentry-192.png">
   <link rel="apple-touch-icon" href="/vertex-sentry-192.png">
+  <script>
+    // Apply the saved theme before the first paint, so a refresh in light mode never flashes dark.
+    (function () {
+      try {
+        var t = localStorage.getItem('pulse_theme');
+        if (t === 'light' || t === 'dark') {
+          document.documentElement.setAttribute('data-theme', t);
+          if (t === 'light') document.querySelector('meta[name="theme-color"]').setAttribute('content', '#f1f5f9');
+        }
+      } catch (e) { /* storage blocked: keep the default dark theme */ }
+    })();
+  </script>
 
   <!-- Modern Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -25,8 +37,9 @@
   <link rel="stylesheet" href="/css/topology.css?v=20261207-anim">
   <link rel="stylesheet" href="/css/modals.css?v=20261209-read">
   <link rel="stylesheet" href="/css/activity-daily.css?v=20261209-read">
-  <link rel="stylesheet" href="/css/futuristic.css?v=20261209-read">
-  <link rel="stylesheet" href="/css/readability.css?v=20261209-qw">
+  <link rel="stylesheet" href="/css/futuristic.css?v=20261211-logo">
+  <link rel="stylesheet" href="/css/readability.css?v=20261210-ux">
+  <link rel="stylesheet" href="/css/detector-hud.css?v=20261211-rows">
 </head>
 <body>
   <!-- Dynamic Network IP Startup Loading Screen -->
@@ -34,7 +47,7 @@
     <div class="app-boot-card">
       <div class="app-boot-logo-wrap">
         <span class="app-boot-logo-ring" aria-hidden="true"></span>
-        <img src="/vertex-sentry-192.png" width="54" height="54" alt="Vertex Sentry">
+        <img src="/vertex-sentry-mark.png" width="54" height="54" alt="Vertex Sentry">
       </div>
       <h2 class="app-boot-title" id="appBootTitle">Syncing Dynamic Network IPs</h2>
       <p class="app-boot-subtitle" id="appBootMessage">Detecting host adapter, gateway &amp; active DHCP leases across your LAN…</p>
@@ -58,7 +71,7 @@
     <!-- Left Navigation Sidebar -->
     <aside class="side" id="appSidebar">
       <a class="brand" href="#overview" onclick="navigateSidebar('overview', event)">
-        <img src="/vertex-sentry-192.png" width="42" height="42" alt="">
+        <img src="/vertex-sentry-mark.png" width="46" height="46" alt="">
         <span>Vertex Sentry</span>
       </a>
       <button type="button" class="btn btn-secondary mobile-sidebar-close" onclick="closeMobileSidebar(true)">Close navigation</button>
@@ -1016,7 +1029,7 @@
             </svg>
             <div class="score-inner-text">
               <span class="score-number" id="ispScoreNumber">—</span>
-              <span class="score-label">OVERALL HEALTH</span>
+              <span class="score-label">INTERNET HEALTH</span>
             </div>
           </div>
 
@@ -2237,19 +2250,19 @@
           <small class="kpi-sub">Recent game, launcher, and website activity</small>
         </div>
         <div class="kpi-card">
-          <div class="kpi-top"><span class="kpi-label">Total Detections</span><span class="game-kpi-tag">LOG</span></div>
-          <strong class="kpi-value" id="gameStatTotal">0</strong>
-          <small class="kpi-sub">Recorded game signals</small>
+          <div class="kpi-top"><span class="kpi-label">Sessions today</span><span class="game-kpi-tag">TODAY</span></div>
+          <strong class="kpi-value" id="gameStatTotal" data-today-kpi="games:sessions">…</strong>
+          <small class="kpi-sub" data-today-kpi="games:sessions-sub">Loading today's report…</small>
         </div>
         <div class="kpi-card">
-          <div class="kpi-top"><span class="kpi-label">Top Detected Title</span><span class="game-kpi-tag">TOP</span></div>
-          <strong class="kpi-value cyan game-kpi-ellipsis" id="gameStatTopGame">None yet</strong>
-          <small class="kpi-sub">Most frequent game or launcher</small>
+          <div class="kpi-top"><span class="kpi-label">Top game today</span><span class="game-kpi-tag">TOP</span></div>
+          <strong class="kpi-value cyan game-kpi-ellipsis" id="gameStatTopGame" data-today-kpi="games:item">…</strong>
+          <small class="kpi-sub kpi-sub-ellipsis" data-today-kpi="games:item-sub">Most time spent today</small>
         </div>
         <div class="kpi-card">
-          <div class="kpi-top"><span class="kpi-label">Most Active Zone</span><span class="game-kpi-tag">AP</span></div>
-          <strong class="kpi-value green game-kpi-ellipsis" id="gameStatTopZone">No traffic yet</strong>
-          <small class="kpi-sub">Connected router or AP</small>
+          <div class="kpi-top"><span class="kpi-label">Top device today</span><span class="game-kpi-tag">DEVICE</span></div>
+          <strong class="kpi-value green game-kpi-ellipsis" id="gameStatTopDevice" data-today-kpi="games:device">…</strong>
+          <small class="kpi-sub kpi-sub-ellipsis" data-today-kpi="games:device-sub">Most time spent today</small>
         </div>
       </div>
 
@@ -2399,9 +2412,8 @@
             <div class="game-title-row">
               <h2>Facebook Detector</h2>
               <span class="status-pill online" id="facebookStatusBadge">No active sessions</span>
-              <span class="status-pill online" title="Messenger app, messenger.com, MQTT chat/calls, and shared Messenger photo CDNs are strictly excluded">💬 Messenger Excluded</span>
             </div>
-            <p class="game-subtitle">Detects Facebook App &amp; Facebook Website usage in real time across Wi-Fi &amp; LAN devices — Messenger App &amp; Website are excluded.</p>
+            <p class="game-subtitle">Facebook App and Website use across Wi-Fi and LAN devices, in real time. <span class="fb-excluded-note" title="Messenger app, messenger.com, MQTT chat/calls, and shared Messenger photo CDNs are strictly excluded">Messenger excluded</span></p>
           </div>
         </div>
 
@@ -2412,8 +2424,8 @@
           <button type="button" class="btn btn-secondary" id="btnFacebookNotify" onclick="requestGameNotificationPermission()" aria-describedby="facebookNotifyStatus">
             Enable desktop alerts
           </button>
-          <button type="button" class="btn btn-secondary" onclick="clearFacebookActivity()">
-            Clear Facebook History
+          <button type="button" class="btn btn-secondary" onclick="clearFacebookActivity()" title="Clear Facebook detection history">
+            Clear History
           </button>
         </div>
       </div>
@@ -2431,14 +2443,14 @@
           <small class="kpi-sub" id="fbStatSplitSub">Active Facebook App vs Browser sessions</small>
         </div>
         <div class="kpi-card">
-          <div class="kpi-top"><span class="kpi-label">Total Detections</span><span class="game-kpi-tag">LOG</span></div>
-          <strong class="kpi-value" id="fbStatTotal">0</strong>
-          <small class="kpi-sub">Recorded Facebook App &amp; Website hits</small>
+          <div class="kpi-top"><span class="kpi-label">Sessions today</span><span class="game-kpi-tag">TODAY</span></div>
+          <strong class="kpi-value" id="fbStatTotal" data-today-kpi="facebook:sessions">…</strong>
+          <small class="kpi-sub" data-today-kpi="facebook:sessions-sub">Loading today's report…</small>
         </div>
         <div class="kpi-card">
-          <div class="kpi-top"><span class="kpi-label">Most Active Zone</span><span class="game-kpi-tag">AP</span></div>
-          <strong class="kpi-value green game-kpi-ellipsis" id="fbStatTopZone">No traffic yet</strong>
-          <small class="kpi-sub">Connected router or Wi-Fi AP</small>
+          <div class="kpi-top"><span class="kpi-label">Top device today</span><span class="game-kpi-tag">DEVICE</span></div>
+          <strong class="kpi-value green game-kpi-ellipsis" id="fbStatTopDevice" data-today-kpi="facebook:device">…</strong>
+          <small class="kpi-sub kpi-sub-ellipsis" data-today-kpi="facebook:device-sub">Most time on Facebook today</small>
         </div>
       </div>
 
@@ -2857,7 +2869,7 @@
   </div>
 
   <!-- Modular Application Scripts -->
-  <script src="/js/state.js?v=20261209-read"></script>
+  <script src="/js/state.js?v=20261211-rows"></script>
   <script src="/js/overview-lan.js?v=20261209-qw"></script>
   <script src="/js/alerts-router.js?v=20261209-read"></script>
   <script src="/js/operations.js?v=20261127-admin"></script>
@@ -2865,12 +2877,12 @@
   <script src="/js/charts-timeline.js?v=20261124-livegame"></script>
   <script src="/js/nmap-scanner.js?v=20261209-qw"></script>
   <script src="/js/topology.js?v=20261207-anim"></script>
-  <script src="/js/game-detector.js?v=20261209-read"></script>
-  <script src="/js/facebook-detector.js?v=20261209-read"></script>
+  <script src="/js/game-detector.js?v=20261211-rows"></script>
+  <script src="/js/facebook-detector.js?v=20261211-rows"></script>
   <script src="/js/modals-tools.js?v=20261120-port-check"></script>
   <script src="/js/app.js?v=20261209-qw"></script>
   <script src="/js/pulse-hud.js?v=20261209-qw"></script>
-  <script src="/js/activity-daily.js?v=20261209-read"></script>
+  <script src="/js/activity-daily.js?v=20261211-rows"></script>
   <button type="button" class="btn btn-secondary wall-exit-btn" onclick="toggleWallMode()">Exit wall mode</button>
 </body>
 </html>

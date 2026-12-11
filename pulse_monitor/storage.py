@@ -37,6 +37,18 @@ if TYPE_CHECKING:
 UPSTREAM_DEVICE_TYPES = {"gateway", "router", "switch", "ap", "firewall"}
 
 
+def _is_sibling_mac(mac: str, base_mac: str, spread: int = 3) -> bool:
+    """True when mac is another port of the device that owns base_mac (same first five bytes, last byte
+    within spread). Routers number their LAN, WAN and Wi-Fi MACs consecutively."""
+    a, b = mac.lower().split(":"), base_mac.lower().split(":")
+    if len(a) != 6 or len(b) != 6 or a == b or a[:5] != b[:5]:
+        return False
+    try:
+        return 0 < abs(int(a[5], 16) - int(b[5], 16)) <= spread
+    except ValueError:
+        return False
+
+
 def _runtime_path(name: str, default: Path) -> Path:
     value: object = runtime_attr(name, default)
     if isinstance(value, Path):
@@ -431,10 +443,16 @@ class StorageMixin:
             if r_ip and r_ip not in newest_by_ip:
                 newest_by_ip[r_ip] = r_item
         infra_candidates: list[dict] = []
+        gateway_mac = str((newest_by_ip.get(router_ip) or {"mac": ""})["mac"] or "").lower()
 
         for row in rows:
             mac = str(row["mac"] or "").lower()
             ip = str(row["ip"] or "")
+            # The main router's other ports (its WAN side, for example 192.168.10.201 facing the ISP
+            # modem) carry MACs one or two above its LAN MAC. They are the same router, not another one,
+            # and they never open an admin page, so they are not enrolled as separate infrastructure.
+            if ip != router_ip and _is_sibling_mac(mac, gateway_mac):
+                continue
             # Skip unplugged/offline devices whose DHCP IP has already been reassigned to another MAC
             newest_for_ip = newest_by_ip.get(ip)
             if (

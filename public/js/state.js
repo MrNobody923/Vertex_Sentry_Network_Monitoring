@@ -39,6 +39,14 @@ function inlineString(value) {
   return esc(JSON.stringify(String(value ?? '')));
 }
 
+// "Micro-Star Intl (192.168.2.248)" → "Micro-Star Intl" when the IP is shown beside it anyway.
+function shortDeviceName(name, ip) {
+  const full = String(name ?? '').trim();
+  const addr = String(ip ?? '').trim();
+  if (!addr || !full.endsWith(`(${addr})`)) return full;
+  return full.slice(0, -(addr.length + 2)).trim() || full;
+}
+
 let pressedDashboardControl = null;
 let dashboardReleaseTimer;
 const deferredControlRenders = new Map();

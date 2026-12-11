@@ -115,6 +115,66 @@ class GameMonitoringTests(MonitorTestCase):
         )["detection"]
         self.assertEqual(detection["gameId"], "riot_games")
 
+    def _active_game_ids(self, ip: str) -> list[str]:
+        with self.monitor._connect() as db:
+            rows = db.execute(
+                "SELECT game_id FROM game_activity_logs WHERE ip=? AND is_active=1", (ip,)
+            ).fetchall()
+        return sorted(r["game_id"] for r in rows)
+
+    def _replay_wild_rift_startup(self, ip: str) -> None:
+        # The order seen live from a phone opening Wild Rift: product-CDN lookups for other Riot
+        # titles first, then Wild Rift's own game host.
+        for domain in (
+            "lol.secure.dyn.riotcdn.net",
+            "valorant.secure.dyn.riotcdn.net",
+            "bacon.secure.dyn.riotcdn.net",
+            "broker.pandora.as.pub.row.cros.wr.pvp.net",
+        ):
+            self.monitor.record_game_detection(
+                {"ip": ip, "domain": domain, "skipAutoPrevent": True}, include_activity=False
+            )
+
+    def test_wild_rift_startup_cdn_lookups_do_not_open_other_riot_titles(self):
+        self.monitor._skip_live_probe_in_test = True
+        ip = "192.168.3.95"
+        self._replay_wild_rift_startup(ip)
+        self.assertEqual(self._active_game_ids(ip), ["wildrift"])
+        self.assertFalse(
+            [k for k in self.monitor.active_alerts if k.startswith(f"game-{ip}-") and "wildrift" not in k]
+        )
+        # Later CDN lookups for other titles stay with Wild Rift.
+        self.monitor.record_game_detection(
+            {"ip": ip, "domain": "valorant.secure.dyn.riotcdn.net", "skipAutoPrevent": True},
+            include_activity=False,
+        )
+        self.assertEqual(self._active_game_ids(ip), ["wildrift"])
+
+    def test_phone_never_gets_a_pc_only_riot_title_from_a_cdn_lookup(self):
+        self.monitor._skip_live_probe_in_test = True
+        ip = "192.168.3.96"
+        real = self.monitor._resolve_game_client_context
+
+        def as_phone(client_ip, reporter_ip=""):
+            return {**real(client_ip, reporter_ip), "isMobile": True}
+
+        with patch.object(self.monitor, "_resolve_game_client_context", side_effect=as_phone):
+            detection = self.monitor.record_game_detection(
+                {"ip": ip, "domain": "valorant.secure.dyn.riotcdn.net", "skipAutoPrevent": True},
+                include_activity=False,
+            )["detection"]
+            self.assertEqual(detection["gameId"], "riot_games")
+            self._replay_wild_rift_startup(ip)
+        self.assertEqual(self._active_game_ids(ip), ["wildrift"])
+
+    def test_single_riot_cdn_lookup_on_a_pc_still_names_the_title(self):
+        self.monitor._skip_live_probe_in_test = True
+        detection = self.monitor.record_game_detection(
+            {"ip": "192.168.2.24", "domain": "lol.secure.dyn.riotcdn.net", "skipAutoPrevent": True},
+            include_activity=False,
+        )["detection"]
+        self.assertEqual(detection["gameId"], "lol")
+
     def assert_signature_id(self, signature: dict | None, expected: str) -> None:
         if signature is None:
             self.fail(f"Expected game signature {expected!r}, got no match")

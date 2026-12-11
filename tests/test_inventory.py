@@ -303,6 +303,43 @@ class InventoryTests(MonitorTestCase):
         self.assertEqual(by_ip["192.168.0.56"]["connectivityState"], "ONLINE_WAN_UNKNOWN")
         self.assertIsNone(by_ip["192.168.0.56"]["hasInternet"])
 
+    def test_main_router_wan_port_is_not_enrolled_as_another_router(self) -> None:
+        from pulse_monitor.storage import _is_sibling_mac
+
+        self.monitor._discovered_networks = [ipaddress.IPv4Network("192.168.0.0/22")]
+        self.monitor._discovered_gateways = {"192.168.0.1"}
+        rows = (
+            ("192.168.0.1", "68:7f:f0:1d:06:e0"),  # main router, LAN side
+            ("192.168.10.201", "68:7f:f0:1d:06:e1"),  # same router, WAN side toward the ISP modem
+            ("192.168.0.152", "4c:23:38:3b:20:55"),  # a real access point
+        )
+        for ip, mac in rows:
+            self.monitor._upsert_inventory(
+                {"ip": ip, "mac": mac, "vendor": "TP-Link", "suggestedName": f"TP-Link ({ip})", "arpType": "dynamic"}
+            )
+        # An entry enrolled by an earlier version is pruned on the next sync.
+        with self.monitor.lock:
+            self.monitor.config["devices"].append(
+                {
+                    "id": "dev-router-1d06e1",
+                    "name": "TP-Link Router · .10.201",
+                    "ip": "192.168.10.201",
+                    "type": "router",
+                    "mac": "68:7f:f0:1d:06:e1",
+                    "port": 80,
+                }
+            )
+        self.monitor.sync_infrastructure_devices()
+        ips = {d["ip"] for d in self.monitor.get_devices()}
+        self.assertIn("192.168.0.1", ips)
+        self.assertIn("192.168.0.152", ips)
+        self.assertNotIn("192.168.10.201", ips)
+
+        self.assertTrue(_is_sibling_mac("68:7f:f0:1d:06:e1", "68:7f:f0:1d:06:e0"))
+        self.assertFalse(_is_sibling_mac("68:7f:f0:1d:06:e0", "68:7f:f0:1d:06:e0"))
+        self.assertFalse(_is_sibling_mac("68:7f:f0:1d:06:f0", "68:7f:f0:1d:06:e0"))
+        self.assertFalse(_is_sibling_mac("68:7f:f0:1c:fe:6c", "68:7f:f0:1d:06:e0"))
+
     def test_slash22_does_not_misclassify_dot1_clients_and_cleans_dhcp_ip_change_alerts(self) -> None:
         # Simulate real /22 subnet detection (192.168.0.0/22 with single gateway 192.168.0.1)
         self.monitor._discovered_networks = [ipaddress.IPv4Network("192.168.0.0/22")]
