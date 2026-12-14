@@ -103,7 +103,7 @@ function renderAlertsCenter() {
           : alert.verificationUnavailable
           ? 'Unconfirmed'
           : alert.category === 'gaming'
-          ? 'Mobile Game Opened'
+          ? (/^GAME_(FACEBOOK|MESSENGER|INSTAGRAM)/i.test(alert.errorCode || '') ? 'Facebook activity' : 'Game activity')
           : alert.category === 'router'
           ? 'Router Cable'
           : alert.category === 'isp'
@@ -151,7 +151,7 @@ function renderAlertsCenter() {
             ${alert.lastChecked ? `<p class="gateway-note">Last checked ${esc(fmtTime(alert.lastChecked))}</p>` : ''}
             ${
               alert.likelyFault
-                ? `<p style="font-size:0.78rem; color:var(--accent-amber); font-weight:700; margin-top:4px;">Possible cause: ${esc(
+                ? `<p style="font-size:0.78rem; color:var(--accent-amber); font-weight:700; margin-top:4px;">${alert.type === 'GAME_DETECTED' ? 'Detected as' : 'Possible cause'}: ${esc(
                     alert.likelyFault
                   )}</p>`
                 : ''

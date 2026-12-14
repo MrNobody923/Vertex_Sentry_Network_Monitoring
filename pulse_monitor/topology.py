@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, cast
 
 from .config import utc_now, validate_ip, validate_port
@@ -858,6 +859,62 @@ class TopologyMixin:
         )
         return {"success": True, "added": added, "topology": topo}
 
+    def _probe_topology_node(self, node: dict) -> tuple[bool, float | None, str]:
+        """Live TCP and ICMP probe of one map node. Returns (reachable, latency_ms, method)."""
+        self = cast("Monitor", self)
+        if node["node_type"] == "cloud" and not node.get("ip"):
+            isp = self.probe_isp()
+            alive = any(probe["alive"] for probe in isp.get("probes", []) if probe.get("id") != "gateway")
+            return alive, isp.get("tier1LatencyMs"), "ISP WAN Check"
+        target_ip = node.get("ip")
+        if not target_ip:
+            return False, None, "No target address"
+        matched_dev = next((d for d in self.get_devices() if d["ip"] == target_ip), None)
+        target_port = int((matched_dev or {}).get("port") or node.get("port") or 80)
+        tcp_open, tcp_rst, tcp_ms = self._probe_tcp_socket(target_ip, target_port, 0.9)
+        icmp_ok, icmp_ms = self._probe_icmp(target_ip, timeout_ms=900)
+        reachable = tcp_open or tcp_rst or icmp_ok
+        latency_ms = icmp_ms if icmp_ok and icmp_ms is not None else tcp_ms if reachable else None
+        if icmp_ok:
+            method = "ICMP Echo Reply"
+        elif tcp_open or tcp_rst:
+            method = f"TCP/{target_port} {'accepted' if tcp_open else 'refused'}"
+        else:
+            method = f"ICMP and TCP/{target_port}"
+        return reachable, latency_ms, method
+
+    def ping_topology_all(self) -> dict:
+        """Probe every node on the map in parallel, so one click tests the whole network."""
+        self = cast("Monitor", self)
+        nodes = self.get_topology()["nodes"]
+        results: list[dict] = []
+
+        def probe(node: dict) -> dict:
+            reachable, latency_ms, method = self._probe_topology_node(node)
+            return {
+                "nodeId": node["id"],
+                "name": node["name"],
+                "ip": node.get("ip") or "",
+                "reachable": reachable,
+                "latencyMs": latency_ms,
+                "method": method,
+            }
+
+        with ThreadPoolExecutor(max_workers=min(8, max(1, len(nodes)))) as pool:
+            results = list(pool.map(probe, nodes))
+        down = [r for r in results if not r["reachable"]]
+        message = f"{len(results) - len(down)} of {len(results)} mapped devices responded."
+        if down:
+            message += " No response: " + ", ".join(r["name"] for r in down[:6]) + (" …" if len(down) > 6 else ".")
+        self._record_event(
+            "TOPOLOGY_PDU_PING",
+            "INFO" if not down else "WARNING",
+            f"Map ping sweep: {len(results) - len(down)}/{len(results)} responded",
+            message,
+            device_name="Network Map",
+        )
+        return {"success": True, "results": results, "message": message, "total": len(results), "failed": len(down)}
+
     def ping_topology_pdu(self, source_id: object, target_id: object) -> dict:
         """Probe the target from Pulse and return any path drawn on the saved map."""
         self = cast("Monitor", self)
@@ -905,30 +962,7 @@ class TopologyMixin:
             None,
         )
 
-        # Run live TCP/ICMP probe on target
-        reachable = False
-        latency_ms = None
-        method = "ISP WAN Check"
-        if dst_node["node_type"] == "cloud" and not dst_node.get("ip"):
-            isp = self.probe_isp()
-            reachable = any(probe["alive"] for probe in isp.get("probes", []) if probe.get("id") != "gateway")
-            latency_ms = isp.get("tier1LatencyMs")
-        elif dst_node.get("ip"):
-            target_ip = dst_node["ip"]
-            matched_dev = next((d for d in self.get_devices() if d["ip"] == target_ip), None)
-            target_port = int((matched_dev or {}).get("port") or dst_node.get("port") or 80)
-            tcp_open, tcp_rst, tcp_ms = self._probe_tcp_socket(target_ip, target_port, 0.9)
-            icmp_ok, icmp_ms = self._probe_icmp(target_ip, timeout_ms=900)
-            reachable = tcp_open or tcp_rst or icmp_ok
-            latency_ms = icmp_ms if icmp_ok and icmp_ms is not None else tcp_ms if reachable else None
-            if icmp_ok:
-                method = "ICMP Echo Reply"
-            elif tcp_open or tcp_rst:
-                method = f"TCP/{target_port} {'accepted' if tcp_open else 'refused'}"
-            else:
-                method = f"ICMP and TCP/{target_port}"
-        else:
-            method = "No target address"
+        reachable, latency_ms, method = self._probe_topology_node(dst_node)
 
         if reachable:
             timing = f" in {latency_ms:g} ms" if latency_ms is not None else ""

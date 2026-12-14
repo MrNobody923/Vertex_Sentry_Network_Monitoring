@@ -132,7 +132,7 @@ class DiscoveryMixin:
         os_mod = runtime_attr("os", os)
         subproc_mod = runtime_attr("subprocess", subprocess)
 
-        # Optional Docker / bridged container environment overrides
+        # Docker overrides.
         env_router_ip = str(os_mod.environ.get("PULSE_ROUTER_IP") or "").strip()
         if env_router_ip:
             try:
@@ -571,7 +571,6 @@ class DiscoveryMixin:
                 best_kind = "dynamic" if any(c[1] == "dynamic" for c in candidates) else candidates[0][1]
                 result.append((ip_s, next(iter(unique_macs)), best_kind))
                 continue
-            # Resolve cross-interface conflict by preferring same /24 interface + dynamic state
             ip_prefix = ".".join(ip_s.split(".")[:3])
             same_subnet = [c for c in candidates if c[2] and ".".join(c[2].split(".")[:3]) == ip_prefix]
             same_sub_macs = {c[0] for c in same_subnet}
@@ -747,7 +746,7 @@ class DiscoveryMixin:
             }
 
             if cand_ips and not is_mocked_subproc:
-                unknown_host_ips = [ip_c for ip_c in cand_ips if ip_c not in all_hosts][:24]
+                unknown_host_ips = self._pick_hostname_probe_targets(cand_ips, all_hosts)
                 if unknown_host_ips:
                     resolved_hosts = self._resolve_hostnames_bulk(unknown_host_ips, mac_by_ip)
                     if resolved_hosts:
@@ -783,6 +782,7 @@ class DiscoveryMixin:
                         self._save_cached_fingerprints(fp_updates)
                         all_fps.update(fp_updates)
 
+            alias_ips = self._secondary_ips_of_multi_homed_macs(discovered)
             for item in discovered:
                 resolved_vendor, label = self._build_device_label(
                     item["ip"],
@@ -796,6 +796,10 @@ class DiscoveryMixin:
                 item["suggestedName"] = label
                 if all_hosts.get(item["ip"]):
                     item["hostname"] = all_hosts[item["ip"]]
+                if item["ip"] in alias_ips:
+                    # Second address of a multi-homed device: the inventory keeps one stable row per MAC.
+                    item["alias"] = True
+                    continue
                 self._upsert_inventory(item, scan_id)
                 item["observedMac"] = observed_inventory_mac(item["mac"], item["ip"])
 
@@ -1206,6 +1210,12 @@ class DiscoveryMixin:
                     if entry[2] == "static"
                     or neighbor_states.get(entry[0], ("", ""))[1] in self._CONFIRMED_NEIGHBOR_STATES
                 ]
+            alias_ips = self._secondary_ips_of_multi_homed_macs(
+                [
+                    {"ip": e[0], "mac": str(e[1]).lower().replace("-", ":"), "arpType": e[2]}
+                    for e in merged_arp
+                ]
+            )
             for raw_ip, raw_mac, kind in merged_arp:
                 try:
                     ip = self._validate_ip(raw_ip)
@@ -1214,6 +1224,8 @@ class DiscoveryMixin:
                 except ValueError:
                     continue
                 if mac in {"ff:ff:ff:ff:ff:ff", "00:00:00:00:00:00"}:
+                    continue
+                if ip in alias_ips:
                     continue
                 if (
                     not addr.is_private
@@ -1517,6 +1529,76 @@ class DiscoveryMixin:
                 return name
         return ""
 
+    def _secondary_ips_of_multi_homed_macs(self, items: list[dict]) -> set[str]:
+        """IPs that are extra addresses of a MAC which answers ARP on several IPs (NVRs, servers, VMs).
+
+        The inventory holds one row per MAC, so without this the stored IP flips on every scan and each flip
+        is logged as "IP changed". The primary address is the one already stored if it still answers, else the
+        lowest address, so the choice is stable between scans.
+        """
+        self = cast("Monitor", self)
+        by_mac: dict[str, list[str]] = {}
+        for item in items:
+            if item.get("arpType") == "icmp" or not item.get("mac"):
+                continue
+            by_mac.setdefault(str(item["mac"]).lower(), []).append(item["ip"])
+        multi = {mac: ips for mac, ips in by_mac.items() if len(set(ips)) > 1}
+        if not multi:
+            return set()
+        try:
+            with self._connect() as db:
+                stored = {
+                    str(r["mac"]).lower(): r["ip"]
+                    for r in db.execute("SELECT mac, ip FROM discovered_devices").fetchall()
+                }
+        except Exception:
+            stored = {}
+        secondary: set[str] = set()
+        for mac, ips in multi.items():
+            unique = sorted(set(ips), key=lambda value: ipaddress.ip_address(value))
+            primary = stored.get(mac) if stored.get(mac) in unique else unique[0]
+            secondary.update(ip for ip in unique if ip != primary)
+        return secondary
+
+    HOSTNAME_PROBE_UNRESOLVED_BATCH = 24
+    HOSTNAME_PROBE_REFRESH_BATCH = 12
+
+    def _pick_hostname_probe_targets(self, cand_ips: list[str], known_hosts: dict[str, str]) -> list[str]:
+        """Choose which IPs to probe for a hostname this scan.
+
+        Unresolved hosts are tried least-recently-attempted first, so devices that never answer cannot
+        starve the rest of the LAN. A few already-named hosts are re-probed each scan (oldest first) so a
+        renamed PC does not keep its old name forever.
+        """
+        self = cast("Monitor", self)
+        tried: dict[str, float] = {}
+        try:
+            with self._connect() as db:
+                row = db.execute("SELECT value FROM monitor_metadata WHERE key='device_hostname_tried'").fetchone()
+            if row and row["value"]:
+                loaded = json.loads(row["value"])
+                if isinstance(loaded, dict):
+                    tried = {str(k): float(v) for k, v in loaded.items() if isinstance(v, (int, float))}
+        except Exception:
+            tried = {}
+        unresolved = sorted((ip for ip in cand_ips if ip not in known_hosts), key=lambda ip: tried.get(ip, 0.0))
+        named = sorted((ip for ip in cand_ips if ip in known_hosts), key=lambda ip: tried.get(ip, 0.0))
+        picked = unresolved[: self.HOSTNAME_PROBE_UNRESOLVED_BATCH] + named[: self.HOSTNAME_PROBE_REFRESH_BATCH]
+        if picked:
+            now = time.time()
+            live = set(cand_ips)
+            tried = {ip: ts for ip, ts in tried.items() if ip in live}
+            tried.update({ip: now for ip in picked})
+            try:
+                with self._connect() as db:
+                    db.execute(
+                        "INSERT OR REPLACE INTO monitor_metadata (key, value) VALUES ('device_hostname_tried', ?)",
+                        (json.dumps(tried),),
+                    )
+            except Exception:
+                pass
+        return picked
+
     def _get_cached_hostnames(self, mac_by_ip: dict[str, str] | None = None) -> dict[str, str]:
         self = cast("Monitor", self)
         try:
@@ -1597,8 +1679,7 @@ class DiscoveryMixin:
         )
         if not looks_windows_pc:
             return True
-        # Windows PCs that have NetBIOS/LLMNR disabled are rare; randomized mobile MACs & Apple/Android OUIs
-        # must NEVER inherit a Windows PC hostname solely from an unverified router reverse-DNS PTR record!
+        # Phones and Apple/Android hardware must not inherit a Windows PC name from an unverified router PTR.
         if cls._is_locally_administered_mac(clean_mac):
             return False
         vl = str(vendor or "").strip().lower()
@@ -1723,6 +1804,9 @@ class DiscoveryMixin:
 
         if raw_host:
             short_host = raw_host
+            if re.fullmatch(r"(?:android|iphone|ipad)(?:-\d{1,3})?", raw_host, re.IGNORECASE) and mac:
+                # Factory-default phone hostnames are shared by many devices; the MAC tail tells them apart.
+                short_host = f"{raw_host} · {mac.lower()[-5:]}"
             odm_module_vendors = (
                 "sichuan ai-link",
                 "foxconn",

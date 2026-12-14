@@ -156,6 +156,7 @@ for route in (
     "api/topology/import-monitored",
     "api/topology/link",
     "api/topology/node",
+    "api/topology/ping-all",
     "api/topology/pdu-ping",
 ):
     register(re.escape(route), ["post"])

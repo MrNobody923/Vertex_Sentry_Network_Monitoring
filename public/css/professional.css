@@ -346,7 +346,7 @@ body.wall-mode { --sidebar-width: 0px; }
   letter-spacing: 0.01em;
 }
 
-/* Alert category ("Mobile Game Opened", "No probe reply") is a label, not an address. */
+/* Alert category ("Game activity", "No probe reply") is a label, not an address. */
 .mono-chip.alert-cat-chip {
   font-family: var(--font-ui);
   font-size: 0.76rem;

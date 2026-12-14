@@ -339,7 +339,7 @@ class Monitor(
             if (
                 not force
                 and cur["ready"]
-                and (time.monotonic() - float(cur.get("lastSyncEpoch") or 0.0)) < 120.0
+                and (time.monotonic() - float(cur.get("lastSyncEpoch") or 0.0)) < 600.0
             ):
                 return cur
             self._update_boot_status(

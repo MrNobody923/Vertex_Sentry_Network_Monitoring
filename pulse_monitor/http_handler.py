@@ -565,6 +565,8 @@ class RequestHandler(View):
                 self._send_json(mon.auto_layout_topology())
             elif path == "/api/topology/clear":
                 self._send_json(mon.clear_topology())
+            elif path == "/api/topology/ping-all":
+                self._send_json(mon.ping_topology_all())
             elif path == "/api/topology/pdu-ping":
                 self._send_json(mon.ping_topology_pdu(body.get("sourceId"), body.get("targetId")))
             elif path.startswith("/api/gaming/"):

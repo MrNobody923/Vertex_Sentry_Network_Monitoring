@@ -152,10 +152,36 @@ async function runQuickTopologyPingSweep() {
     await sendTopologyPduPing(topoSelectedNodeId, topoSelectedNodeId);
     return;
   }
-  if (nodes.length >= 2) {
-    await sendTopologyPduPing(nodes[0].id, nodes[nodes.length - 1].id);
-  } else {
-    await sendTopologyPduPing(nodes[0].id, nodes[0].id);
+  await runTopologyPingSweep();
+}
+
+// Pings every mapped device at once and lights each one up with its own result.
+async function runTopologyPingSweep() {
+  const nodes = getTopologyData().nodes || [];
+  if (!nodes.length) return;
+  updateTopoModeBanner(`Pinging all ${nodes.length} mapped devices…`, '');
+  triggerTopoPduReadyWave();
+  try {
+    const res = await apiJson('/api/topology/ping-all', { method: 'POST', body: '{}' });
+    const byId = new Map(nodes.map(n => [n.id, n]));
+    (res.results || []).forEach((r, i) => {
+      const node = byId.get(r.nodeId);
+      if (!node) return;
+      setTimeout(() => {
+        const tone = r.reachable ? 'ok' : 'fail';
+        spawnTopoPingRipple(node.x, node.y, tone);
+        spawnTopoLockOn(node.x, node.y, tone);
+        const el = document.querySelector(`[data-topo-node-id="${CSS.escape(String(node.id))}"]`);
+        if (el && el.classList) {
+          const cls = r.reachable ? 'ping-hit-ok' : 'ping-hit-fail';
+          el.classList.add(cls);
+          setTimeout(() => el.classList.remove(cls), 1000);
+        }
+      }, i * 110);
+    });
+    updateTopoModeBanner(res.message, res.failed ? 'critical' : '');
+  } catch (err) {
+    updateTopoModeBanner(`Ping sweep error: ${err.message}`, 'critical');
   }
 }
 
@@ -1480,6 +1506,51 @@ function spawnTopoPingRipple(x, y, tone = '') {
   setTimeout(() => ring.remove(), 1000);
 }
 
+function spawnTopoTrail(stage, x, y, tone) {
+  const dot = document.createElement('div');
+  dot.className = `topo-ping-trail${tone ? ` ${tone}` : ''}`;
+  dot.style.left = `${x}px`;
+  dot.style.top = `${y}px`;
+  stage.appendChild(dot);
+  setTimeout(() => dot.remove(), 600);
+}
+
+// Moves the packet by hand so it can ease in and out and shed a trail of fading dots.
+function flyTopoPacket(pkt, from, to, ms) {
+  const stage = pkt.parentElement;
+  const tone = pkt.classList.contains('fail') ? 'fail' : pkt.classList.contains('reply') ? 'reply' : '';
+  return new Promise(resolve => {
+    const t0 = performance.now();
+    let lastTrail = 0;
+    const step = now => {
+      const k = Math.min(1, (now - t0) / ms);
+      const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+      const x = from.x + (to.x - from.x) * e;
+      const y = from.y + (to.y - from.y) * e;
+      pkt.style.left = `${x}px`;
+      pkt.style.top = `${y}px`;
+      if (stage && k < 1 && now - lastTrail > 30) {
+        lastTrail = now;
+        spawnTopoTrail(stage, x, y, tone);
+      }
+      if (k < 1) requestAnimationFrame(step);
+      else resolve();
+    };
+    requestAnimationFrame(step);
+  });
+}
+
+function spawnTopoLockOn(x, y, tone = '') {
+  const stage = document.getElementById('topoStage');
+  if (!stage) return;
+  const box = document.createElement('div');
+  box.className = `topo-lockon${tone ? ` ${tone}` : ''}`;
+  box.style.left = `${x}px`;
+  box.style.top = `${y}px`;
+  stage.appendChild(box);
+  setTimeout(() => box.remove(), 1500);
+}
+
 function findTopoLinkLineBetween(aId, bId) {
   const topo = getTopologyData();
   const link = (topo.links || []).find(
@@ -1555,10 +1626,7 @@ async function animateTopologyPduPing(sourceId, targetId, res) {
     pkt.style.top = `${startY}px`;
     stage.appendChild(pkt);
     spawnTopoPingRipple(target.x, target.y, '');
-    await sleepTopoMs(30);
-    pkt.style.left = `${target.x}px`;
-    pkt.style.top = `${target.y}px`;
-    await sleepTopoMs(390);
+    await flyTopoPacket(pkt, { x: startX, y: startY }, target, 420);
   } else {
     // Multi-node hop-by-hop packet glide along the topology cables
     pkt.style.left = `${rawPath[0].x}px`;
@@ -1572,9 +1640,7 @@ async function animateTopologyPduPing(sourceId, targetId, res) {
       const curr = rawPath[i];
       const linkLine = findTopoLinkLineBetween(prev.id, curr.id);
       if (linkLine) linkLine.classList.add('ping-active-hop');
-      pkt.style.left = `${curr.x}px`;
-      pkt.style.top = `${curr.y}px`;
-      await sleepTopoMs(390);
+      await flyTopoPacket(pkt, prev, curr, 460);
       if (linkLine) {
         linkLine.classList.remove('ping-active-hop');
         linkLine.classList.add(reachable ? 'ping-ok-hop' : 'ping-fail-hop');
@@ -1595,15 +1661,13 @@ async function animateTopologyPduPing(sourceId, targetId, res) {
     setTimeout(() => dstEl.classList.remove(hitCls), 900);
   }
   spawnTopoPingRipple(target.x, target.y, reachable ? 'ok' : 'fail');
+  spawnTopoLockOn(target.x, target.y, reachable ? 'ok' : 'fail');
 
   if (reachable && rawPath.length >= 2) {
     pkt.className = 'topo-pdu-packet reply';
     pkt.textContent = `↩ ${latencyLabel}`;
     for (let i = rawPath.length - 2; i >= 0; i--) {
-      const curr = rawPath[i];
-      pkt.style.left = `${curr.x}px`;
-      pkt.style.top = `${curr.y}px`;
-      await sleepTopoMs(320);
+      await flyTopoPacket(pkt, rawPath[i + 1], rawPath[i], 340);
     }
     spawnTopoPingRipple(rawPath[0].x, rawPath[0].y, 'ok');
     pkt.className = 'topo-pdu-packet ok';

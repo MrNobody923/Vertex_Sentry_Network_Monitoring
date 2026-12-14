@@ -81,6 +81,31 @@ class TopologyDashboardTests(MonitorTestCase):
             self.assertEqual(cleared["topology"]["summary"]["totalNodes"], 0)
             self.assertEqual(cleared["topology"]["summary"]["totalLinks"], 0)
 
+    def test_ping_sweep_probes_every_mapped_device(self) -> None:
+        alive = {"192.168.10.1", "192.168.10.2"}
+        with (
+            patch.object(
+                self.monitor,
+                "_probe_tcp_socket",
+                side_effect=lambda ip, port, timeout=0.65: (ip in alive, False, 2.0 if ip in alive else None),
+            ),
+            patch.object(
+                self.monitor,
+                "_probe_icmp",
+                side_effect=lambda ip, timeout_ms=800: (ip in alive, 1.5 if ip in alive else None),
+            ),
+        ):
+            for name, ip in (("Core", "192.168.10.1"), ("Switch", "192.168.10.2"), ("Dead AP", "192.168.10.9")):
+                self.monitor.add_topology_node({"name": name, "ip": ip, "nodeType": "router"})
+            sweep = self.monitor.ping_topology_all()
+
+        self.assertEqual(sweep["total"], 3)
+        self.assertEqual(sweep["failed"], 1)
+        by_name = {r["name"]: r for r in sweep["results"]}
+        self.assertTrue(by_name["Core"]["reachable"])
+        self.assertFalse(by_name["Dead AP"]["reachable"])
+        self.assertIn("Dead AP", sweep["message"])
+
     def test_overview_and_lan_asset_cards_and_list_view_render(self):
         import server as server_module
 

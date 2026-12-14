@@ -1,0 +1,245 @@
+/* Vertex Sentry: HUD layer.
+ * Loaded last. Adds the sci-fi look on top of the clean base: corner brackets, neon edges,
+ * glowing readouts and a faint grid. Colours and layout are unchanged. */
+
+:root {
+  --hud-cyan: 34, 211, 238;
+  --hud-violet: 129, 140, 248;
+}
+
+/* Grid: the existing body::before layer, in green, drifting with a transform only.
+ * The element is one cell taller than the screen and slides by exactly one cell, so the loop is
+ * seamless. Only the compositor moves it: no layout, no repaint. */
+body::before {
+  --hud-green: 52, 211, 153;
+  inset: -44px 0 0 0;
+  background-image:
+    linear-gradient(rgba(var(--hud-green), 0.14) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(var(--hud-green), 0.14) 1px, transparent 1px);
+  background-size: 44px 44px;
+  will-change: transform;
+  animation: hudGridDrift 6s linear infinite;
+}
+
+[data-theme="light"] body::before {
+  background-image:
+    linear-gradient(rgba(5, 150, 105, 0.09) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(5, 150, 105, 0.09) 1px, transparent 1px);
+}
+
+@keyframes hudGridDrift {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(0, 44px, 0); }
+}
+
+/* Green glow behind the grid. It breathes by fading its opacity, which the GPU does on its own. */
+body::after {
+  background:
+    radial-gradient(900px 560px at 15% -5%, rgba(52, 211, 153, 0.2), transparent 65%),
+    radial-gradient(800px 520px at 95% 105%, rgba(16, 185, 129, 0.16), transparent 62%),
+    radial-gradient(520px 360px at 50% 55%, rgba(52, 211, 153, 0.07), transparent 70%);
+  will-change: opacity;
+  animation: hudGlowPulse 5s ease-in-out infinite;
+}
+
+[data-theme="light"] body::after {
+  background:
+    radial-gradient(900px 560px at 15% -5%, rgba(16, 185, 129, 0.12), transparent 65%),
+    radial-gradient(800px 520px at 95% 105%, rgba(5, 150, 105, 0.1), transparent 62%);
+}
+
+@keyframes hudGlowPulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+/* panels: corner brackets and a lit edge */
+html:not([data-theme="light"]) .glass-card,
+html:not([data-theme="light"]) .overview-headline-card {
+  --hud-c: rgba(var(--hud-cyan), 0.6);
+  border-color: rgba(var(--hud-cyan), 0.16);
+  background:
+    linear-gradient(var(--hud-c), var(--hud-c)) left 8px top 8px / 12px 1.5px no-repeat,
+    linear-gradient(var(--hud-c), var(--hud-c)) left 8px top 8px / 1.5px 12px no-repeat,
+    linear-gradient(var(--hud-c), var(--hud-c)) right 8px top 8px / 12px 1.5px no-repeat,
+    linear-gradient(var(--hud-c), var(--hud-c)) right 8px top 8px / 1.5px 12px no-repeat,
+    linear-gradient(var(--hud-c), var(--hud-c)) left 8px bottom 8px / 12px 1.5px no-repeat,
+    linear-gradient(var(--hud-c), var(--hud-c)) left 8px bottom 8px / 1.5px 12px no-repeat,
+    linear-gradient(var(--hud-c), var(--hud-c)) right 8px bottom 8px / 12px 1.5px no-repeat,
+    linear-gradient(var(--hud-c), var(--hud-c)) right 8px bottom 8px / 1.5px 12px no-repeat,
+    linear-gradient(180deg, rgba(var(--hud-cyan), 0.05), transparent 160px),
+    var(--bg-card);
+  box-shadow: var(--shadow-card), 0 0 24px rgba(var(--hud-cyan), 0.05);
+}
+
+html:not([data-theme="light"]) .kpi-card,
+html:not([data-theme="light"]) .lan-stat-card,
+html:not([data-theme="light"]) .kuma-stat-box {
+  border-color: rgba(var(--hud-cyan), 0.14);
+  box-shadow: inset 2px 0 0 rgba(var(--hud-cyan), 0.55), var(--shadow-card);
+}
+
+html:not([data-theme="light"]) .kpi-card:hover,
+html:not([data-theme="light"]) .lan-stat-card:hover,
+html:not([data-theme="light"]) .kuma-stat-box:hover {
+  border-color: rgba(var(--hud-cyan), 0.4);
+  box-shadow: inset 2px 0 0 rgb(var(--hud-cyan)), 0 0 18px rgba(var(--hud-cyan), 0.18);
+}
+
+/* card titles get a small lit marker */
+html:not([data-theme="light"]) .card-title-group h2::before {
+  content: "";
+  display: inline-block;
+  width: 3px;
+  height: 0.95em;
+  margin-right: 9px;
+  vertical-align: -0.1em;
+  border-radius: 2px;
+  background: rgb(var(--hud-cyan));
+  box-shadow: 0 0 8px rgba(var(--hud-cyan), 0.9);
+}
+
+/* readouts glow */
+html:not([data-theme="light"]) .kpi-value,
+html:not([data-theme="light"]) .kuma-stat-value,
+html:not([data-theme="light"]) .daily-kpi-value {
+  text-shadow: 0 0 14px rgba(var(--hud-cyan), 0.35);
+}
+
+/* sidebar */
+html:not([data-theme="light"]) .side {
+  border-right: 1px solid rgba(var(--hud-cyan), 0.14);
+  box-shadow: 1px 0 24px rgba(var(--hud-cyan), 0.05);
+}
+
+html:not([data-theme="light"]) .side .nav a.active {
+  background: linear-gradient(90deg, rgba(var(--hud-cyan), 0.16), rgba(var(--hud-cyan), 0.02));
+  box-shadow: inset 0 0 0 1px rgba(var(--hud-cyan), 0.22);
+}
+
+html:not([data-theme="light"]) .side .nav a.active::before {
+  background: rgb(var(--hud-cyan));
+  box-shadow: 0 0 10px rgba(var(--hud-cyan), 0.95);
+}
+
+html:not([data-theme="light"]) .side .nav a:hover {
+  box-shadow: inset 0 0 0 1px rgba(var(--hud-cyan), 0.12);
+}
+
+/* buttons */
+html:not([data-theme="light"]) .btn-primary,
+html:not([data-theme="light"]) button.primary {
+  box-shadow: 0 0 0 1px rgba(var(--hud-cyan), 0.5), 0 0 14px rgba(var(--hud-cyan), 0.25);
+}
+
+html:not([data-theme="light"]) .btn-primary:hover,
+html:not([data-theme="light"]) button.primary:hover {
+  box-shadow: 0 0 0 1px rgb(var(--hud-cyan)), 0 0 22px rgba(var(--hud-cyan), 0.45);
+}
+
+/* focus ring */
+:focus-visible {
+  outline: 2px solid rgba(var(--hud-cyan), 0.85);
+  outline-offset: 2px;
+  box-shadow: 0 0 12px rgba(var(--hud-cyan), 0.45);
+}
+
+/* status dots */
+.pulse-chip .dot,
+.status-dot {
+  box-shadow: 0 0 8px currentColor;
+}
+
+/* scrollbars and selection */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--hud-cyan), 0.35) transparent;
+}
+
+::selection {
+  background: rgba(var(--hud-cyan), 0.3);
+}
+
+/* ping & uptime: glowing heartbeat bars */
+.kuma-bars {
+  position: relative;
+  overflow: hidden;
+}
+
+html:not([data-theme="light"]) .kuma-bar.online {
+  background: linear-gradient(180deg, #5eead4, #10b981);
+  box-shadow: 0 0 6px rgba(52, 211, 153, 0.55);
+}
+
+html:not([data-theme="light"]) .kuma-bar.warning {
+  box-shadow: 0 0 7px rgba(251, 191, 36, 0.6);
+}
+
+html:not([data-theme="light"]) .kuma-bar.offline {
+  box-shadow: 0 0 8px rgba(251, 113, 133, 0.7);
+}
+
+/* newest reading breathes */
+.kuma-bars .kuma-bar:last-child {
+  animation: hudBeat 1.6s ease-in-out infinite;
+}
+
+@keyframes hudBeat {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.45); }
+}
+
+/* while probes run: a scan beam crosses the strips and the button shows progress */
+#pingGraphSection:has(#btnPingInternetNow:disabled) .kuma-bars::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 18%;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, rgba(var(--hud-cyan), 0.75), transparent);
+  filter: blur(1px);
+  animation: hudScan 0.9s linear infinite;
+}
+
+#pingGraphSection:has(#btnPingInternetNow:disabled) .chart-container-box {
+  border-color: rgba(var(--hud-cyan), 0.5);
+  box-shadow: 0 0 18px rgba(var(--hud-cyan), 0.18);
+}
+
+#btnPingInternetNow:disabled {
+  opacity: 1;
+  font-family: var(--font-code);
+  letter-spacing: 0.04em;
+  background: linear-gradient(100deg, #0e7490 25%, #22d3ee 50%, #0e7490 75%) 0 0 / 250% 100%;
+  animation: hudButtonSweep 1.1s linear infinite;
+}
+
+@keyframes hudScan {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(560%); }
+}
+
+@keyframes hudButtonSweep {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+/* light theme keeps it subtle */
+[data-theme="light"] .glass-card,
+[data-theme="light"] .overview-headline-card {
+  border-top: 2px solid rgba(8, 145, 178, 0.55);
+}
+
+[data-theme="light"] .side .nav a.active::before {
+  box-shadow: 0 0 8px rgba(8, 145, 178, 0.5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body::before,
+  body::after,
+  .kuma-bars .kuma-bar:last-child,
+  .kuma-bars::after,
+  #btnPingInternetNow:disabled { animation: none !important; }
+}

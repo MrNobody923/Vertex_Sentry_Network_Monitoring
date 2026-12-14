@@ -101,6 +101,37 @@ class InventoryTests(MonitorTestCase):
         self.assertEqual(inventory[0]["mac"], "aa:bb:cc:dd:ee:ff")
         self.assertEqual(events[0]["eventType"], "IP_CHANGED")
 
+    def test_multi_homed_mac_keeps_one_stable_primary_ip(self):
+        items = [
+            {"ip": "192.168.1.200", "mac": "aa:bb:cc:dd:ee:01", "arpType": "dynamic"},
+            {"ip": "192.168.0.253", "mac": "aa:bb:cc:dd:ee:01", "arpType": "dynamic"},
+            {"ip": "192.168.0.9", "mac": "aa:bb:cc:dd:ee:02", "arpType": "dynamic"},
+        ]
+        # Nothing stored yet: the lowest address becomes primary.
+        self.assertEqual(self.monitor._secondary_ips_of_multi_homed_macs(items), {"192.168.1.200"})
+        # Once a primary is stored and still answers, it stays primary even if it is not the lowest.
+        stored = self.discovered_device("192.168.1.200")
+        stored["mac"] = "aa:bb:cc:dd:ee:01"
+        self.monitor._upsert_inventory(stored)
+        self.assertEqual(self.monitor._secondary_ips_of_multi_homed_macs(items), {"192.168.0.253"})
+
+    def test_default_phone_hostnames_are_made_unique_by_mac_tail(self):
+        _, first = self.monitor._build_device_label(
+            "192.168.2.99", "fa:aa:81:83:93:ec", "Wi-Fi Client (Private MAC)", "device", hostname="Android-4"
+        )
+        _, second = self.monitor._build_device_label(
+            "192.168.3.153", "d6:5f:87:de:6c:75", "Wi-Fi Client (Private MAC)", "device", hostname="Android-4"
+        )
+        self.assertNotEqual(first, second)
+        self.assertIn("93:ec", first)
+
+    def test_hostname_probe_rotates_through_unresolved_hosts(self):
+        ips = [f"192.168.2.{n}" for n in range(1, 61)]
+        first = self.monitor._pick_hostname_probe_targets(ips, {})
+        second = self.monitor._pick_hostname_probe_targets(ips, {})
+        self.assertEqual(len(first), 24)
+        self.assertFalse(set(first) & set(second))
+
     def test_authorization_persists(self):
         self.monitor._upsert_inventory(self.discovered_device())
         self.assertTrue(self.monitor.authorize_device("AA-BB-CC-DD-EE-FF"))

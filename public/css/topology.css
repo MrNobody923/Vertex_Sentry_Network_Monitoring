@@ -273,22 +273,34 @@
   }
 }
 
+.topo-link-line.ping-active-hop,
+.topo-link-line.ping-ok-hop,
+.topo-link-line.ping-fail-hop {
+  stroke-width: 3.2 !important;
+  stroke-dasharray: 3 9;
+  stroke-linecap: round;
+  animation: topoPingStream 0.45s linear infinite;
+}
+
 .topo-link-line.ping-active-hop {
-  stroke: #00bceb !important;
-  stroke-width: 4.2 !important;
-  filter: drop-shadow(0 0 6px rgba(0, 188, 235, 0.65));
+  stroke: #22d3ee !important;
+  filter: drop-shadow(0 0 3px #22d3ee) drop-shadow(0 0 9px rgba(34, 211, 238, 0.75));
 }
 
 .topo-link-line.ping-ok-hop {
-  stroke: #10b981 !important;
-  stroke-width: 4 !important;
-  filter: drop-shadow(0 0 6px rgba(16, 185, 129, 0.6));
+  stroke: #34d399 !important;
+  filter: drop-shadow(0 0 3px #34d399) drop-shadow(0 0 9px rgba(52, 211, 153, 0.7));
 }
 
 .topo-link-line.ping-fail-hop {
-  stroke: #f43f5e !important;
-  stroke-width: 4 !important;
-  filter: drop-shadow(0 0 6px rgba(244, 63, 94, 0.6));
+  stroke: #fb7185 !important;
+  filter: drop-shadow(0 0 3px #fb7185) drop-shadow(0 0 9px rgba(251, 113, 133, 0.7));
+}
+
+@keyframes topoPingStream {
+  to {
+    stroke-dashoffset: -12;
+  }
 }
 
 .topo-rubberband-line {
@@ -613,79 +625,244 @@
   margin-top: 1px;
 }
 
-/* Animated Ping Envelope & Radar Sonar Rings */
+/* Ping packet: glass readout with a glowing core */
 .topo-pdu-packet {
+  --ping-rgb: 34, 211, 238;
   position: absolute;
   transform: translate(-50%, -50%);
-  min-width: 54px;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 999px;
-  background: linear-gradient(135deg, #0284c7, #00bceb);
-  border: 1.5px solid #ffffff;
-  color: #ffffff;
+  min-width: 62px;
+  height: 24px;
+  padding: 0 10px 0 22px;
+  border-radius: 6px;
+  background: rgba(6, 18, 30, 0.88);
+  border: 1px solid rgba(var(--ping-rgb), 0.85);
+  color: rgb(var(--ping-rgb));
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
   font-family: 'JetBrains Mono', monospace;
-  font-size: 0.65rem;
-  font-weight: 800;
-  letter-spacing: 0.03em;
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
   white-space: nowrap;
-  box-shadow: 0 4px 14px rgba(2, 132, 199, 0.48), 0 0 0 3px rgba(0, 188, 235, 0.22);
+  box-shadow: 0 0 12px rgba(var(--ping-rgb), 0.55), inset 0 0 8px rgba(var(--ping-rgb), 0.2);
+  backdrop-filter: blur(3px);
   pointer-events: none;
   z-index: 26;
-  transition: left 0.38s cubic-bezier(0.22, 1, 0.36, 1), top 0.38s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.22s ease, opacity 0.22s ease, background 0.2s ease;
+  transition: opacity 0.22s ease, color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-.topo-pdu-packet.reply {
-  background: linear-gradient(135deg, #059669, #14b8a6);
-  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.45), 0 0 0 3px rgba(20, 184, 166, 0.22);
+.topo-pdu-packet::before {
+  content: "";
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  margin-top: -3.5px;
+  border-radius: 50%;
+  background: rgb(var(--ping-rgb));
+  box-shadow: 0 0 6px 2px rgba(var(--ping-rgb), 0.9);
+  animation: topoPingCore 0.5s ease-in-out infinite alternate;
+}
+
+.topo-pdu-packet::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(100deg, transparent 30%, rgba(var(--ping-rgb), 0.28) 50%, transparent 70%);
+  background-size: 200% 100%;
+  animation: topoPingScan 0.9s linear infinite;
+}
+
+.topo-pdu-packet.reply,
+.topo-pdu-packet.ok {
+  --ping-rgb: 52, 211, 153;
 }
 
 .topo-pdu-packet.fail {
-  background: linear-gradient(135deg, #e11d48, #f43f5e);
-  box-shadow: 0 4px 14px rgba(244, 63, 94, 0.5), 0 0 0 3px rgba(244, 63, 94, 0.24);
+  --ping-rgb: 251, 113, 133;
 }
 
-.topo-pdu-packet.ok {
-  background: linear-gradient(135deg, #059669, #10b981);
-  box-shadow: 0 4px 14px rgba(16, 185, 129, 0.48), 0 0 0 3px rgba(16, 185, 129, 0.24);
+@keyframes topoPingCore {
+  from {
+    transform: scale(0.7);
+    opacity: 0.7;
+  }
+  to {
+    transform: scale(1.15);
+    opacity: 1;
+  }
+}
+
+@keyframes topoPingScan {
+  from {
+    background-position: 160% 0;
+  }
+  to {
+    background-position: -60% 0;
+  }
 }
 
 .topo-ping-ripple {
+  --ping-rgb: 34, 211, 238;
   position: absolute;
   left: 0;
   top: 0;
-  width: 44px;
-  height: 44px;
-  border-radius: 999px;
-  border: 2.2px solid #049fd9;
-  transform: translate(-50%, -50%) scale(0.45);
-  opacity: 0.9;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 1.5px solid rgb(var(--ping-rgb));
+  box-shadow: 0 0 10px rgba(var(--ping-rgb), 0.7), inset 0 0 10px rgba(var(--ping-rgb), 0.35);
+  transform: translate(-50%, -50%) scale(0.4);
+  opacity: 0.95;
   pointer-events: none;
   z-index: 20;
-  animation: topoPingSonarRipple 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: topoPingRing 0.9s cubic-bezier(0.2, 0.8, 0.3, 1) forwards;
+}
+
+/* second, delayed ring */
+.topo-ping-ripple::before {
+  content: "";
+  position: absolute;
+  inset: -1.5px;
+  border-radius: 50%;
+  border: 1px solid rgba(var(--ping-rgb), 0.7);
+  animation: topoPingRingTrail 0.9s cubic-bezier(0.2, 0.8, 0.3, 1) 0.14s forwards;
+  opacity: 0;
+}
+
+/* rotating dashed scanner */
+.topo-ping-ripple::after {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  border: 1px dashed rgba(var(--ping-rgb), 0.8);
+  animation: topoPingSpin 0.9s linear forwards;
 }
 
 .topo-ping-ripple.ok {
-  border-color: #10b981;
+  --ping-rgb: 52, 211, 153;
 }
 
 .topo-ping-ripple.fail {
-  border-color: #f43f5e;
+  --ping-rgb: 251, 113, 133;
 }
 
-@keyframes topoPingSonarRipple {
+@keyframes topoPingRing {
   0% {
-    transform: translate(-50%, -50%) scale(0.5);
-    opacity: 0.92;
+    transform: translate(-50%, -50%) scale(0.4);
+    opacity: 0.95;
   }
   100% {
-    transform: translate(-50%, -50%) scale(3.4);
+    transform: translate(-50%, -50%) scale(3.2);
     opacity: 0;
+  }
+}
+
+@keyframes topoPingRingTrail {
+  0% {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+  100% {
+    transform: scale(1.5);
+    opacity: 0;
+  }
+}
+
+@keyframes topoPingSpin {
+  to {
+    transform: rotate(240deg);
+    opacity: 0;
+  }
+}
+
+/* comet trail shed by the packet */
+.topo-ping-trail {
+  --ping-rgb: 34, 211, 238;
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: rgb(var(--ping-rgb));
+  box-shadow: 0 0 8px 2px rgba(var(--ping-rgb), 0.8);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 24;
+  animation: topoPingTrail 0.55s ease-out forwards;
+}
+
+.topo-ping-trail.reply {
+  --ping-rgb: 52, 211, 153;
+}
+
+.topo-ping-trail.fail {
+  --ping-rgb: 251, 113, 133;
+}
+
+@keyframes topoPingTrail {
+  from {
+    opacity: 0.85;
+    transform: translate(-50%, -50%) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.2);
+  }
+}
+
+/* lock-on reticle: four corner brackets close in on the target */
+.topo-lockon {
+  --ping-rgb: 34, 211, 238;
+  --c: rgb(var(--ping-rgb));
+  position: absolute;
+  width: 132px;
+  height: 112px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 25;
+  filter: drop-shadow(0 0 5px rgba(var(--ping-rgb), 0.85));
+  background:
+    linear-gradient(var(--c), var(--c)) left top / 16px 2px no-repeat,
+    linear-gradient(var(--c), var(--c)) left top / 2px 16px no-repeat,
+    linear-gradient(var(--c), var(--c)) right top / 16px 2px no-repeat,
+    linear-gradient(var(--c), var(--c)) right top / 2px 16px no-repeat,
+    linear-gradient(var(--c), var(--c)) left bottom / 16px 2px no-repeat,
+    linear-gradient(var(--c), var(--c)) left bottom / 2px 16px no-repeat,
+    linear-gradient(var(--c), var(--c)) right bottom / 16px 2px no-repeat,
+    linear-gradient(var(--c), var(--c)) right bottom / 2px 16px no-repeat;
+  animation: topoLockOn 1.4s cubic-bezier(0.2, 0.8, 0.3, 1) forwards;
+}
+
+.topo-lockon.ok {
+  --ping-rgb: 52, 211, 153;
+}
+
+.topo-lockon.fail {
+  --ping-rgb: 251, 113, 133;
+}
+
+@keyframes topoLockOn {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(2.3) rotate(90deg);
+  }
+  30% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1) rotate(0deg);
+  }
+  45% {
+    transform: translate(-50%, -50%) scale(1.06);
+  }
+  60% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.94);
   }
 }
 
@@ -713,7 +890,17 @@
   .topo-node.state-online .topo-node-icon svg,
   .topo-led-up,
   .topo-led-warn,
-  .topo-broken-badge {
+  .topo-broken-badge,
+  .topo-pdu-packet::before,
+  .topo-pdu-packet::after,
+  .topo-ping-ripple,
+  .topo-ping-ripple::before,
+  .topo-ping-ripple::after,
+  .topo-ping-trail,
+  .topo-lockon,
+  .topo-link-line.ping-active-hop,
+  .topo-link-line.ping-ok-hop,
+  .topo-link-line.ping-fail-hop {
     animation: none !important;
   }
 }

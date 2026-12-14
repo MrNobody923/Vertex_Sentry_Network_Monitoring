@@ -1174,8 +1174,7 @@ class GameDetectorMixin:
                 except ValueError:
                     pass
 
-            # Session continuity for Facebook App/Website: seamlessly resume a recently ended
-            # (non-dismissed, non-blocked) session within 15 minutes instead of churning new rows.
+            # Resume a session that ended in the last 15 minutes instead of adding a new row.
             if (
                 existing_row is None
                 and game["id"] in FACEBOOK_IDS
@@ -1397,9 +1396,13 @@ class GameDetectorMixin:
                     "likelyFault": f"{game['name']} {evidence} ({method})",
                     "rootCause": f"Observed {indicator} on {ctx['deviceName']} ({ctx['deviceType']}).",
                     "remediation": [
-                        f"Connected access point / router: {ctx['connectedTo']}",
-                        f"Zone: {ctx['zoneLabel']}",
-                        "Informational notification for the observed activity.",
+                        line
+                        for line in (
+                            f"Connected access point / router: {ctx['connectedTo']}" if ctx["connectedTo"] else "",
+                            f"Zone: {ctx['zoneLabel']}" if ctx["zoneLabel"] else "",
+                            "Informational notification for the observed activity.",
+                        )
+                        if line
                     ],
                 }
             )
@@ -3051,7 +3054,6 @@ class GameDetectorMixin:
                     (ip, game_id),
                 )
 
-        # Clear matching active game alerts
         with self.lock:
             for k in list(self.active_alerts.keys()):
                 if not k.startswith("game-"):

@@ -26,9 +26,8 @@ FACEBOOK_APP_ID = "facebook_app"
 FACEBOOK_WEB_ID = "facebook_web"
 FACEBOOK_IDS = frozenset({FACEBOOK_APP_ID, FACEBOOK_WEB_ID})
 
-# Hostnames strictly belonging to Messenger (Web, Desktop, Mobile Orca) or Instagram.
-# Note: `chat-e2ee-mini.facebook.com` and `edge-mqtt.facebook.com` are intentionally NOT
-# here because the Facebook Mobile App itself queries them on launch for inbox badges.
+# Messenger and Instagram hosts. chat-e2ee-mini and edge-mqtt are left out on purpose: the Facebook app
+# also queries them on launch.
 MESSENGER_SIGNAL_DOMAINS: tuple[str, ...] = (
     "messenger.com",
     "messenger.facebook.com",
@@ -59,8 +58,7 @@ SHARED_META_SSO_DOMAINS: frozenset[str] = frozenset(
     }
 )
 
-# First-party Facebook Mobile App domains that trigger `facebook_app` immediately on 1st hit
-# (unless Messenger Orca / Instagram was seen within the short 15s SSO window).
+# Facebook app hosts. One hit confirms the app, unless Messenger or Instagram was seen in the last 15 s.
 DIRECT_FACEBOOK_APP_DOMAINS: frozenset[str] = frozenset(
     {
         "lookaside.facebook.com",
@@ -78,9 +76,8 @@ DIRECT_FACEBOOK_APP_DOMAINS: frozenset[str] = frozenset(
     }
 )
 
-# Shared 3rd-party SDK / iOS Graph domains (`graph.facebook.com`, `api.facebook.com`).
-# Require 1 corroborating Facebook media/C10R domain within 15s so Shopee/Viber SDKs don't false-positive,
-# while iOS Facebook App (`graph.facebook.com` + `scontent.*.fbcdn.net` / `star.fallback.c10r.facebook.com`) detects in <0.5s.
+# Shared SDK and Graph hosts. They need one Facebook media host within 15 s, so Shopee or Viber SDK calls
+# do not count, while the iOS app is still detected in under 0.5 s.
 SDK_CORROBORATED_APP_DOMAINS: frozenset[str] = frozenset(
     {
         "graph.facebook.com",
@@ -90,8 +87,7 @@ SDK_CORROBORATED_APP_DOMAINS: frozenset[str] = frozenset(
     }
 )
 
-# Explicit Facebook Website domains that trigger `facebook_web` immediately on 1st hit
-# (unless Messenger Web / Instagram was seen within the short 25s SSO window).
+# Facebook website hosts. One hit confirms the site, unless Messenger Web or Instagram was seen in the last 25 s.
 DIRECT_FACEBOOK_WEB_DOMAINS: frozenset[str] = frozenset(
     {
         "web.facebook.com",
@@ -122,8 +118,8 @@ DIRECT_FACEBOOK_WEB_DOMAINS: frozenset[str] = frozenset(
     }
 )
 
-# Root domains shared with 3rd-party website pixels (`www.facebook.com/tr`) and Messenger SSO.
-# Trigger `facebook_web` as soon as 1 regional `scontent`/`video` media shard loads (excluding `static.xx.fbcdn.net` & `rupload`).
+# Root domains also used by website pixels and Messenger SSO. They need one regional scontent or video shard
+# (not static.xx.fbcdn.net or rupload).
 PIXEL_CORROBORATED_WEB_DOMAINS: frozenset[str] = frozenset(
     {
         "facebook.com",
@@ -264,8 +260,7 @@ class FacebookActivityDetector:
     _retract_web_for_app: set[str] = set()
     _messenger_lock = threading.Lock()
 
-    # Short 25s Messenger SSO suppression window (paired with 20s Messenger DNS TTL)
-    # so Messenger SSO pings are suppressed without blinding the device if the user opens Facebook!
+    # Messenger SSO is ignored for 25 s (its DNS TTL is 20 s), so a user who opens Facebook is still seen.
     LIVE_MESSENGER_WINDOW_SEC = 25.0
 
     @staticmethod
@@ -418,7 +413,7 @@ class FacebookActivityDetector:
             return matched_sig, dom
         now = time.monotonic() if observed_at is None else observed_at
 
-        # 1. Messenger Web / Desktop / Orca or Instagram signal -> set short 25s SSO shield
+        # Messenger or Instagram signal: start the 25 s SSO shield.
         if cls.is_messenger_domain(dom):
             with cls._messenger_lock:
                 cls._messenger_client_seen[ip_s] = now
@@ -426,8 +421,7 @@ class FacebookActivityDetector:
                 cls._pending_web_domain.pop(ip_s, None)
             return None, dom
 
-        # 2. Regional Facebook media shard (`scontent.<pop>.fna.fbcdn.net` / `video` / iOS `star.c10r`)
-        #    Promotes pending `www.facebook.com` or `graph.facebook.com` immediately (< 0.2s) when Messenger is NOT active!
+        # A regional media shard (scontent, video, iOS star.c10r) promotes a pending www or graph lookup at once, unless Messenger is active.
         if cls.is_feed_asset_domain(dom):
             promoted_sig: dict[str, Any] | None = None
             promoted_dom = dom
@@ -440,8 +434,7 @@ class FacebookActivityDetector:
                 pend_app = cls._pending_app_domain.pop(ip_s, None)
                 pend_web = cls._pending_web_domain.pop(ip_s, None) if not is_ios_c10r else None
                 web_at = cls._confirmed_web_seen.get(ip_s)
-                # If a browser `Facebook Website` session is already active on this IP, generic `graph.facebook.com`
-                # + `scontent` is browser Graph API traffic — renew `_confirmed_web_seen` instead of duplicating as App!
+                # A browser Facebook Website session on this IP means graph plus scontent is page traffic: renew it, do not add an App session.
                 if (
                     pend_app is not None
                     and not is_ios_c10r
@@ -470,8 +463,7 @@ class FacebookActivityDetector:
         if matched_sig is None or matched_sig.get("id") not in FACEBOOK_IDS:
             return matched_sig, dom
 
-        # 3. `gateway.facebook.com` and `upload.facebook.com` are shared across Messenger Web/Mobile & Instagram —
-        #    never trigger standalone without an active Facebook session!
+        # gateway and upload are shared by Messenger and Instagram: never trigger on their own without a Facebook session.
         if dom in {"gateway.facebook.com", "upload.facebook.com"}:
             with cls._messenger_lock:
                 web_at = cls._confirmed_web_seen.get(ip_s)
@@ -480,9 +472,8 @@ class FacebookActivityDetector:
                     return matched_sig, dom
             return None, dom
 
-        # 4. Direct first-party Facebook Mobile App domains (`b-graph`, `b-api`, `lookaside`, `graph-video`, `fblite.c10r`)
-        #    Trigger immediately on 1st query unless Orca/Instagram was seen in the last 15s!
-        #    If mobile Facebook App's in-app WebView queried `web.facebook.com` milliseconds earlier, coalesce to App!
+        # Facebook app hosts (b-graph, b-api, lookaside, graph-video, fblite.c10r) trigger on the first query unless Messenger or
+        # Instagram was seen in the last 15 s. A web.facebook.com lookup just before them is the in-app WebView: count it as the App.
         if dom in DIRECT_FACEBOOK_APP_DOMAINS:
             with cls._messenger_lock:
                 if dom in SHARED_META_SSO_DOMAINS:
@@ -502,14 +493,13 @@ class FacebookActivityDetector:
                 cls._recent_emitted_sso[ip_s] = (now, FACEBOOK_APP_ID)
             return matched_sig, dom
 
-        # 5. Active Messenger / Instagram 25s SSO suppression shield for shared web/SDK domains
+        # SSO shield active: ignore shared web and SDK hosts.
         with cls._messenger_lock:
             msg_at = cls._messenger_client_seen.get(ip_s)
             if msg_at is not None and (now - msg_at) <= cls.LIVE_MESSENGER_WINDOW_SEC:
                 return None, dom
 
-        # 6. Direct Facebook Website domains (`web.facebook.com`, `m.facebook.com`, `watch.facebook.com`, `reels.facebook.com`, `fb.watch`)
-        #    Trigger immediately on 1st query (unless mobile Facebook App is actively running on this IP)!
+        # Facebook website hosts (web, m, watch, reels, fb.watch) trigger on the first query, unless the mobile app is running on this IP.
         if dom in DIRECT_FACEBOOK_WEB_DOMAINS:
             with cls._messenger_lock:
                 app_at = cls._confirmed_app_seen.get(ip_s)
@@ -537,8 +527,7 @@ class FacebookActivityDetector:
 
         sig_id = matched_sig["id"]
 
-        # 7. iOS / shared Graph domains (`graph.facebook.com`, `api.facebook.com`) -> confirm as soon as 1 media/C10R domain is seen,
-        #    unless `Facebook Website` is already active on this IP (browser Graph API call).
+        # iOS and shared Graph hosts confirm on the first media host, unless Facebook Website is already active (browser Graph call).
         if sig_id == FACEBOOK_APP_ID and dom in SDK_CORROBORATED_APP_DOMAINS:
             with cls._messenger_lock:
                 web_at = cls._confirmed_web_seen.get(ip_s)
@@ -556,8 +545,7 @@ class FacebookActivityDetector:
                 cls._pending_app_domain[ip_s] = (now, dom)
             return None, dom
 
-        # 8. Root Facebook Website domains (`www.facebook.com`, `facebook.com`, `fb.com`)
-        #    Confirm immediately as soon as 1 `scontent`/`video` media shard is seen (blocks 1-shot tracking pixels!)
+        # Root website hosts confirm on the first media shard, which filters out one-shot tracking pixels.
         if sig_id == FACEBOOK_WEB_ID and dom in PIXEL_CORROBORATED_WEB_DOMAINS:
             with cls._messenger_lock:
                 app_at = cls._confirmed_app_seen.get(ip_s)
