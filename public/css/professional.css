@@ -1,0 +1,381 @@
+/* Vertex Sentry: professional finish.
+ * Loaded after every other stylesheet. It keeps the layout, colours and dark "NOC" character,
+ * and removes the decoration that read as a prototype:
+ * - one typeface (Inter); monospace only for addresses, domains and code;
+ * - solid buttons without gradients or glows;
+ * - sentence-case labels instead of letter-spaced capitals;
+ * - quieter cards, chips and status pills.
+ * No new animation. The sidebar logo spin is untouched.
+ */
+
+:root {
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-code: 'JetBrains Mono', ui-monospace, "Cascadia Code", Consolas, monospace;
+  --font-display: var(--font-ui);
+  --pro-primary: #0891b2;
+  --pro-primary-hover: #0e7490;
+  --pro-primary-text: #ffffff;
+  --pro-ring: rgba(8, 145, 178, 0.32);
+  --pro-control-border: var(--border-subtle);
+}
+
+:root:not([data-theme="light"]) {
+  --pro-primary: #0891b2;
+  --pro-primary-hover: #06b6d4;
+  --pro-control-border: rgba(148, 178, 220, 0.18);
+  --pro-ring: rgba(34, 211, 238, 0.35);
+}
+
+[data-theme="light"] {
+  --pro-primary: #0e7490;
+  --pro-primary-hover: #155e75;
+  --pro-control-border: #d5dde7;
+  --pro-ring: rgba(14, 116, 144, 0.28);
+}
+
+/* ---------- Typography ---------- */
+body {
+  font-family: var(--font-ui);
+  letter-spacing: -0.005em;
+}
+
+button, input, select, textarea { font-family: inherit; }
+
+.brand-title h1,
+.card-title-group h2,
+.card-title-group h3,
+.overview-headline-card h2,
+.side .brand span,
+.app-boot-title {
+  font-family: var(--font-ui);
+  font-weight: 650;
+  letter-spacing: -0.018em;
+}
+
+html:not([data-theme="light"]) .brand-title h1 {
+  background: none;
+  -webkit-background-clip: initial;
+  background-clip: initial;
+  color: var(--text-main);
+}
+
+/* Numbers: the UI face with tabular figures, not monospace. */
+.lan-stat-number,
+.kpi-value,
+.ops-val,
+.port-slot-top,
+.port-speed-val,
+.port-duplex-val,
+.game-table-count,
+.game-col-time,
+.pulse-chip strong,
+.score-number,
+.gauge-scale-txt,
+.speed-gauge-readout strong,
+.speed-metric-item strong,
+.kuma-stat-value,
+.sla-tip-vals,
+.sla-tip-main-ping,
+.topo-node-lat,
+.daily-kpi-value {
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.015em;
+}
+
+.lan-stat-number,
+.kpi-value,
+.ops-val,
+.kuma-stat-value,
+.daily-kpi-value { font-weight: 650; }
+
+.pulse-chip strong { font-weight: 650; font-size: 0.82rem; }
+
+/* Monospace stays where alignment of characters matters. */
+code, pre, .mono, .mono-chip, .daily-table td.mono, .topo-node-ip, .nmap-terminal-pre,
+:is(#gamingSection, #facebookSection) .det-signal {
+  font-family: var(--font-code);
+  letter-spacing: 0;
+}
+.mono { font-size: 0.94em; }
+
+/* No glowing text on numbers. */
+html:not([data-theme="light"]) .kpi-value,
+html:not([data-theme="light"]) .lan-stat-number,
+html:not([data-theme="light"]) .kuma-stat-value { text-shadow: none; }
+
+/* ---------- Labels: sentence case, no tracking ---------- */
+.kpi-label,
+.lan-stat-label,
+.daily-kpi-label,
+.ops-label,
+.router-meta-item span,
+.isp-id-item span,
+.wan-live-readouts span,
+.at-risk-section-lbl,
+.daily-panel h4 {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 550;
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+
+.side .label {
+  letter-spacing: 0.08em;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+/* Table headers keep small capitals, but quieter. */
+.device-list-table th,
+.probes-table th,
+.daily-table th,
+.sess-table thead th {
+  letter-spacing: 0.04em;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+/* Decorative emoji icons inside stat cards add noise; the label already says what it is. */
+.kpi-icon,
+.lan-stat-badge { display: none; }
+
+/* Duplicate tag chips on the detector stat cards ("LIVE", "TODAY", "TOP", "DEVICE"). */
+.game-kpi-tag { display: none; }
+
+/* ---------- Surfaces ---------- */
+html:not([data-theme="light"]) .glass-card,
+html:not([data-theme="light"]) .overview-headline-card {
+  background: linear-gradient(180deg, rgba(34, 211, 238, 0.025), transparent 120px), var(--bg-card);
+}
+
+.glass-card::after,
+.overview-headline-card::after { opacity: 0.35; }
+
+.kpi-card:hover,
+.lan-stat-card:hover,
+.kuma-stat-box:hover {
+  transform: none;
+  box-shadow: var(--shadow-card);
+}
+
+.card-icon { box-shadow: none; }
+
+/* Detector stat cards: one neutral style instead of four tones. */
+:is(#gamingSection, #facebookSection) .game-kpi-strip .kpi-card::before { display: none; }
+html:not([data-theme="light"]) :is(#gamingSection, #facebookSection) .game-kpi-strip .kpi-card:hover {
+  box-shadow: var(--shadow-card);
+}
+
+[data-theme="light"] .glass-card,
+[data-theme="light"] .overview-headline-card {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 1px rgba(15, 23, 42, 0.03);
+}
+
+/* ---------- Buttons ---------- */
+.btn {
+  min-height: 34px;
+  padding: 7px 14px;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0;
+  box-shadow: none;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.btn.btn-xs { min-height: 28px; padding: 4px 10px; font-size: 0.76rem; border-radius: 7px; }
+.btn.btn-sm { min-height: 30px; padding: 5px 12px; font-size: 0.78rem; }
+
+.btn-primary,
+.btn-primary:hover,
+.btn-wizard,
+.btn-wizard:hover {
+  background: var(--pro-primary);
+  border: 1px solid var(--pro-primary);
+  color: var(--pro-primary-text);
+  box-shadow: none;
+  filter: none;
+}
+
+.btn-primary:hover,
+.btn-wizard:hover {
+  background: var(--pro-primary-hover);
+  border-color: var(--pro-primary-hover);
+}
+
+.btn-secondary {
+  background: var(--bg-card);
+  border: 1px solid var(--pro-control-border);
+  color: var(--text-main);
+}
+
+.btn-secondary:hover,
+.btn:hover { box-shadow: none; }
+
+.btn-secondary:hover {
+  background: var(--bg-card-hover);
+  border-color: color-mix(in srgb, var(--pro-primary) 45%, var(--pro-control-border));
+}
+
+.btn:focus-visible,
+.form-control:focus,
+.filter-tab:focus-visible {
+  outline: none;
+  border-color: var(--pro-primary);
+  box-shadow: 0 0 0 3px var(--pro-ring);
+}
+
+/* ---------- Filter tabs, chips and pills ---------- */
+.filter-tab {
+  border-radius: 7px;
+  border-color: var(--pro-control-border);
+  background: transparent;
+  font-weight: 550;
+  padding: 5px 11px;
+}
+
+.filter-tab.active {
+  background: color-mix(in srgb, var(--pro-primary) 12%, transparent);
+  border-color: color-mix(in srgb, var(--pro-primary) 55%, transparent);
+  color: var(--text-main);
+  box-shadow: none;
+}
+
+.status-pill {
+  letter-spacing: 0.01em;
+  box-shadow: none;
+  font-weight: 600;
+}
+
+/* Header summary chips: neutral surface, the coloured dot carries the meaning. */
+.pulse-chip {
+  min-height: 30px;
+  padding: 4px 11px 4px 9px;
+  border-radius: 8px;
+  border-color: var(--pro-control-border);
+  background: var(--bg-card);
+  font-weight: 550;
+}
+.pulse-chip:hover {
+  border-color: color-mix(in srgb, var(--chip-accent) 55%, var(--pro-control-border));
+  box-shadow: none;
+}
+.pulse-chip .pulse-led { width: 7px; height: 7px; box-shadow: none; }
+
+.nav-led,
+.telemetry-dot { box-shadow: none; }
+
+/* Detector pages: stat cards and daily tiles in the same neutral style as every other page. */
+:is(#gamingSection, #facebookSection) .game-kpi-strip .kpi-card {
+  border-color: var(--border-subtle);
+  background: var(--bg-card);
+}
+:is(#gamingSection, #facebookSection) .game-kpi-strip .kpi-card:hover { border-color: var(--border-highlight); }
+:is(#gamingSection, #facebookSection) .game-kpi-strip .kpi-label { letter-spacing: 0; }
+:is(#gamingSection, #facebookSection) .game-kpi-strip .kpi-value { color: var(--text-main); }
+
+:is(#gamingSection, #facebookSection) .daily-kpi { border-color: var(--border-subtle); }
+:is(#gamingSection, #facebookSection) .daily-kpi::before { display: none; }
+html:not([data-theme="light"]) :is(#gamingSection, #facebookSection) .daily-kpi-value { text-shadow: none; }
+.daily-kpi-value.cyan,
+.daily-kpi-value.amber { color: var(--text-main); }
+.daily-kpi-value { font-weight: 650; }
+
+html:not([data-theme="light"]) :is(#gamingSection, #facebookSection) .daily-panel h4::before,
+html:not([data-theme="light"]) :is(#gamingSection, #facebookSection) .daily-title h3::before { box-shadow: none; }
+
+/* ---------- Sidebar ---------- */
+:root { --sidebar-width: 246px; }
+body.wall-mode { --sidebar-width: 0px; }
+
+.side .nav a {
+  font-weight: 500;
+  font-size: 0.8125rem;
+  letter-spacing: -0.006em;
+}
+.side-badge { font-weight: 600; }
+
+.side .nav a:hover {
+  background: color-mix(in srgb, var(--pro-primary) 7%, transparent);
+  border-color: transparent;
+}
+
+.side .nav a.active {
+  background: color-mix(in srgb, var(--pro-primary) 12%, transparent);
+  border-color: transparent;
+  box-shadow: none;
+  font-weight: 600;
+}
+
+.side .nav a.active::before {
+  background: var(--pro-primary);
+  box-shadow: none;
+}
+
+.side .nav a.active svg { filter: none; }
+
+/* ---------- Ping & uptime strip ---------- */
+.kuma-hero-bars { gap: 3px; height: 26px; }
+.kuma-hero-bar { border-radius: 3px; }
+.kuma-hero-bar:hover { transform: none; opacity: 0.8; }
+
+.kuma-big-status-pill,
+.kuma-big-status-pill.down,
+.kuma-big-status-pill.degraded {
+  padding: 6px 16px;
+  font-size: 0.95rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  border-width: 1px;
+  border-radius: 8px;
+}
+
+/* ---------- Toasts ---------- */
+.game-toast-card {
+  border-radius: 10px;
+  box-shadow: 0 10px 30px -12px rgba(15, 23, 42, 0.35);
+}
+.game-toast-badge { letter-spacing: 0.03em; }
+
+/* ---------- Finishing details ---------- */
+.status-pill {
+  white-space: nowrap;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+/* Alert category ("Mobile Game Opened", "No probe reply") is a label, not an address. */
+.mono-chip.alert-cat-chip {
+  font-family: var(--font-ui);
+  font-size: 0.76rem;
+  font-weight: 550;
+  letter-spacing: 0;
+}
+
+.alert-target {
+  font-size: 0.8rem;
+  font-weight: 550;
+  color: var(--accent-cyan);
+}
+
+#kumaMainLastCheckTime { font-family: var(--font-ui); font-variant-numeric: tabular-nums; }
+
+/* Device-row diagnosis: a calm two-line note; the full text is in the tooltip. */
+.dev-diag-note {
+  margin-top: 3px;
+  max-width: 34ch;
+  font-size: 0.76rem;
+  font-weight: 500;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.dev-diag-note.is-down { color: var(--status-down-text); }
+.dev-diag-note.is-warn { color: var(--status-warn-text); }
+
+/* The ops ribbon value ("1 critical") reads as a status, not a giant number. */
+#opsHealthFeedback { font-size: 1.05rem; font-weight: 650; }
