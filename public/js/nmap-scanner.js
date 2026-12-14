@@ -266,7 +266,7 @@ function renderNmapScanReport(report, fromDirectCall = false) {
   const engineBadge = document.getElementById('nmapEngineBadge');
   if (engineBadge && report.engine) {
     engineBadge.className = `status-pill ${report.nmapResultCount ? 'online' : 'new'}`;
-    engineBadge.textContent = `🛡️ ${report.engine}`;
+    engineBadge.textContent = `${report.engine}`;
   }
 
   setTxt('nmapPostureVerdict', report.scope ? report.postureVerdict : 'Port check results');
@@ -390,7 +390,7 @@ function renderAtRiskSpotlight(atRiskPorts) {
               <span class="mono" style="color: var(--accent-cyan);">TCP/${p.port}</span> — ${esc(p.observedService || p.service)}
               <small style="display: block; font-size: 0.78rem; color: var(--text-dim); font-weight: 600;">Category: ${esc(p.category)} · Evidence: ${esc(nmapServiceEvidence(p))}</small>
             </div>
-            <span class="risk-badge ${riskLower}">⚠️ ${esc(p.riskLevel)} RISK</span>
+            <span class="risk-badge ${riskLower}">${esc(p.riskLevel)} RISK</span>
           </div>
           <div style="font-size: 0.82rem; color: var(--text-main); margin-bottom: 6px;">
             <strong>Banner / Version:</strong> <code class="mono" style="color: var(--accent-cyan);">${esc(p.banner || "No banner received")}</code>
@@ -400,7 +400,7 @@ function renderAtRiskSpotlight(atRiskPorts) {
             ${esc(p.exposureRisk)}
           </div>
           <div class="at-risk-remediation">
-            <strong>🛡️ Suggested Fix:</strong> ${esc(p.remediation)}
+            <strong>Suggested Fix:</strong> ${esc(p.remediation)}
           </div>
         </div>
       `;
@@ -630,7 +630,7 @@ function renderNmapScanHistory() {
             <span class="status-pill online" style="font-size:0.78rem; padding:2px 7px;">${h.openCount} Open</span>
             ${
               h.atRiskCount > 0
-                ? `<span class="status-pill offline" style="font-size:0.78rem; padding:2px 7px;">⚠️ ${h.atRiskCount} Risk</span>`
+                ? `<span class="status-pill offline" style="font-size:0.78rem; padding:2px 7px;">${h.atRiskCount} Risk</span>`
                 : `<span class="status-pill online" style="font-size:0.78rem; padding:2px 7px;">0 Risk</span>`
             }
           </div>

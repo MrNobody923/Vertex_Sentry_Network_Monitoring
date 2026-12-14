@@ -67,7 +67,7 @@ function syncSpeedTestTargets() {
   ispGroup.label = 'Internet (ISP)';
   const detectedIsp = appState.isp?.provider?.provider || appState.isp?.provider?.isp || '';
   const ispName = detectedIsp && detectedIsp !== 'Unknown ISP' ? `Internet (${detectedIsp} · Cloudflare)` : 'Internet (ISP · Cloudflare)';
-  const ispOpt = new Option(`🌐 ${ispName}`, `isp|cloudflare|${ispName}`);
+  const ispOpt = new Option(`${ispName}`, `isp|cloudflare|${ispName}`);
   ispGroup.appendChild(ispOpt);
   frag.appendChild(ispGroup);
 
@@ -75,7 +75,7 @@ function syncSpeedTestTargets() {
     const rGroup = document.createElement('optgroup');
     rGroup.label = 'Routers, Gateways & APs';
     for (const r of routers) {
-      rGroup.appendChild(new Option(`📡 ${r.name} (${r.ip})`, `router|${r.ip}|${r.name}`));
+      rGroup.appendChild(new Option(`${r.name} (${r.ip})`, `router|${r.ip}|${r.name}`));
     }
     frag.appendChild(rGroup);
   }
@@ -83,7 +83,7 @@ function syncSpeedTestTargets() {
     const dGroup = document.createElement('optgroup');
     dGroup.label = 'Connected LAN Devices';
     for (const d of devices.slice(0, 60)) {
-      dGroup.appendChild(new Option(`💻 ${d.name} (${d.ip})`, `device|${d.ip}|${d.name}`));
+      dGroup.appendChild(new Option(`${d.name} (${d.ip})`, `device|${d.ip}|${d.name}`));
     }
     frag.appendChild(dGroup);
   }
@@ -205,7 +205,7 @@ function handleSpeedTestProgress(data) {
     setActiveSpeedCard(null);
     setSpeedGaugeTarget(0);
     if (badge) {
-      badge.textContent = 'TEST FAILED';
+      badge.textContent = 'Test failed';
       badge.className = 'status-pill offline';
     }
     if (labelEl) labelEl.textContent = 'The latest test did not finish.';
@@ -241,7 +241,7 @@ function handleSpeedTestProgress(data) {
     if (jitterEl) jitterEl.textContent = '— ms';
     if (ratingEl) ratingEl.textContent = 'Test in progress';
     if (badge) {
-      badge.textContent = 'CHECKING PING';
+      badge.textContent = 'Checking ping';
       badge.className = 'status-pill warning';
     }
     if (noteEl) {
@@ -250,7 +250,7 @@ function handleSpeedTestProgress(data) {
     setSpeedGaugeTarget(0);
   } else if (phase === 'download') {
     if (badge) {
-      badge.textContent = 'DOWNLOAD TEST';
+      badge.textContent = 'Download test';
       badge.className = 'status-pill new';
     }
     const liveMbps = Number(data.currentMbps ?? data.downloadMbps ?? 0);
@@ -264,7 +264,7 @@ function handleSpeedTestProgress(data) {
     }
   } else if (phase === 'upload') {
     if (badge) {
-      badge.textContent = 'LIVE UPLOAD';
+      badge.textContent = 'Upload test';
       badge.className = 'status-pill online';
     }
     const liveMbps = Number(data.currentMbps ?? data.uploadMbps ?? 0);
@@ -280,7 +280,7 @@ function handleSpeedTestProgress(data) {
     }
   } else if (phase === 'complete') {
     if (badge) {
-      badge.textContent = 'COMPLETE';
+      badge.textContent = 'Complete';
       badge.className = 'status-pill online';
     }
     const finalDl = data.downloadMbps ?? null;
@@ -390,7 +390,7 @@ function renderIspSection() {
     if (dlEl) dlEl.textContent = st?.downloadMbps != null ? `${Number(st.downloadMbps).toFixed(1)} Mbps` : '— Mbps';
     if (failure) {
       const badge = document.getElementById('speedGaugePhaseBadge');
-      badge.textContent = 'TEST FAILED';
+      badge.textContent = 'Test failed';
       badge.className = 'status-pill offline';
       document.getElementById('speedGaugePhaseLabel').textContent = 'The latest test did not finish.';
       document.getElementById('speedGaugePctText').textContent = '0%';
@@ -405,7 +405,7 @@ function renderIspSection() {
       const barEl = document.getElementById('speedGaugeProgressBar');
       const labelEl = document.getElementById('speedGaugePhaseLabel');
       if (badge) {
-        badge.textContent = 'LAST SPEED TEST';
+        badge.textContent = 'Last speed test';
         badge.className = 'status-pill online';
       }
       if (pctEl) pctEl.textContent = '100%';
@@ -485,28 +485,28 @@ function renderIspDiagnosticsBox(isp) {
     box.style.borderLeftColor = 'var(--accent-cyan)';
     if (badgeEl) {
       badgeEl.className = 'status-pill new';
-      badgeEl.textContent = '⏳ PROBING…';
+      badgeEl.textContent = 'Probing…';
     }
   } else if (verdict === 'CRITICAL') {
     box.style.borderColor = 'var(--status-down-border)';
     box.style.borderLeftColor = 'var(--accent-red)';
     if (badgeEl) {
       badgeEl.className = 'status-pill offline';
-      badgeEl.textContent = '🚨 CONNECTIVITY ISSUE';
+      badgeEl.textContent = 'Connectivity issue';
     }
   } else if (verdict === 'WARNING') {
     box.style.borderColor = 'var(--status-warn-border)';
     box.style.borderLeftColor = 'var(--accent-amber)';
     if (badgeEl) {
       badgeEl.className = 'status-pill warning';
-      badgeEl.textContent = '⚠️ DEGRADED PROBES';
+      badgeEl.textContent = 'Degraded probes';
     }
   } else {
     box.style.borderColor = 'var(--status-up-border)';
     box.style.borderLeftColor = 'var(--accent-green)';
     if (badgeEl) {
       badgeEl.className = 'status-pill online';
-      badgeEl.textContent = '🟢 PROBES HEALTHY';
+      badgeEl.textContent = 'Probes healthy';
     }
   }
 
@@ -575,7 +575,7 @@ async function recheckIspConnectionNow() {
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = '🔄 Re-Check ISP & DNS';
+      btn.textContent = 'Re-Check ISP & DNS';
     }
   }
 }

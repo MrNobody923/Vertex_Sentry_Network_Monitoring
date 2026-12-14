@@ -50,7 +50,7 @@ function chartThemeInks() {
     : { surface: '#0c1423', grid: 'rgba(148, 163, 184, 0.10)', axis: 'rgba(148, 163, 184, 0.28)', text: '#8193b2', cross: 'rgba(226, 232, 240, 0.4)' };
 }
 
-const CHART_FONT = '500 11px Outfit, "Segoe UI", system-ui, sans-serif';
+const CHART_FONT = '500 11px Inter, "Segoe UI", system-ui, sans-serif';
 
 function getTargetLineDash(targetId, idx) {
   const id = String(targetId || '').toLowerCase();
@@ -1088,7 +1088,7 @@ function handleEventLogSearch(value) {
 function toggleTerminalAutoScroll() {
   terminalAutoScroll = !terminalAutoScroll;
   const btn = document.getElementById('btnToggleTerminalScroll');
-  if (btn) btn.textContent = terminalAutoScroll ? '⬇ Auto-Scroll: ON' : '⬇ Auto-Scroll: OFF';
+  if (btn) btn.textContent = terminalAutoScroll ? 'Auto-Scroll: ON' : 'Auto-Scroll: OFF';
   if (terminalAutoScroll) {
     userScrolledUpInTerminal = false;
     const container = document.getElementById('incidentsContainer');
@@ -1103,7 +1103,7 @@ function toggleTerminalAutoScroll() {
 function toggleTerminalTicks() {
   showLiveTerminalTicks = !showLiveTerminalTicks;
   const btn = document.getElementById('btnToggleTerminalTicks');
-  if (btn) btn.textContent = showLiveTerminalTicks ? '📡 Live Updates: ON' : '📡 Live Updates: OFF';
+  if (btn) btn.textContent = showLiveTerminalTicks ? 'Live Updates: ON' : 'Live Updates: OFF';
   lastTerminalSignature = '';
   renderTimeline();
 }
@@ -1474,7 +1474,7 @@ function renderHistoryLogsTable() {
           : 'online';
       const targetLines = [];
       if (ev.deviceName) targetLines.push(`<div style="font-weight:700;">${esc(ev.deviceName)}</div>`);
-      if (ev.gameDetails?.player) targetLines.push(`<div style="font-size:0.74rem;color:var(--accent-amber);">👤 ${esc(ev.gameDetails.player)}</div>`);
+      if (ev.gameDetails?.player) targetLines.push(`<div style="font-size:0.74rem;color:var(--accent-amber);">${esc(ev.gameDetails.player)}</div>`);
       if (ev.ip) targetLines.push(`<div class="mono" style="font-size:0.76rem;color:var(--accent-cyan);">${esc(ev.ip)}</div>`);
       if (ev.mac) targetLines.push(`<div class="mono" style="font-size:0.7rem;color:var(--text-dim);">${esc(ev.mac)}</div>`);
       const targetHtml = targetLines.length ? targetLines.join('') : '<span style="color:var(--text-dim);">Network</span>';
@@ -1483,11 +1483,11 @@ function renderHistoryLogsTable() {
       if (ev.gameDetails) {
         const gd = ev.gameDetails;
         const metaChips = [];
-        if (gd.detectionMethod) metaChips.push(`<span class="mono-chip" style="font-size:0.68rem;">🔍 ${esc(gd.detectionMethod)}</span>`);
-        if (gd.matchedIndicator) metaChips.push(`<span class="mono-chip" style="font-size:0.68rem;">🎯 ${esc(gd.matchedIndicator)}</span>`);
-        if (gd.connectedTo || gd.routerIp) metaChips.push(`<span class="mono-chip" style="font-size:0.68rem;">📡 ${esc(gd.connectedTo || gd.routerIp)}</span>`);
-        if (gd.zoneLabel) metaChips.push(`<span class="mono-chip" style="font-size:0.68rem;">📍 ${esc(gd.zoneLabel)}</span>`);
-        if (gd.vendor) metaChips.push(`<span class="mono-chip" style="font-size:0.68rem;">💻 ${esc(gd.vendor)}</span>`);
+        if (gd.detectionMethod) metaChips.push(`<span class="mono-chip" style="font-size:0.68rem;">${esc(gd.detectionMethod)}</span>`);
+        if (gd.matchedIndicator) metaChips.push(`<span class="mono-chip" style="font-size:0.68rem;">${esc(gd.matchedIndicator)}</span>`);
+        if (gd.connectedTo || gd.routerIp) metaChips.push(`<span class="mono-chip" style="font-size:0.68rem;">${esc(gd.connectedTo || gd.routerIp)}</span>`);
+        if (gd.zoneLabel) metaChips.push(`<span class="mono-chip" style="font-size:0.68rem;">${esc(gd.zoneLabel)}</span>`);
+        if (gd.vendor) metaChips.push(`<span class="mono-chip" style="font-size:0.68rem;">${esc(gd.vendor)}</span>`);
         detailsHtml = `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:3px;">${metaChips.join('')}</div>`;
       }
       return `

@@ -48,7 +48,7 @@
   --fx-glow-b: rgba(167, 139, 250, 0.13);
   --fx-edge: linear-gradient(90deg, transparent, rgba(34, 211, 238, 0.55), rgba(167, 139, 250, 0.45), transparent);
   --fx-primary: linear-gradient(135deg, #06b6d4 0%, #3b82f6 55%, #7c3aed 100%);
-  --font-display: 'Space Grotesk', 'Outfit', -apple-system, "Segoe UI", sans-serif;
+  --font-display: 'Inter', -apple-system, "Segoe UI", sans-serif;
 }
 
 [data-theme="light"] {
@@ -57,13 +57,13 @@
   --fx-glow-b: rgba(124, 58, 237, 0.07);
   --fx-edge: linear-gradient(90deg, transparent, rgba(6, 182, 212, 0.5), rgba(124, 58, 237, 0.35), transparent);
   --fx-primary: linear-gradient(135deg, #0891b2 0%, #2563eb 60%, #6d28d9 100%);
-  --font-display: 'Space Grotesk', 'Outfit', -apple-system, "Segoe UI", sans-serif;
+  --font-display: 'Inter', -apple-system, "Segoe UI", sans-serif;
   --radius-sm: 9px;
   --radius-md: 13px;
   --radius-lg: 18px;
 }
 
-:root { --font-display: 'Space Grotesk', 'Outfit', -apple-system, "Segoe UI", sans-serif; }
+:root { --font-display: 'Inter', -apple-system, "Segoe UI", sans-serif; }
 
 /* ---------- Canvas: grid + ambient glow ---------- */
 body { background: var(--bg-body); }

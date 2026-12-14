@@ -32,8 +32,10 @@
     if (!known) return '—';
     sec = Math.max(0, Math.round(sec || 0));
     if (sec < 60) return sec > 0 || occurred ? '<1 min' : '0 min';
-    const h = Math.floor(sec / 3600);
-    const m = Math.round((sec % 3600) / 60);
+    // Round to whole minutes first, so 10 h 59.7 min reads "11 h 00 min", not "10 h 60 min".
+    const total = Math.round(sec / 60);
+    const h = Math.floor(total / 60);
+    const m = total % 60;
     return h ? `${h} h ${pad(m)} min` : `${m} min`;
   }
 

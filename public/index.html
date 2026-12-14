@@ -27,7 +27,7 @@
   <!-- Modern Google Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 
   <!-- Modular Stylesheets -->
   <link rel="stylesheet" href="/css/base.css?v=20261209-read">
@@ -40,6 +40,7 @@
   <link rel="stylesheet" href="/css/futuristic.css?v=20261211-logo">
   <link rel="stylesheet" href="/css/readability.css?v=20261210-ux">
   <link rel="stylesheet" href="/css/detector-hud.css?v=20261211-rows">
+  <link rel="stylesheet" href="/css/professional.css?v=20261211-pro">
 </head>
 <body>
   <!-- Dynamic Network IP Startup Loading Screen -->
@@ -448,7 +449,7 @@
       <div class="card-header" style="margin-bottom: 14px;">
         <div class="card-title-group">
           <div class="card-icon" id="triageHeaderIcon" style="background: var(--status-down-bg); color: var(--status-down-text);">
-            <span style="font-size: 1.3rem;">📡</span>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"></path><path d="M1.42 9a16 16 0 0 1 21.16 0"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><line x1="12" y1="20" x2="12.01" y2="20"></line></svg>
           </div>
           <div>
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
@@ -461,10 +462,10 @@
 
         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
           <button type="button" class="btn btn-primary" id="btnProbeAllInfra" onclick="probeAllInfrastructureNow(this)" aria-describedby="triageProbeFeedback" style="font-size: 0.8rem; padding: 7px 14px;">
-            ⚡ Check All APs &amp; Switches Now
+            Check All APs &amp; Switches Now
           </button>
           <button type="button" class="btn btn-secondary" id="btnSyncInfra" onclick="syncInfrastructureDevicesNow()" style="font-size: 0.8rem; padding: 7px 14px;" title="Import discovered Wi-Fi Access Points and Network Switches from your device list">
-            🔄 Sync Discovered APs &amp; Switches
+            Sync Discovered APs &amp; Switches
           </button>
         </div>
       </div>
@@ -532,9 +533,9 @@
           </div>
           <div style="display: flex; gap: 6px; flex-wrap: wrap;" id="triageFilterPills">
             <button type="button" class="filter-tab active" data-triage-filter="all" onclick="setTriageMatrixFilter('all')">All Network Gear</button>
-            <button type="button" class="filter-tab" data-triage-filter="issues" onclick="setTriageMatrixFilter('issues')">🚨 Down / No Internet Only</button>
-            <button type="button" class="filter-tab" data-triage-filter="switch" onclick="setTriageMatrixFilter('switch')">🔀 Switches &amp; Routers</button>
-            <button type="button" class="filter-tab" data-triage-filter="ap" onclick="setTriageMatrixFilter('ap')">📡 Wi-Fi Access Points</button>
+            <button type="button" class="filter-tab" data-triage-filter="issues" onclick="setTriageMatrixFilter('issues')">Down / No Internet Only</button>
+            <button type="button" class="filter-tab" data-triage-filter="switch" onclick="setTriageMatrixFilter('switch')">Switches &amp; Routers</button>
+            <button type="button" class="filter-tab" data-triage-filter="ap" onclick="setTriageMatrixFilter('ap')">Wi-Fi Access Points</button>
           </div>
         </div>
         <div id="infraSubnetMatrix">
@@ -679,8 +680,8 @@
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
             <div class="filter-tab-pills" id="kumaLogFilterPills">
               <button type="button" class="filter-tab active" data-kuma-log-filter="all" onclick="setKumaLogFilter('all')">All Events</button>
-              <button type="button" class="filter-tab" data-kuma-log-filter="DOWN" onclick="setKumaLogFilter('DOWN')">🚨 Connection Lost (DOWN)</button>
-              <button type="button" class="filter-tab" data-kuma-log-filter="UP" onclick="setKumaLogFilter('UP')">🟢 Connected / Restored (UP)</button>
+              <button type="button" class="filter-tab" data-kuma-log-filter="DOWN" onclick="setKumaLogFilter('DOWN')">Connection Lost (DOWN)</button>
+              <button type="button" class="filter-tab" data-kuma-log-filter="UP" onclick="setKumaLogFilter('UP')">Connected / Restored (UP)</button>
             </div>
             <button type="button" class="btn btn-secondary btn-xs" onclick="clearKumaLogHistory()">Clear Data</button>
           </div>
@@ -708,7 +709,7 @@
       <div class="card-header" style="margin-bottom: 12px;">
         <div class="card-title-group">
           <div class="card-icon notif-icon-box" id="notifHeaderIcon">
-            <span style="font-size: 1.25rem;">🚨</span>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
           </div>
           <div>
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
@@ -722,16 +723,16 @@
 
         <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
           <button class="btn btn-primary" onclick="probeAllInfrastructureNow(this)" aria-describedby="alertsProbeFeedback" style="font-size: 0.78rem; padding: 5px 12px;" id="btnAlertsProbeAll" title="Re-check all devices right now to clear resolved alerts">
-            ⚡ Re-Check All Now
+            Re-Check All Now
           </button>
           <button class="btn btn-secondary" onclick="openNetworkDiscovery()" style="font-size: 0.78rem; padding: 5px 12px;" id="btnOpenDiscover">
-            🔍 Discover LAN Devices
+            Discover LAN Devices
           </button>
           <button class="btn btn-secondary" onclick="triggerLiveAlertDrill()" style="font-size: 0.78rem; padding: 5px 12px;" id="btnTestDrill" title="Simulate an instant real-time alert drill">
-            🧪 Test Alert Drill
+            Test Alert Drill
           </button>
           <button class="btn btn-secondary" onclick="acknowledgeAllAlerts(this)" style="font-size: 0.78rem; padding: 5px 12px;" id="btnDismissAll" title="Mark all ongoing issues acknowledged">
-            👁️ Acknowledge All
+            Acknowledge All
           </button>
           <button type="button" class="btn btn-secondary" id="btnIncidentDetails" onclick="openIncidentList()">Incident details</button>
           <button type="button" class="btn btn-secondary" onclick="openOperations()">Maintenance &amp; notifications</button>
@@ -742,23 +743,23 @@
       <!-- Real-Time Operations Metrics Ribbon -->
       <div class="alert-ops-ribbon" id="alertOpsRibbon">
         <div class="ops-metric-item">
-          <div class="ops-label">DOWN / OFFLINE</div>
+          <div class="ops-label">Down / offline</div>
           <div class="ops-val crit" id="opsCritVal">0</div>
         </div>
         <div class="ops-metric-item">
-          <div class="ops-label">SLOW / WARNINGS</div>
+          <div class="ops-label">Slow / warnings</div>
           <div class="ops-val warn" id="opsWarnVal">0</div>
         </div>
         <div class="ops-metric-item">
-          <div class="ops-label">SEEN BY TEAM</div>
+          <div class="ops-label">Seen by team</div>
           <div class="ops-val ack" id="opsAckVal">0</div>
         </div>
         <div class="ops-metric-item">
-          <div class="ops-label">FIXED TODAY</div>
+          <div class="ops-label">Fixed today</div>
           <div class="ops-val res" id="opsResVal">0</div>
         </div>
         <div class="ops-metric-item highlight">
-          <div class="ops-label">OVERALL STATUS</div>
+          <div class="ops-label">Overall status</div>
           <div class="ops-val" id="opsHealthFeedback" style="font-size: 1.05rem;">WAITING FOR DATA</div>
         </div>
       </div>
@@ -767,12 +768,12 @@
       <div class="alert-filter-bar">
         <div class="filter-tab-pills" id="alertFilterTabs">
           <button class="filter-tab active" data-filter="all" onclick="setAlertFilter('all')">All Active (<span id="filtCountAll">0</span>)</button>
-          <button class="filter-tab" data-filter="critical" onclick="setAlertFilter('critical')">🚨 Critical (<span id="filtCountCrit">0</span>)</button>
-          <button class="filter-tab" data-filter="warning" onclick="setAlertFilter('warning')">⚠️ Warnings (<span id="filtCountWarn">0</span>)</button>
-          <button class="filter-tab" data-filter="router" onclick="setAlertFilter('router')">🔌 Cable Speed</button>
-          <button class="filter-tab" data-filter="isp" onclick="setAlertFilter('isp')">🌐 ISP WAN</button>
-          <button class="filter-tab" data-filter="ap" onclick="setAlertFilter('ap')">📡 Office APs</button>
-          <button class="filter-tab" data-filter="ack" onclick="setAlertFilter('ack')">👁️ Acknowledged</button>
+          <button class="filter-tab" data-filter="critical" onclick="setAlertFilter('critical')">Critical (<span id="filtCountCrit">0</span>)</button>
+          <button class="filter-tab" data-filter="warning" onclick="setAlertFilter('warning')">Warnings (<span id="filtCountWarn">0</span>)</button>
+          <button class="filter-tab" data-filter="router" onclick="setAlertFilter('router')">Cable Speed</button>
+          <button class="filter-tab" data-filter="isp" onclick="setAlertFilter('isp')">ISP WAN</button>
+          <button class="filter-tab" data-filter="ap" onclick="setAlertFilter('ap')">Office APs</button>
+          <button class="filter-tab" data-filter="ack" onclick="setAlertFilter('ack')">Acknowledged</button>
         </div>
         <div class="filter-search-box">
           <input type="text" id="alertSearchInput" placeholder="Filter alerts by IP, name, error code..." oninput="handleAlertSearch(this.value)">
@@ -808,7 +809,7 @@
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
               <h2>Devices</h2>
               <span class="status-pill online" id="deviceCountBadge">Checking...</span>
-              <span class="daily-scan-badge" id="dailyScanBadge">🕒 Daily Auto-Scan Active (Every 24h)</span>
+              <span class="daily-scan-badge" id="dailyScanBadge">Daily Auto-Scan Active (Every 24h)</span>
             </div>
             <p>Review monitored equipment and devices discovered on your LAN.</p>
           </div>
@@ -819,7 +820,7 @@
             Discover LAN devices
           </button>
           <a class="btn btn-secondary" href="/api/network/inventory/export" style="font-size: 0.82rem; padding: 6px 14px; text-decoration: none;">
-            📥 Export CSV
+            Export CSV
           </a>
           <button class="btn btn-primary" onclick="openModal('addDeviceModal')" style="font-size: 0.82rem; padding: 6px 14px;">
             + Add Another Wi-Fi Point
@@ -896,7 +897,7 @@
       </div>
 
       <div class="daily-scan-meta-bar" id="dailyScanMetaBar">
-        <span>📅 <strong>Daily Network Scan Schedule:</strong> Automatically scans active wired &amp; Wi-Fi subnets once per day for new devices.</span>
+        <span><strong>Daily Network Scan Schedule:</strong> Automatically scans active wired &amp; Wi-Fi subnets once per day for new devices.</span>
         <span id="lastScanTimeLabel">Last completed scan: Checking...</span>
       </div>
 
@@ -941,15 +942,15 @@
         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
           <button type="button" class="btn btn-secondary" onclick="document.getElementById('routerSection').focus()">Go to gateway &amp; routers</button>
           <button type="button" class="btn btn-secondary" id="btnRecheckIsp" onclick="recheckIspConnectionNow()" style="font-size: 0.82rem; padding: 8px 14px;">
-            🔄 Re-Check Internet Now
+            Re-Check Internet Now
           </button>
           <select id="speedTestTargetSelect" class="form-control" style="width: auto; min-width: 210px; max-width: 280px; padding: 7px 10px; font-size: 0.82rem;" onchange="onSpeedTestTargetChange()" aria-label="Select speed test target">
             <optgroup label="Internet (ISP)">
-              <option value="isp|cloudflare|Internet (ISP · Cloudflare)">🌐 Internet (ISP · Cloudflare)</option>
+              <option value="isp|cloudflare|Internet (ISP · Cloudflare)">Internet (ISP · Cloudflare)</option>
             </optgroup>
           </select>
           <button type="button" class="btn btn-primary" id="btnRunSpeedTest" onclick="runSpeedTestNow()" aria-describedby="speedTestAvailability" disabled>
-            ⚡ Test Speed Now
+            Test Speed Now
           </button>
         </div>
       </div>
@@ -1138,8 +1139,8 @@
                 <span class="status-pill new" id="ispDiagVerdictBadge">PROBING</span>
               </div>
               <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-                <button type="button" class="btn btn-secondary btn-xs" onclick="openDnsBenchmarkFromIsp()">🌐 Test Website Lookup Speed</button>
-                <button type="button" class="btn btn-secondary btn-xs" onclick="openIspTracerouteFromIsp()">🚀 Check Internet Path</button>
+                <button type="button" class="btn btn-secondary btn-xs" onclick="openDnsBenchmarkFromIsp()">Test Website Lookup Speed</button>
+                <button type="button" class="btn btn-secondary btn-xs" onclick="openIspTracerouteFromIsp()">Check Internet Path</button>
               </div>
             </div>
             <p id="ispDiagSummary" style="font-size: 0.81rem; color: var(--text-muted); margin: 0 0 8px 0; line-height: 1.45;">
@@ -1178,7 +1179,7 @@
 
         <div style="display: flex; gap: 8px; flex-wrap: wrap;">
           <button type="button" class="btn btn-secondary" onclick="openRouterConfigForSelected()">
-            ⚙️ Configure Selected Router
+            Configure Selected Router
           </button>
           <button type="button" class="btn btn-secondary" id="btnRefreshGateway" onclick="refreshMainGateway()">
             Refresh main gateway
@@ -1328,7 +1329,7 @@
           <div>
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
               <h2>Port Checks</h2>
-              <span class="status-pill new" id="nmapEngineBadge">🛡️ Security Port Check</span>
+              <span class="status-pill new" id="nmapEngineBadge">Security Port Check</span>
               <span class="daily-scan-badge" id="nmapTargetSelectedLabel">Target: 192.168.0.1</span>
             </div>
             <p>Check selected TCP ports from this monitor and review service evidence and exposure.</p>
@@ -1509,22 +1510,22 @@
         <div class="alert-filter-bar" style="margin-bottom: 12px;">
           <div class="filter-tab-pills">
             <button type="button" class="filter-tab active" data-nmap-filter="open" onclick="setNmapPortFilter('open')">
-              🟢 Open Ports (<span id="nmapTabCountOpen">0</span>)
+              Open Ports (<span id="nmapTabCountOpen">0</span>)
             </button>
             <button type="button" class="filter-tab" data-nmap-filter="at_risk" onclick="setNmapPortFilter('at_risk')">
-              🚨 At-Risk Open (<span id="nmapTabCountRisk">0</span>)
+              At-Risk Open (<span id="nmapTabCountRisk">0</span>)
             </button>
             <button type="button" class="filter-tab" data-nmap-filter="crit_high" onclick="setNmapPortFilter('crit_high')">
-              🔥 Critical &amp; High (<span id="nmapTabCountCrit">0</span>)
+              Critical &amp; High (<span id="nmapTabCountCrit">0</span>)
             </button>
             <button type="button" class="filter-tab" data-nmap-filter="medium" onclick="setNmapPortFilter('medium')">
-              ⚠️ Medium (<span id="nmapTabCountMed">0</span>)
+              Medium (<span id="nmapTabCountMed">0</span>)
             </button>
             <button type="button" class="filter-tab" data-nmap-filter="all" onclick="setNmapPortFilter('all')">
-              📋 All Scanned Ports (<span id="nmapTabCountAll">0</span>)
+              All Scanned Ports (<span id="nmapTabCountAll">0</span>)
             </button>
             <button type="button" class="filter-tab" data-nmap-filter="closed" onclick="setNmapPortFilter('closed')">
-              🛡️ Closed (<span id="nmapTabCountClosed">0</span>)
+              Closed (<span id="nmapTabCountClosed">0</span>)
             </button>
             <button type="button" class="filter-tab" data-nmap-filter="filtered" onclick="setNmapPortFilter('filtered')">
               Filtered (<span id="nmapTabCountFiltered">0</span>)
@@ -1571,7 +1572,7 @@
               <strong class="mono" style="font-size: 0.8rem; color: var(--text-muted);">Port Check Transcript</strong>
             </div>
             <button type="button" class="btn btn-secondary btn-xs" id="btnCopyNmapTranscript" onclick="copyNmapTranscript()">
-              📋 Copy Transcript
+              Copy Transcript
             </button>
           </div>
           <pre class="nmap-terminal-pre" id="nmapTranscriptPre"></pre>
@@ -1664,13 +1665,13 @@
 
         <div class="toolkit-nav-tabs" id="toolkitNavTabs">
           <button class="toolkit-tab active" data-tab="tracerouteTab" onclick="switchToolkitTab('tracerouteTab')">
-            🚀 Check Internet Path (Traceroute)
+            Check Internet Path (Traceroute)
           </button>
           <button class="toolkit-tab" data-tab="dnsTab" onclick="switchToolkitTab('dnsTab')">
-            ⚡ Website Lookup Speed (DNS)
+            Website Lookup Speed (DNS)
           </button>
           <button class="toolkit-tab" data-tab="portTab" onclick="switchToolkitTab('portTab')">
-            🔌 Single Port Test
+            Single Port Test
           </button>
         </div>
       </div>
@@ -1687,7 +1688,7 @@
             <input type="number" id="traceHopsInput" class="form-control" value="15" min="1" max="20">
           </div>
           <button class="btn btn-primary" id="btnRunTraceroute" onclick="runTracerouteTool()">
-            🚀 Run Visual Traceroute
+            Run Visual Traceroute
           </button>
         </div>
 
@@ -1719,7 +1720,7 @@
             <input type="text" id="dnsDomainInput" class="form-control" value="google.com" placeholder="e.g. google.com">
           </div>
           <button class="btn btn-primary" id="btnRunDnsBenchmark" onclick="runDnsBenchmarkTool()">
-            ⚡ Benchmark DNS Speed
+            Benchmark DNS Speed
           </button>
         </div>
         <div id="dnsResultsArea">
@@ -1745,7 +1746,7 @@
             <input type="number" id="portNumberInput" class="form-control" value="80" min="1" max="65535" placeholder="80">
           </div>
           <button class="btn btn-primary" id="btnRunPortCheck" onclick="runPortCheckTool()">
-            🔌 Test Port Connection
+            Test Port Connection
           </button>
         </div>
 
@@ -1798,10 +1799,10 @@
             ⇄ Import Monitored Devices
           </button>
           <button type="button" class="btn btn-secondary" onclick="probeAllInfrastructureNow(this)" aria-describedby="topologyProbeFeedback" id="btnTopoProbeAll">
-            ⚡ Probe Devices Now
+            Probe Devices Now
           </button>
           <button type="button" class="btn btn-secondary" onclick="clearAllTopology()" id="btnTopoClearAll" title="Remove all devices and cables from the topology map">
-            🗑️ Clear All
+            Clear All
           </button>
           <button type="button" class="btn btn-primary" onclick="openAddTopologyNodeModal('gateway')">
             + Add Network Device
@@ -1853,13 +1854,13 @@
       <div class="topo-toolbar">
         <div class="topo-tool-group">
           <button type="button" class="btn btn-xs topo-tool-btn active" data-topo-tool="select" onclick="setTopoToolMode('select')">
-            🖱️ Select / Move
+            Select / Move
           </button>
           <button type="button" class="btn btn-xs topo-tool-btn" data-topo-tool="link" onclick="setTopoToolMode('link')">
-            🔌 Connect Cable
+            Connect Cable
           </button>
           <select id="topoCableTypeSelect" class="topo-cable-select" title="Cable / Connection Type">
-            <option value="auto" selected>⚡ Auto-Select Cable (Smart)</option>
+            <option value="auto" selected>Auto-Select Cable (Smart)</option>
             <option value="copper">Ethernet Cable (CAT6)</option>
             <option value="fiber">Fiber Optic Cable</option>
             <option value="wireless">Wi-Fi Wireless Link</option>
@@ -1867,16 +1868,16 @@
           </select>
           <label class="topo-instant-cable-toggle" title="Connect two clicked devices right away using smart defaults without asking for port numbers">
             <input type="checkbox" id="topoFastCableCheckbox" checked>
-            <span>⚡ 1-Click Auto-Connect</span>
+            <span>1-Click Auto-Connect</span>
           </label>
           <button type="button" class="btn btn-xs topo-tool-btn" data-topo-tool="pdu" onclick="setTopoToolMode('pdu')">
-            ✉️ Test Ping
+            Test Ping
           </button>
         </div>
 
         <div class="topo-tool-group">
           <button type="button" class="btn btn-xs topo-tool-btn" id="btnTopoProblemsOnly" onclick="toggleTopoProblemsHighlight()">
-            🚨 Show Problems Only
+            Show Problems Only
           </button>
           <button type="button" class="btn btn-xs btn-secondary" onclick="autoLayoutTopology()">
             ⊞ Auto-Arrange Map
@@ -1929,11 +1930,11 @@
       <!-- Lower Packet-Tracer-Style Hardware Component Tray -->
       <div class="topo-dock topo-pt-tray" id="topoDeviceDock">
         <div class="topo-dock-header">
-          <span style="font-size:0.78rem; font-weight:800; letter-spacing:0.04em; text-transform:uppercase; color:var(--text-dim);">🧰 Packet Tracer Device Tray (Click Icon to Add &amp; Wire, or Drag onto Map):</span>
+          <span style="font-size:0.78rem; font-weight:800; letter-spacing:0.04em; text-transform:uppercase; color:var(--text-dim);">Packet Tracer Device Tray (Click Icon to Add &amp; Wire, or Drag onto Map):</span>
           <span style="font-size:0.78rem; color:var(--text-muted);">Drag any hardware icon directly onto the map grid, or click it to choose details and wire cables.</span>
         </div>
         <div class="topo-dock-items topo-pt-cards">
-          <button type="button" class="topo-dock-card topo-dock-cable" data-topo-tool="link" onclick="setTopoToolMode('link')" title="Click two devices on the map (or click ⚡ on any node) to draw a cable">
+          <button type="button" class="topo-dock-card topo-dock-cable" data-topo-tool="link" onclick="setTopoToolMode('link')" title="Click two devices on the map (or click on any node) to draw a cable">
             <span class="topo-dock-card-svg topo-cable-bolt">⚡</span>
             <span class="topo-dock-card-title">Quick Cable</span>
             <span class="topo-dock-card-sub">Wire 2 Devices</span>
@@ -1991,13 +1992,13 @@
           </div>
 
           <div class="filter-tab-pills" id="topoDeviceFilterTabs" style="margin-bottom:12px;">
-            <button type="button" class="filter-tab active" data-topo-dev-filter="problems" onclick="setTopoDeviceFilter('problems')">🚨 Problem / Down Devices (<span id="topoTabProblems">0</span>)</button>
+            <button type="button" class="filter-tab active" data-topo-dev-filter="problems" onclick="setTopoDeviceFilter('problems')">Problem / Down Devices (<span id="topoTabProblems">0</span>)</button>
             <button type="button" class="filter-tab" data-topo-dev-filter="all" onclick="setTopoDeviceFilter('all')">All Mapped Devices (<span id="topoTabAll">0</span>)</button>
-            <button type="button" class="filter-tab" data-topo-dev-filter="down" onclick="setTopoDeviceFilter('down')">🔴 Device Down (<span id="topoTabDown">0</span>)</button>
-            <button type="button" class="filter-tab" data-topo-dev-filter="disconnected" onclick="setTopoDeviceFilter('disconnected')">🔌 Disconnected (<span id="topoTabDisconnected">0</span>)</button>
-            <button type="button" class="filter-tab" data-topo-dev-filter="no_internet" onclick="setTopoDeviceFilter('no_internet')">🟠 No Internet (<span id="topoTabNoNet">0</span>)</button>
-            <button type="button" class="filter-tab" data-topo-dev-filter="degraded" onclick="setTopoDeviceFilter('degraded')">🟡 Degraded (<span id="topoTabDegraded">0</span>)</button>
-            <button type="button" class="filter-tab" data-topo-dev-filter="online" onclick="setTopoDeviceFilter('online')">🟢 Online (<span id="topoTabOnline">0</span>)</button>
+            <button type="button" class="filter-tab" data-topo-dev-filter="down" onclick="setTopoDeviceFilter('down')">Device Down (<span id="topoTabDown">0</span>)</button>
+            <button type="button" class="filter-tab" data-topo-dev-filter="disconnected" onclick="setTopoDeviceFilter('disconnected')">Disconnected (<span id="topoTabDisconnected">0</span>)</button>
+            <button type="button" class="filter-tab" data-topo-dev-filter="no_internet" onclick="setTopoDeviceFilter('no_internet')">No Internet (<span id="topoTabNoNet">0</span>)</button>
+            <button type="button" class="filter-tab" data-topo-dev-filter="degraded" onclick="setTopoDeviceFilter('degraded')">Degraded (<span id="topoTabDegraded">0</span>)</button>
+            <button type="button" class="filter-tab" data-topo-dev-filter="online" onclick="setTopoDeviceFilter('online')">Online (<span id="topoTabOnline">0</span>)</button>
           </div>
 
           <div class="device-list-table-wrap">
@@ -2027,9 +2028,9 @@
             </div>
             <div class="filter-tab-pills" id="topoLogFilterTabs">
               <button type="button" class="filter-tab active" data-topo-log-filter="all" onclick="setTopoLogFilter('all')">All Logs</button>
-              <button type="button" class="filter-tab" data-topo-log-filter="critical" onclick="setTopoLogFilter('critical')">🚨 Down &amp; Critical</button>
-              <button type="button" class="filter-tab" data-topo-log-filter="warning" onclick="setTopoLogFilter('warning')">⚠️ Warnings / Missing</button>
-              <button type="button" class="filter-tab" data-topo-log-filter="topology" onclick="setTopoLogFilter('topology')">🗺️ Ping Tests &amp; Map Edits</button>
+              <button type="button" class="filter-tab" data-topo-log-filter="critical" onclick="setTopoLogFilter('critical')">Down &amp; Critical</button>
+              <button type="button" class="filter-tab" data-topo-log-filter="warning" onclick="setTopoLogFilter('warning')">Warnings / Missing</button>
+              <button type="button" class="filter-tab" data-topo-log-filter="topology" onclick="setTopoLogFilter('topology')">Ping Tests &amp; Map Edits</button>
             </div>
           </div>
 
@@ -2075,14 +2076,14 @@
 
         <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
           <div class="filter-tab-pills" id="eventLogViewSwitcher" role="tablist" aria-label="Log view mode">
-            <button type="button" class="filter-tab active" data-log-view="history" onclick="switchEventLogView('history')" role="tab" aria-selected="true">📋 History Logs</button>
-            <button type="button" class="filter-tab" data-log-view="live" onclick="switchEventLogView('live')" role="tab" aria-selected="false">💻 Live Console</button>
+            <button type="button" class="filter-tab active" data-log-view="history" onclick="switchEventLogView('history')" role="tab" aria-selected="true">History Logs</button>
+            <button type="button" class="filter-tab" data-log-view="live" onclick="switchEventLogView('live')" role="tab" aria-selected="false">Live Console</button>
           </div>
           <a class="btn btn-secondary" id="btnExportHistoryCsv" href="/api/network/history/export" style="font-size: 0.78rem; text-decoration: none;">
-            📥 Export CSV
+            Export CSV
           </a>
           <button type="button" class="btn btn-secondary" onclick="clearEventLogs()" style="font-size: 0.78rem;">
-            🗑️ Clear Logs
+            Clear Logs
           </button>
         </div>
       </div>
@@ -2091,19 +2092,19 @@
       <div id="historyLogsPane">
         <div class="alert-ops-ribbon" style="margin-bottom: 14px;">
           <div class="ops-metric-item">
-            <div class="ops-label">MATCHING LOGS</div>
+            <div class="ops-label">Matching logs</div>
             <div class="ops-val" id="histStatTotal">0</div>
           </div>
           <div class="ops-metric-item">
-            <div class="ops-label">CRITICAL / OUTAGES</div>
+            <div class="ops-label">Critical / outages</div>
             <div class="ops-val crit" id="histStatCrit">0</div>
           </div>
           <div class="ops-metric-item">
-            <div class="ops-label">WARNINGS</div>
+            <div class="ops-label">Warnings</div>
             <div class="ops-val warn" id="histStatWarn">0</div>
           </div>
           <div class="ops-metric-item">
-            <div class="ops-label">INFO / RECOVERIES</div>
+            <div class="ops-label">Info / recoveries</div>
             <div class="ops-val res" id="histStatInfo">0</div>
           </div>
         </div>
@@ -2111,10 +2112,10 @@
         <div class="alert-filter-bar" style="margin-bottom: 12px; gap: 8px;">
           <div class="filter-tab-pills" id="historyCategoryTabs">
             <button type="button" class="filter-tab active" data-hist-cat="all" onclick="setHistoryCategory('all')">All History</button>
-            <button type="button" class="filter-tab" data-hist-cat="alerts" onclick="setHistoryCategory('alerts')">🚨 Outages &amp; Alerts</button>
-            <button type="button" class="filter-tab" data-hist-cat="devices" onclick="setHistoryCategory('devices')">📡 Devices &amp; IPs</button>
-            <button type="button" class="filter-tab" data-hist-cat="gaming" onclick="setHistoryCategory('gaming')">🎮 Game Activity</button>
-            <button type="button" class="filter-tab" data-hist-cat="system" onclick="setHistoryCategory('system')">⚙️ Scans &amp; System</button>
+            <button type="button" class="filter-tab" data-hist-cat="alerts" onclick="setHistoryCategory('alerts')">Outages &amp; Alerts</button>
+            <button type="button" class="filter-tab" data-hist-cat="devices" onclick="setHistoryCategory('devices')">Devices &amp; IPs</button>
+            <button type="button" class="filter-tab" data-hist-cat="gaming" onclick="setHistoryCategory('gaming')">Game Activity</button>
+            <button type="button" class="filter-tab" data-hist-cat="system" onclick="setHistoryCategory('system')">Scans &amp; System</button>
           </div>
           <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
             <select id="historySeveritySelect" class="form-control" style="width: auto; min-width: 130px; padding: 6px 10px; font-size: 0.8rem;" onchange="loadHistoryLogs(false)" aria-label="Filter by severity">
@@ -2132,7 +2133,7 @@
             <div class="filter-search-box" style="margin: 0;">
               <input type="search" id="historySearchInput" placeholder="Search IP, MAC, device, or message..." oninput="handleHistorySearch(this.value)">
             </div>
-            <button type="button" class="btn btn-secondary" onclick="loadHistoryLogs(false)" style="font-size: 0.78rem;">🔄 Refresh</button>
+            <button type="button" class="btn btn-secondary" onclick="loadHistoryLogs(false)" style="font-size: 0.78rem;">Refresh</button>
           </div>
         </div>
 
@@ -2163,28 +2164,28 @@
       <div id="liveConsolePane" style="display: none;">
         <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px;">
           <button type="button" class="btn btn-secondary" id="btnToggleTerminalTicks" onclick="toggleTerminalTicks()" style="font-size: 0.78rem;">
-            📡 Live Updates: ON
+            Live Updates: ON
           </button>
           <button type="button" class="btn btn-secondary" id="btnToggleTerminalScroll" onclick="toggleTerminalAutoScroll()" style="font-size: 0.78rem;">
-            ⬇ Auto-Scroll: ON
+            Auto-Scroll: ON
           </button>
           <button type="button" class="btn btn-secondary" id="btnToggleEventsAuto" onclick="toggleEventsAutoRefresh()" style="font-size: 0.78rem;">
             ⏸ Pause Stream
           </button>
           <button type="button" class="btn btn-secondary" id="btnRefreshEventsNow" onclick="refreshNetworkLogsNow()" style="font-size: 0.78rem;">
-            🔄 Refresh Now
+            Refresh Now
           </button>
         </div>
 
         <div class="alert-filter-bar" style="margin-bottom: 12px;">
           <div class="filter-tab-pills" id="eventLogFilterTabs">
             <button type="button" class="filter-tab active" data-ev-filter="all" onclick="setEventLogFilter('all')">All Activity</button>
-            <button type="button" class="filter-tab" data-ev-filter="critical" onclick="setEventLogFilter('critical')">🚨 Critical</button>
-            <button type="button" class="filter-tab" data-ev-filter="warning" onclick="setEventLogFilter('warning')">⚠️ Warnings</button>
-            <button type="button" class="filter-tab" data-ev-filter="info" onclick="setEventLogFilter('info')">🟢 Online &amp; Info</button>
-            <button type="button" class="filter-tab" data-ev-filter="device" onclick="setEventLogFilter('device')">📡 Devices, Router &amp; Scans</button>
-            <button type="button" class="filter-tab" data-ev-filter="gaming" onclick="setEventLogFilter('gaming')">🎮 Games</button>
-            <button type="button" class="filter-tab" data-ev-filter="topology" onclick="setEventLogFilter('topology')">🌐 WAN, Topology &amp; Pings</button>
+            <button type="button" class="filter-tab" data-ev-filter="critical" onclick="setEventLogFilter('critical')">Critical</button>
+            <button type="button" class="filter-tab" data-ev-filter="warning" onclick="setEventLogFilter('warning')">Warnings</button>
+            <button type="button" class="filter-tab" data-ev-filter="info" onclick="setEventLogFilter('info')">Online &amp; Info</button>
+            <button type="button" class="filter-tab" data-ev-filter="device" onclick="setEventLogFilter('device')">Devices, Router &amp; Scans</button>
+            <button type="button" class="filter-tab" data-ev-filter="gaming" onclick="setEventLogFilter('gaming')">Games</button>
+            <button type="button" class="filter-tab" data-ev-filter="topology" onclick="setEventLogFilter('topology')">WAN, Topology &amp; Pings</button>
           </div>
           <div class="filter-search-box">
             <input type="text" id="eventSearchInput" placeholder="Search logs by IP, device name, or message..." oninput="handleEventLogSearch(this.value)">
@@ -2466,10 +2467,10 @@
               Current Detections (<span id="fbTabActiveCount">0</span>)
             </button>
             <button type="button" class="filter-tab" data-fb-filter="app" onclick="setFacebookActivityFilter('app')">
-              📘 Facebook App (<span id="fbTabAppCount">0</span>)
+              Facebook App (<span id="fbTabAppCount">0</span>)
             </button>
             <button type="button" class="filter-tab" data-fb-filter="web" onclick="setFacebookActivityFilter('web')">
-              🌐 Facebook Website (<span id="fbTabWebCount">0</span>)
+              Facebook Website (<span id="fbTabWebCount">0</span>)
             </button>
             <button type="button" class="filter-tab" data-fb-filter="blocked" onclick="setFacebookActivityFilter('blocked')">
               Restricted (<span id="fbTabBlockedCount">0</span>)
@@ -2797,7 +2798,7 @@
               <label>3. Cable / Connection Type</label>
               <div class="topo-cable-grid" id="topoModalCableGrid"></div>
               <select id="topoNodeCableSelect" class="form-control" style="display: none;" onchange="selectTopoModalCableType(this.value)">
-                <option value="auto" selected>⚡ Auto Cable (Smart)</option>
+                <option value="auto" selected>Auto Cable (Smart)</option>
                 <option value="copper">Ethernet Cable (CAT6)</option>
                 <option value="fiber">Fiber Optic Cable</option>
                 <option value="wireless">Wi-Fi Wireless Link</option>
@@ -2842,7 +2843,7 @@
           <div class="form-group">
             <label for="topoLinkCableModalSelect">Cable Type</label>
             <select id="topoLinkCableModalSelect" class="form-control">
-              <option value="auto">⚡ Auto-Select Cable (Smart)</option>
+              <option value="auto">Auto-Select Cable (Smart)</option>
               <option value="copper">Ethernet Cable (CAT6)</option>
               <option value="fiber">Fiber Optic Cable</option>
               <option value="wireless">Wi-Fi Wireless Link</option>

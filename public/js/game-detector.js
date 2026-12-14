@@ -1118,7 +1118,7 @@ function renderWiresharkStatusBar(ws) {
     }
     if (encDns.length) {
       parts.push(
-        `<strong style="color:var(--accent-amber);">⚠️ Encrypted DNS Bypass:</strong> ` +
+        `<strong style="color:var(--accent-amber);">Encrypted DNS Bypass:</strong> ` +
           encDns
             .map(
               c =>

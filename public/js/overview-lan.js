@@ -278,21 +278,21 @@ function renderOverviewAndLanCardsAndList() {
   const markup = pageRows
     .map((row, idx) => {
       let statusClass = 'online';
-      let statusLabel = 'ONLINE';
-      if (!row.monitored && row.online) statusLabel = 'OBSERVED';
-      if (row.monitored && row.online && !row.directlyReachable) statusLabel = 'ARP OBSERVATION';
+      let statusLabel = 'Online';
+      if (!row.monitored && row.online) statusLabel = 'Observed';
+      if (row.monitored && row.online && !row.directlyReachable) statusLabel = 'Seen (ARP)';
       if (row.status === 'offline') {
         statusClass = 'offline';
-        statusLabel = row.monitored ? 'DEVICE DOWN' : 'OFFLINE';
+        statusLabel = row.monitored ? 'Device down' : 'Offline';
       } else if (row.connectivityState === 'ONLINE_NO_INTERNET') {
         statusClass = 'warning';
-        statusLabel = 'MONITOR WAN DOWN';
+        statusLabel = 'Monitor WAN down';
       } else if (row.status === 'warning') {
         statusClass = 'warning';
-        statusLabel = 'DEGRADED';
+        statusLabel = 'Degraded';
       } else if (row.status === 'unknown') {
         statusClass = 'warning';
-        statusLabel = row.connectivityState === 'ARP_OBSERVED' ? 'ARP OBSERVED' : 'PROBING';
+        statusLabel = row.connectivityState === 'ARP_OBSERVED' ? 'Seen (ARP)' : 'Probing';
       }
 
       const badges = [
@@ -352,7 +352,7 @@ function renderOverviewAndLanCardsAndList() {
         : (row.vendor || '—');
       const apAssocSubtext =
         row.apAssociation && (row.apAssociation.apName || row.apAssociation.apIp)
-          ? `<div style="font-size:0.78rem;color:var(--accent-cyan);margin-top:2px;">📡 Via ${esc(
+          ? `<div style="font-size:0.78rem;color:var(--accent-cyan);margin-top:2px;">Via ${esc(
               row.apAssociation.apName || row.apAssociation.apIp
             )}${row.apAssociation.band ? ` · ${esc(row.apAssociation.band)}` : ''}${
               row.apAssociation.rssi != null ? ` (${esc(row.apAssociation.rssi)} dBm)` : ''
@@ -365,9 +365,9 @@ function renderOverviewAndLanCardsAndList() {
           row.connectivityState === 'ONLINE_NO_INTERNET' ||
           row.status === 'warning') &&
         row.diagnosisSummary
-          ? `<div style="margin-top:3px;font-size:0.78rem;color:${
-              row.status === 'offline' ? 'var(--accent-red)' : 'var(--accent-amber)'
-            };font-weight:700;">⚠️ ${esc(row.diagnosisSummary)}</div>`
+          ? `<div class="dev-diag-note ${row.status === 'offline' ? 'is-down' : 'is-warn'}" title="${esc(
+              row.diagnosisSummary
+            )}">${esc(row.diagnosisSummary)}</div>`
           : '';
 
       return `
@@ -838,7 +838,7 @@ async function syncInfrastructureDevicesNow() {
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = '🔄 Sync Deployed APs & Switches';
+      btn.textContent = 'Sync Deployed APs & Switches';
     }
   }
 }
@@ -891,7 +891,7 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
     card.style.borderColor = 'var(--status-down-border)';
     if (statusBadge) {
       statusBadge.className = 'status-pill offline';
-      statusBadge.textContent = `🚨 ${downDevices.length} DEVICE(S) DOWN — FIX REQUIRED`;
+      statusBadge.textContent = `${downDevices.length} device${downDevices.length === 1 ? '' : 's'} down`;
     }
     if (headerIcon) {
       headerIcon.style.background = 'var(--status-down-bg)';
@@ -907,8 +907,8 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
       statusBadge.className = 'status-pill warning';
       statusBadge.textContent =
         noInternetDevices.length > 0
-          ? `🟠 MONITOR WAN DOWN · ${noInternetDevices.length} LAN DEVICES REACHABLE`
-          : `🟡 ${degradedDevices.length} DEGRADED LINK`;
+          ? `Monitor WAN down · ${noInternetDevices.length} LAN devices reachable`
+          : `${degradedDevices.length} degraded link${degradedDevices.length === 1 ? '' : 's'}`;
     }
     if (headerIcon) {
       headerIcon.style.background = 'var(--status-warn-bg)';
@@ -925,7 +925,7 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
     card.style.borderColor = 'var(--status-up-border)';
     if (statusBadge) {
       statusBadge.className = 'status-pill online';
-      statusBadge.textContent = `🟢 ALL ${totalInfra} APs & SWITCHES REACHABLE`;
+      statusBadge.textContent = `All ${totalInfra} APs & switches reachable`;
     }
     if (headerIcon) {
       headerIcon.style.background = 'var(--status-up-bg)';
@@ -966,26 +966,26 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
             ? 'var(--row-down-bg)'
             : 'var(--row-warn-bg)';
           const badgeHtml = isDown
-            ? '<span class="status-pill offline" style="font-weight:800;">🔴 DEVICE DOWN / UNREACHABLE</span>'
+            ? '<span class="status-pill offline" style="font-weight:800;">DEVICE DOWN / UNREACHABLE</span>'
             : isNoNet
-            ? '<span class="status-pill warning" style="font-weight:800;">🟠 LAN REACHABLE · MONITOR WAN DOWN</span>'
-            : '<span class="status-pill warning" style="font-weight:800;">🟡 DEGRADED LINK / PACKET LOSS</span>';
+            ? '<span class="status-pill warning" style="font-weight:800;">LAN REACHABLE · MONITOR WAN DOWN</span>'
+            : '<span class="status-pill warning" style="font-weight:800;">DEGRADED LINK / PACKET LOSS</span>';
 
           const devType = String(dev.type).toLowerCase();
           const roleIcon =
             devType === 'switch'
-              ? '🔀 Network Switch'
+              ? 'Network Switch'
               : devType === 'gateway'
-              ? '🌐 Main Router'
+              ? 'Main Router'
               : devType === 'router'
-              ? '🌐 Router'
-              : '📡 Wi-Fi Access Point';
+              ? 'Router'
+              : 'Wi-Fi Access Point';
 
           const defaultFixSteps = isDown
             ? [
                 `Check the PoE switch port feeding ${dev.name} (${dev.ip}, MAC ${dev.mac || 'N/A'}) — verify PoE and Link LEDs.`,
                 `Inspect or reseat the RJ45 Ethernet drop at ${dev.location || 'the device mount'} and confirm the power LED is lit.`,
-                `Power-cycle the PoE port for 10 seconds, then click '⚡ Re-Probe Now' to confirm recovery.`
+                `Power-cycle the PoE port for 10 seconds, then click 'Re-Probe Now' to confirm recovery.`
               ]
             : isNoNet
             ? [
@@ -996,7 +996,7 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
             : [
                 `Check the network cable for ${dev.ip} — make sure it connects at full Gigabit speed (1000 Mbps) instead of slow 100 Mbps mode.`,
                 `Inspect the RJ45 patch cable for ${dev.name} (${dev.ip}) for damaged twisted pairs or EMI.`,
-                `Run '⚡ Re-Probe Now' or Traceroute to verify packet stability.`
+                `Run 'Re-Probe Now' or Traceroute to verify packet stability.`
               ];
 
           const steps =
@@ -1041,7 +1041,7 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
                     <span class="mono-chip" style="color:var(--text-muted);">MAC: ${esc(
                       dev.observedMac || '—'
                     )}</span>
-                    <span style="font-size:0.78rem; color:var(--text-muted); font-weight:600;">📍 ${esc(
+                    <span style="font-size:0.78rem; color:var(--text-muted); font-weight:600;">${esc(
                       dev.location || dev.subnet || 'Office LAN'
                     )}</span>
                   </div>
@@ -1056,22 +1056,22 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
                     dev.id
                       ? `<button type="button" class="btn btn-primary btn-xs" onclick="probeMonitoredDevice(${inlineString(
                           dev.id
-                        )})">⚡ Re-Probe Now</button>`
+                        )})">Re-Probe Now</button>`
                       : ''
                   }
                   <button type="button" class="btn btn-secondary btn-xs" onclick="scanDevicePorts(${inlineString(
                     dev.ip
-                  )}, ${inlineString(dev.name)})">🛡️ Nmap Port Audit</button>
+                  )}, ${inlineString(dev.name)})">Nmap Port Audit</button>
                   <button type="button" class="btn btn-secondary btn-xs" onclick="quickTraceDevice(${inlineString(
                     dev.ip
-                  )})">🚀 Traceroute</button>
+                  )})">Traceroute</button>
                 </div>
               </div>
 
               <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap:12px; margin-top:8px;">
                 <div style="background:var(--bg-card); border:1px solid var(--border-subtle); border-radius:10px; padding:11px 14px;">
                   <div style="font-size:0.78rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--text-dim); font-weight:800; margin-bottom:4px;">
-                    🔍 What Went Wrong
+                    What Went Wrong
                   </div>
                   <div style="font-size:0.84rem; font-weight:800; color:${
                     isDown ? 'var(--accent-red)' : 'var(--accent-amber)'
@@ -1096,7 +1096,7 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
 
                 <div style="background:var(--bg-card); border:1px solid var(--border-subtle); border-radius:10px; padding:11px 14px;">
                   <div style="font-size:0.78rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--accent-cyan); font-weight:800; margin-bottom:6px;">
-                    🛠️ How to Fix It
+                    How to Fix It
                   </div>
                   <ol style="margin:0; padding-left:18px; font-size:0.81rem; color:var(--text-main); line-height:1.5;">
                     ${steps.map(step => `<li style="margin-bottom:3px;">${esc(step)}</li>`).join('')}
@@ -1158,20 +1158,20 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
               const t = String(dev.type || 'ap').toLowerCase();
               const roleBadge =
                 t === 'gateway'
-                  ? '<span class="status-pill new" style="font-size:0.78rem;">🌐 Main Router</span>'
+                  ? '<span class="status-pill new" style="font-size:0.78rem;">Main Router</span>'
                   : t === 'router'
-                  ? '<span class="status-pill new" style="font-size:0.78rem;">🌐 Router</span>'
+                  ? '<span class="status-pill new" style="font-size:0.78rem;">Router</span>'
                   : t === 'switch'
-                  ? '<span class="status-pill new" style="font-size:0.78rem;">🔀 Network Switch</span>'
-                  : '<span class="status-pill new" style="font-size:0.78rem;">📡 Wi-Fi AP</span>';
+                  ? '<span class="status-pill new" style="font-size:0.78rem;">Network Switch</span>'
+                  : '<span class="status-pill new" style="font-size:0.78rem;">Wi-Fi AP</span>';
 
               const netBadge = isDown
-                ? '<span class="status-pill offline">🔴 DOWN / OFFLINE</span>'
+                ? '<span class="status-pill offline">DOWN / OFFLINE</span>'
                 : isNoNet
-                ? '<span class="status-pill warning">🟠 LAN REACHABLE · MONITOR WAN DOWN</span>'
+                ? '<span class="status-pill warning">LAN REACHABLE · MONITOR WAN DOWN</span>'
                 : dev.status === 'warning'
-                ? '<span class="status-pill warning">🟡 SLOW / UNSTABLE</span>'
-                : '<span class="status-pill online">🟢 REACHABLE</span>';
+                ? '<span class="status-pill warning">SLOW / UNSTABLE</span>'
+                : '<span class="status-pill online">REACHABLE</span>';
 
               const portsInfo =
                 dev.openPorts && dev.openPorts.length
@@ -1223,12 +1223,12 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
                           dev.id
                             ? `<button type="button" class="btn btn-secondary btn-xs" onclick="probeMonitoredDevice(${inlineString(
                                 dev.id
-                              )})">⚡ Probe</button>`
+                              )})">Probe</button>`
                             : ''
                         }
                         <button type="button" class="btn btn-secondary btn-xs" onclick="scanDevicePorts(${inlineString(
                           dev.ip
-                        )}, ${inlineString(dev.name)})">🛡️ Ports</button>
+                        )}, ${inlineString(dev.name)})">Ports</button>
                       </div>
                     </div>
                   </td>

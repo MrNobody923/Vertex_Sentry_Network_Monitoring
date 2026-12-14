@@ -28,11 +28,11 @@ const TOPO_DEVICE_TYPES = [
 ];
 
 const TOPO_CABLE_TYPES = [
-  { value: 'auto', label: '⚡ Auto Cable' },
-  { value: 'copper', label: '🔌 Ethernet CAT6' },
-  { value: 'fiber', label: '💡 Fiber Optic' },
-  { value: 'wireless', label: '📶 Wi-Fi Wireless' },
-  { value: 'wan', label: '🌐 ISP WAN' }
+  { value: 'auto', label: 'Auto Cable' },
+  { value: 'copper', label: 'Ethernet CAT6' },
+  { value: 'fiber', label: 'Fiber Optic' },
+  { value: 'wireless', label: 'Wi-Fi Wireless' },
+  { value: 'wan', label: 'ISP WAN' }
 ];
 
 // Standard Vector Icons per Network Device Type
@@ -258,16 +258,16 @@ function renderTopologyKpis(topo) {
   if (badge) {
     if (critCount > 0) {
       badge.className = 'status-pill offline';
-      badge.textContent = `🚨 ${critCount} DOWN / ${probs} TOTAL ISSUE(S)`;
+      badge.textContent = `${critCount} down · ${probs} issue${probs === 1 ? '' : 's'}`;
     } else if (probs > 0) {
       badge.className = 'status-pill warning';
-      badge.textContent = `⚠️ ${probs} DEGRADED / NO-INTERNET`;
+      badge.textContent = `${probs} degraded or no internet`;
     } else if ((s.totalNodes ?? 0) === 0) {
       badge.className = 'status-pill new';
-      badge.textContent = 'MANUAL SETUP READY';
+      badge.textContent = 'Manual setup ready';
     } else {
       badge.className = 'status-pill online';
-      badge.textContent = `🟢 ALL ${s.totalNodes} TOPOLOGY NODES ONLINE`;
+      badge.textContent = `All ${s.totalNodes} nodes online`;
     }
   }
   if (headIcon) {
@@ -757,7 +757,7 @@ function renderTopologyInspector() {
     if (ln) {
       box.innerHTML = `
         <div class="topo-inspector-head">
-          <strong style="font-size:0.88rem;">🔌 Cable Connection</strong>
+          <strong style="font-size:0.88rem;">Cable Connection</strong>
           <span class="status-pill ${
             ln.linkHealth === 'online' ? 'online' : ln.linkHealth === 'down' || ln.linkHealth === 'disconnected' ? 'offline' : 'warning'
           }">${esc(String(ln.linkHealth || '').toUpperCase())}</span>
@@ -780,7 +780,7 @@ function renderTopologyInspector() {
     const problems = (topo.nodes || []).filter(n => n.isProblem);
     box.innerHTML = `
       <div class="topo-inspector-head">
-        <strong style="font-size:0.86rem;">🔍 Topology Inspector</strong>
+        <strong style="font-size:0.86rem;">Topology Inspector</strong>
         <span class="status-pill ${problems.length ? 'offline' : 'online'}">${problems.length} Issue(s)</span>
       </div>
       <div style="font-size:0.78rem; color:var(--text-muted);">
@@ -838,7 +838,7 @@ function renderTopologyInspector() {
         ? `<div style="background:var(--bg-card); border:1px solid var(--border-subtle); border-left:3px solid ${
             node.isProblem ? 'var(--accent-red)' : 'var(--accent-green)'
           }; border-radius:var(--radius-sm); padding:8px 10px; font-size:0.76rem;">
-             ${node.likelyFault ? `<div style="font-weight:800; color:var(--accent-red); margin-bottom:2px;">⚠️ ${esc(node.likelyFault)}</div>` : ''}
+             ${node.likelyFault ? `<div style="font-weight:800; color:var(--accent-red); margin-bottom:2px;">${esc(node.likelyFault)}</div>` : ''}
              <div style="color:var(--text-muted);">${esc(node.diagnosisSummary)}</div>
              ${
                Array.isArray(node.fixSteps) && node.fixSteps.length
@@ -869,11 +869,11 @@ function renderTopologyInspector() {
     </div>
 
     <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:auto;">
-      <button type="button" class="btn btn-primary btn-xs" onclick="sendTopologyPduPing(${inlineString(node.id)}, ${inlineString(node.id)})">⚡ Test Ping</button>
-      <button type="button" class="btn btn-secondary btn-xs" onclick="startQuickCableFromNode(event, ${inlineString(node.id)})">🔌 Connect Cable</button>
+      <button type="button" class="btn btn-primary btn-xs" onclick="sendTopologyPduPing(${inlineString(node.id)}, ${inlineString(node.id)})">Test Ping</button>
+      <button type="button" class="btn btn-secondary btn-xs" onclick="startQuickCableFromNode(event, ${inlineString(node.id)})">Connect Cable</button>
       ${
         node.ip
-          ? `<button type="button" class="btn btn-secondary btn-xs" onclick="scanDevicePorts(${inlineString(node.ip)}, ${inlineString(node.name)})">🛡️ Nmap</button>`
+          ? `<button type="button" class="btn btn-secondary btn-xs" onclick="scanDevicePorts(${inlineString(node.ip)}, ${inlineString(node.name)})">Nmap</button>`
           : ''
       }
       <button type="button" class="btn btn-secondary btn-xs" onclick="openEditTopologyNodeModal(${inlineString(node.id)})">✎ Edit</button>
@@ -1084,7 +1084,7 @@ function renderTopoConnectVisualGrid(editingNodeId = '') {
       const hs = n.healthState || 'unknown';
       const isLinked = alreadyLinked.has(n.id);
       const isPicked = !isLinked && topoModalSelectedPeers.has(n.id);
-      const tagTxt = isLinked ? '✓ Already Linked' : isPicked ? '✓ Will Connect Cable' : '🔌 Click to Connect';
+      const tagTxt = isLinked ? '✓ Already Linked' : isPicked ? '✓ Will Connect Cable' : 'Click to Connect';
       return `
         <button type="button"
                 class="topo-connect-card ${isPicked ? 'selected' : ''} ${isLinked ? 'already-linked' : ''}"
@@ -1134,7 +1134,7 @@ function openAddTopologyNodeModal(defaultType = 'gateway', coords = null) {
     if (pyEl) pyEl.value = String(coords.y);
     if (badgeEl) {
       badgeEl.style.display = 'inline-flex';
-      badgeEl.textContent = `📍 Map Spot (${Math.round(coords.x)}, ${Math.round(coords.y)})`;
+      badgeEl.textContent = `Map Spot (${Math.round(coords.x)}, ${Math.round(coords.y)})`;
     }
   } else {
     if (pxEl) pxEl.value = '';
@@ -1460,7 +1460,7 @@ async function clearAllTopology() {
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = '🗑️ Clear All';
+      btn.textContent = 'Clear All';
     }
   }
 }
@@ -1545,7 +1545,7 @@ async function animateTopologyPduPing(sourceId, targetId, res) {
 
   const pkt = document.createElement('div');
   pkt.className = 'topo-pdu-packet';
-  pkt.textContent = '✉️ PING';
+  pkt.textContent = 'PING';
 
   if (rawPath.length === 1) {
     // Single-node test ping: launch probe from just above the node into the device!

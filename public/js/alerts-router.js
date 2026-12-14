@@ -49,13 +49,13 @@ function renderAlertsCenter() {
     const liveCritical = liveAlerts.filter(a => a.severity === 'CRITICAL').length;
     const liveWarnings = liveAlerts.filter(a => a.severity === 'WARNING').length;
     if (liveCritical > 0) {
-      healthEl.textContent = `${liveCritical} CRITICAL`;
+      healthEl.textContent = `${liveCritical} critical`;
       healthEl.style.color = 'var(--accent-red)';
     } else if (liveWarnings > 0) {
-      healthEl.textContent = `${liveWarnings} WARNING${liveWarnings === 1 ? '' : 'S'}`;
+      healthEl.textContent = `${liveWarnings} warning${liveWarnings === 1 ? '' : 's'}`;
       healthEl.style.color = 'var(--accent-amber)';
     } else {
-      healthEl.textContent = liveAlerts.length ? 'NO CRITICAL OR WARNING ALERTS' : 'NO ACTIVE NETWORK ALERTS';
+      healthEl.textContent = liveAlerts.length ? 'No critical or warning alerts' : 'No active alerts';
       healthEl.style.color = 'var(--accent-green)';
     }
   }
@@ -103,13 +103,13 @@ function renderAlertsCenter() {
           : alert.verificationUnavailable
           ? 'Unconfirmed'
           : alert.category === 'gaming'
-          ? '🎮 Mobile Game Opened'
+          ? 'Mobile Game Opened'
           : alert.category === 'router'
-          ? '🔌 Router Cable'
+          ? 'Router Cable'
           : alert.category === 'isp'
-          ? '🌐 Internet WAN'
+          ? 'Internet WAN'
           : alert.type === 'HIGH_LATENCY_PACKET_LOSS'
-          ? '🟡 Slow / Loss'
+          ? 'Slow / Loss'
           : 'No probe reply';
       const fails = !alert.verificationUnavailable && alert.consecutiveFailures && alert.consecutiveFailures > 1
         ? `<span class="status-pill new">Failed ${alert.consecutiveFailures}x</span>`
@@ -123,7 +123,7 @@ function renderAlertsCenter() {
       const notes = (alert.notes || [])
         .map(
           n =>
-            `<div style="font-size:0.78rem; color:var(--text-muted); margin-top:4px;">💬 <strong>${esc(
+            `<div style="font-size:0.78rem; color:var(--text-muted); margin-top:4px;"><strong>${esc(
               n.author
             )}:</strong> ${esc(n.text)}</div>`
         )
@@ -135,15 +135,13 @@ function renderAlertsCenter() {
               <span class="status-pill ${isCrit ? 'offline' : isInfo ? 'new' : 'warning'}">${esc(
         alert.severity
       )}</span>
-              <span class="mono-chip" style="font-size:0.78rem;">${catLabel}</span>
+              <span class="mono-chip alert-cat-chip">${catLabel}</span>
               ${fails}
               <strong>${esc(alert.title)}</strong>
-              <code style="font-size:0.78rem; color:var(--accent-cyan);">${esc(
-                alert.target || alert.ip || ''
-              )}</code>
+              <span class="alert-target">${esc(alert.target || alert.ip || '')}</span>
               ${
                 alert.status === 'ACKNOWLEDGED'
-                  ? '<span class="status-pill new">ACKNOWLEDGED</span>'
+                  ? '<span class="status-pill new">Acknowledged</span>'
                   : ''
               }
             </div>
@@ -164,7 +162,7 @@ function renderAlertsCenter() {
                     .map(step => `<li>${esc(step)}</li>`)
                     .join('')}</ul>`
                 : alert.solution
-                ? `<p style="font-size:0.78rem; color:var(--text-dim); margin-top:4px;">🔧 <strong>Fix:</strong> ${esc(
+                ? `<p style="font-size:0.78rem; color:var(--text-dim); margin-top:4px;"><strong>Fix:</strong> ${esc(
                     alert.solution
                   )}</p>`
                 : ''
@@ -176,13 +174,13 @@ function renderAlertsCenter() {
             <button type="button" class="btn btn-secondary btn-xs" onclick="openIncident(${inlineString(alert.key)})">Incident details</button>
             ${alert.isDrill ? '' : `<button class="btn btn-secondary btn-xs" onclick="retestAlert(${inlineString(
               alert.key
-            )}, this)">🔄 Re-Test</button>`}
+            )}, this)">Re-Test</button>`}
             <button class="btn btn-secondary btn-xs" onclick="acknowledgeAlert(${inlineString(
               alert.key
-            )})">👁️ Acknowledge</button>
+            )})">Acknowledge</button>
             <button class="btn btn-secondary btn-xs" onclick="promptAlertNote(${inlineString(
               alert.key
-            )})">💬 Note</button>
+            )})">Note</button>
             <button class="btn btn-secondary btn-xs" onclick="dismissAlert(${inlineString(
               alert.key
             )}, this)">✕ Dismiss</button>
@@ -249,11 +247,11 @@ async function acknowledgeAllAlerts(btnEl) {
     if (btn) {
       btn.textContent = '✓ All Acknowledged';
       setTimeout(() => {
-        btn.textContent = prevText || '👁️ Acknowledge All';
+        btn.textContent = prevText || 'Acknowledge All';
       }, 2000);
     }
   } catch (err) {
-    if (btn) btn.textContent = prevText || '👁️ Acknowledge All';
+    if (btn) btn.textContent = prevText || 'Acknowledge All';
     alert(err.message);
   } finally {
     if (btn) btn.disabled = false;
@@ -277,7 +275,7 @@ async function retestAlert(key, btnEl) {
   } finally {
     if (btnEl) {
       btnEl.disabled = false;
-      btnEl.textContent = prevText || '🔄 Re-Test';
+      btnEl.textContent = prevText || 'Re-Test';
     }
   }
 }
