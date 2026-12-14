@@ -987,6 +987,22 @@ class ProbesMixin:
         self._evaluate_device(result)
         return result
 
+    def _last_seen_note(self, mac: object) -> str:
+        """" Last seen on the network ..." for a MAC the inventory has recorded, else an empty string."""
+        self = cast("Monitor", self)
+        mac_s = str(mac or "").strip().lower()
+        if not mac_s:
+            return ""
+        try:
+            with self._connect() as db:
+                row = db.execute("SELECT last_seen FROM discovered_devices WHERE mac=?", (mac_s,)).fetchone()
+            if not row or not row["last_seen"]:
+                return ""
+            seen = datetime.fromisoformat(str(row["last_seen"]).replace("Z", "+00:00")).astimezone()
+            return f" Last seen on the network {seen.strftime('%b %d, %I:%M %p')}."
+        except (ValueError, OSError):
+            return ""
+
     def _build_single_device_diagnosis(self, dev: dict, peer_devices: list[dict]) -> None:
         """Compute zero-guessing root-cause diagnosis & step-by-step fix instructions for IT team."""
         self = cast("Monitor", self)
@@ -1013,7 +1029,7 @@ class ProbesMixin:
         switch_label = (
             f"{nearest_switch['name']} ({nearest_switch['ip']})"
             if nearest_switch
-            else "Distribution PoE Switch"
+            else "the switch or access point it connects through"
         )
         gateway_ip = self.config.get("router", {}).get("ip", "192.168.0.1")
 
@@ -1049,19 +1065,35 @@ class ProbesMixin:
             else:
                 online_count = len(online_subnet_peers)
                 sibling_note = (
-                    f"Your Main Router ({gateway_ip}) and {online_count} nearby devices are working."
-                    if online_count > 0
-                    else f"Your network is active, but {ip} is not responding."
+                    f"{online_count} of {len(same_subnet_peers)} other monitored devices on {subnet} are responding."
+                    if same_subnet_peers
+                    else f"No other monitored device shares {subnet}."
                 )
+                seen_note = self._last_seen_note(dev.get("mac"))
                 unit_label = "Router" if dev_type in {"router", "gateway"} else "Device"
                 dev["diagnosisTitle"] = f"{unit_label} Not Responding ({ip})"
                 dev["likelyFault"] = "Power Off, Unplugged Cable, or Frozen Device"
-                dev["diagnosisSummary"] = f"{sibling_note} Only {name} ({ip}, MAC {mac}) is unreachable."
-                dev["fixSteps"] = [
-                    f"Check the network cable and power light on {name} ({ip}, MAC {mac}) connected via {switch_label}.",
-                    f"Look at the wall or ceiling plug for {ip} to make sure the cable did not come loose.",
-                    "Unplug power for 10 seconds and plug back in, then click '⚡ Re-Probe Now'.",
-                ]
+                dev["diagnosisSummary"] = (
+                    f"{sibling_note} {name} ({ip}, MAC {mac}) answered neither TCP nor ICMP.{seen_note}"
+                )
+                if dev_type == "device":
+                    on_wifi = "wi-fi" in str(dev.get("location") or "").lower()
+                    dev["fixSteps"] = [
+                        f"Check that {name} is switched on and not asleep.",
+                        "Make sure it is connected to the office Wi-Fi."
+                        if on_wifi
+                        else "Check its network cable and the link light on the port.",
+                        f"If it was moved, look for MAC {mac} in the Devices list. A new IP there means this "
+                        "entry needs its address updated.",
+                        "Click 'Re-Probe Now' once it is back.",
+                    ]
+                else:
+                    dev["fixSteps"] = [
+                        f"Check the network cable and power light on {name} ({ip}, MAC {mac}) "
+                        f"connected via {switch_label}.",
+                        f"Look at the wall or ceiling plug for {ip} to make sure the cable did not come loose.",
+                        "Unplug power for 10 seconds and plug back in, then click 'Re-Probe Now'.",
+                    ]
         elif state == "ONLINE_WAN_UNKNOWN":
             dev["diagnosisTitle"] = "Device reachable on LAN"
             dev["likelyFault"] = ""

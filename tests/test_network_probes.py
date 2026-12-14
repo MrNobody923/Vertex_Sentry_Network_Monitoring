@@ -185,6 +185,26 @@ class NetworkProbesTests(MonitorTestCase):
         self.assertEqual(unavailable["sampledAt"], rebooted["sampledAt"])
         self.assertEqual(self.monitor.get_switch_ports(device["id"])["ports"], rebooted["ports"])
 
+    def test_offline_pc_diagnosis_states_facts_and_invents_no_hardware(self):
+        pc = {
+            "name": "PC21",
+            "ip": "192.168.50.60",
+            "mac": "40:c7:3c:12:3f:8b",
+            "type": "device",
+            "subnet": "192.168.48.0/22",
+            "location": "Wi-Fi Zone 1",
+            "alive": False,
+            "connectivityState": "DEVICE_DOWN",
+        }
+        peer = {"ip": "192.168.50.1", "type": "router", "subnet": "192.168.48.0/22", "alive": True}
+        self.monitor._build_single_device_diagnosis(pc, [pc, peer])
+
+        text = " ".join([pc["diagnosisSummary"], *pc["fixSteps"]])
+        self.assertNotIn("PoE", text)
+        self.assertIn("1 of 1 other monitored devices", pc["diagnosisSummary"])
+        self.assertIn("Wi-Fi", text)
+        self.assertIn("40:c7:3c:12:3f:8b", text)
+
     def test_adaptive_probe_schedule_keeps_cached_clients_and_retries_first_failure(self):
         core = self.monitor.add_device({"name": "Core switch", "ip": "192.168.50.5", "type": "switch"})
         client = self.monitor.add_device({"name": "Client", "ip": "192.168.50.6", "type": "device"})

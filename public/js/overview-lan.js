@@ -868,6 +868,7 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
   const apCount = list.filter(d => String(d.type).toLowerCase() === 'ap').length;
   const swCount = list.filter(d => String(d.type).toLowerCase() === 'switch').length;
   const gwCount = list.filter(d => ['gateway', 'router'].includes(String(d.type).toLowerCase())).length;
+  const pcCount = list.filter(d => String(d.type).toLowerCase() === 'device').length;
 
   const setEl = (id, val) => {
     const el = document.getElementById(id);
@@ -877,7 +878,8 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
   setEl('triageTotalInfra', totalInfra);
   setEl(
     'triageTotalFoot',
-    `${gwCount} Routers/Gateways · ${swCount} Switches · ${apCount} Access Points`
+    `${gwCount} Routers/Gateways · ${swCount} Switches · ${apCount} Access Points` +
+      (pcCount ? ` · ${pcCount} PC${pcCount === 1 ? '' : 's'}` : '')
   );
   setEl('triageOnlineInternet', onlineWithInternet.length);
   setEl('triageDownCount', downDevices.length);
@@ -979,9 +981,17 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
               ? 'Main Router'
               : devType === 'router'
               ? 'Router'
+              : devType === 'device'
+              ? 'PC / Device'
               : 'Wi-Fi Access Point';
 
-          const defaultFixSteps = isDown
+          const defaultFixSteps = isDown && devType === 'device'
+            ? [
+                `Check that ${dev.name} is switched on and connected to the network.`,
+                `If it was moved, look for MAC ${dev.mac || 'N/A'} in the Devices list: a new IP there means this entry needs updating.`,
+                `Click 'Re-Probe Now' once it is back.`
+              ]
+            : isDown
             ? [
                 `Check the PoE switch port feeding ${dev.name} (${dev.ip}, MAC ${dev.mac || 'N/A'}) — verify PoE and Link LEDs.`,
                 `Inspect or reseat the RJ45 Ethernet drop at ${dev.location || 'the device mount'} and confirm the power LED is lit.`,
@@ -1163,6 +1173,8 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
                   ? '<span class="status-pill new" style="font-size:0.78rem;">Router</span>'
                   : t === 'switch'
                   ? '<span class="status-pill new" style="font-size:0.78rem;">Network Switch</span>'
+                  : t === 'device'
+                  ? '<span class="status-pill new" style="font-size:0.78rem;">PC / Device</span>'
                   : '<span class="status-pill new" style="font-size:0.78rem;">Wi-Fi AP</span>';
 
               const netBadge = isDown
@@ -1195,7 +1207,7 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
                     dev.ip
                   )}</td>
                   <td class="mono" style="font-size:0.78rem; color:var(--text-muted);">${esc(
-                    dev.observedMac || '—'
+                    dev.observedMac || (dev.mac ? `${dev.mac} (saved)` : '—')
                   )}</td>
                   <td class="mono" style="font-size:0.78rem;">${esc(portsInfo)}</td>
                   <td class="mono">
