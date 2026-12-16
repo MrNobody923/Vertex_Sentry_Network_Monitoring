@@ -90,6 +90,40 @@ class InventoryTests(MonitorTestCase):
         self.assertIsNone(result["packetLossPct"])
         self.assertEqual(self.monitor.history[device["ip"]], [])
 
+    def _probe_with_arp(self, device, arp_map, gateways=()):
+        with (
+            patch.object(self.monitor, "_probe_tcp_socket", return_value=(False, False, None)),
+            patch.object(self.monitor, "_probe_icmp", return_value=(True, 4.0)),
+            patch.object(self.monitor, "_live_arp_map", return_value=arp_map),
+            patch.object(self.monitor, "_known_local_gateways", return_value=set(gateways)),
+        ):
+            return self.monitor.probe_device(device)
+
+    def test_reply_from_ip_taken_by_another_mac_is_not_online(self):
+        device = {"id": "deco", "name": "Deco", "ip": "10.20.10.30", "type": "ap", "mac": "98:03:8e:c3:be:0c"}
+        result = self._probe_with_arp(device, {"10.20.10.30": "58:05:d9:2d:a3:12"})
+        self.assertFalse(result["alive"])
+        self.assertEqual(result["status"], "offline")
+        self.assertEqual(result["addressTakenBy"], "58:05:d9:2d:a3:12")
+        self.assertIn("another device", result["probeMethod"])
+        self.assertIsNone(result["latencyMs"])
+
+    def test_matching_mac_same_oui_and_gateway_mac_stay_online(self):
+        device = {"id": "deco", "name": "Deco", "ip": "10.20.10.31", "type": "ap", "mac": "98:03:8e:c3:be:0c"}
+        for arp in ("98:03:8e:c3:be:0c", "98:03:8e:c3:be:0d"):
+            result = self._probe_with_arp(device, {device["ip"]: arp})
+            self.assertTrue(result["alive"], arp)
+            self.assertNotIn("addressTakenBy", result)
+        # Routed device: ARP shows the gateway's MAC through proxy ARP.
+        result = self._probe_with_arp(
+            device, {device["ip"]: "aa:aa:aa:aa:aa:01", "10.20.10.1": "aa:aa:aa:aa:aa:01"}, gateways={"10.20.10.1"}
+        )
+        self.assertTrue(result["alive"])
+        # No saved MAC or a placeholder MAC never conflicts.
+        for saved in ("", "02:00:0a:14:0a:1f"):
+            result = self._probe_with_arp({**device, "mac": saved}, {device["ip"]: "58:05:d9:2d:a3:12"})
+            self.assertTrue(result["alive"], saved)
+
     def test_ip_change_is_recorded_and_mac_remains_the_asset_identity(self):
         self.monitor._upsert_inventory(self.discovered_device())
         self.monitor._upsert_inventory(self.discovered_device("192.168.10.21"))

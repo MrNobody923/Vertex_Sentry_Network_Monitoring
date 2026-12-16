@@ -284,8 +284,8 @@ class ProbesMixin:
         latency = float(match.group(1)) if match else (time.perf_counter() - started) * 1000
         return True, round(latency, 1)
 
-    def _is_arp_neighbor_alive(self, ip: str, expected_mac: str = "") -> bool:
-        """Check whether ip has a live dynamic L2 neighbor entry in the OS ARP cache (for firewall-shielded hosts)."""
+    def _live_arp_map(self) -> dict[str, str] | None:
+        """Dynamic IP -> MAC entries from the OS ARP cache (cached 8 s), or None when unavailable."""
         self = cast("Monitor", self)
         if (
             getattr(self, "_skip_live_probe_in_test", False)
@@ -293,11 +293,11 @@ class ProbesMixin:
             or hasattr(self._probe_tcp_socket, "assert_called")
             or not hasattr(self, "_read_arp_entries")
         ):
-            return False
+            return None
         os_mod = runtime_attr("os", os)
         subproc_mod = runtime_attr("subprocess", subprocess)
         if hasattr(subproc_mod.run, "assert_called"):
-            return False
+            return None
         now_m = time.monotonic()
         arp_map: dict[str, str] | None = getattr(self, "_live_arp_cache_map", None)
         arp_ts: float = getattr(self, "_live_arp_cache_ts", 0.0)
@@ -314,7 +314,39 @@ class ProbesMixin:
                 self._live_arp_cache_map = arp_map
                 self._live_arp_cache_ts = now_m
             except Exception:
-                return False
+                return None
+        return arp_map
+
+    def _arp_mac_taken_by_other(self, ip: str, expected_mac: str) -> str:
+        """Return the foreign MAC when another device now holds ip, else "".
+
+        Only a clear swap counts. Same-OUI near matches (one device with several radios), gateway MACs
+        (proxy ARP for other subnets), and placeholder or missing saved MACs are never conflicts.
+        """
+        self = cast("Monitor", self)
+        expected = str(expected_mac or "").strip().lower().replace("-", ":")
+        if len(expected) != 17 or expected.startswith("02:00:"):
+            return ""
+        arp_map = self._live_arp_map()
+        if not arp_map:
+            return ""
+        found = arp_map.get(str(ip).strip(), "")
+        if not found or found == expected or found[:14] == expected[:14]:
+            return ""
+        try:
+            gateway_macs = {arp_map[g] for g in self._known_local_gateways() if g in arp_map}
+        except Exception:
+            gateway_macs = set()
+        if found in gateway_macs:
+            return ""
+        return found
+
+    def _is_arp_neighbor_alive(self, ip: str, expected_mac: str = "") -> bool:
+        """Check whether ip has a live dynamic L2 neighbor entry in the OS ARP cache (for firewall-shielded hosts)."""
+        self = cast("Monitor", self)
+        arp_map = self._live_arp_map()
+        if arp_map is None:
+            return False
         found_mac = arp_map.get(str(ip).strip())
         if not found_mac:
             return False
@@ -846,8 +878,15 @@ class ProbesMixin:
         if not tcp_alive and not icmp_alive:
             # Confirm once before flagging DEVICE_DOWN to avoid false alarms from 1-packet Wi-Fi loss
             icmp_alive, icmp_latency = self._probe_icmp(ip, timeout_ms=1100)
+        # A reply only proves the saved device is up if the IP still maps to its MAC. DHCP can hand the
+        # address to a phone or printer; its replies must not keep the old device online.
+        foreign_mac = self._arp_mac_taken_by_other(ip, str(device.get("mac") or ""))
+        if foreign_mac:
+            tcp_alive = icmp_alive = False
+            open_ports = []
+            best_latency = icmp_latency = None
         arp_alive = False
-        if not tcp_alive and not icmp_alive:
+        if not tcp_alive and not icmp_alive and not foreign_mac:
             arp_alive = self._is_arp_neighbor_alive(ip, expected_mac=str(device.get("mac") or ""))
         alive = tcp_alive or icmp_alive or arp_alive
         latency = icmp_latency if icmp_alive and icmp_latency is not None else best_latency
@@ -889,6 +928,8 @@ class ProbesMixin:
             probe_method = "TCP Stack Active (RST)"
         elif arp_alive:
             probe_method = "ARP cache observation"
+        elif foreign_mac:
+            probe_method = f"Address taken by another device ({foreign_mac})"
 
         samples = self.history.setdefault(ip, [])
         if not arp_alive:
@@ -914,6 +955,7 @@ class ProbesMixin:
         high_loss = int(thresholds.get("packetLossWarningPct", 5))
         high_latency = float(thresholds.get("highLatencyMs", 80))
 
+        result_extra = {"addressTakenBy": foreign_mac} if foreign_mac else {}
         if arp_alive:
             status = "unknown"
             connectivity_state = "ARP_OBSERVED"
@@ -962,12 +1004,15 @@ class ProbesMixin:
             "jitterMs": jitter,
             "status": status,
             "lastChecked": now_iso,
+            **result_extra,
         }
 
         # Sync live probe status back into discovered_devices so inventory and devices match
         try:
             with self._connect() as db:
-                if alive and not arp_alive:
+                if foreign_mac:
+                    pass  # the IP belongs to another device now; do not touch inventory rows by IP
+                elif alive and not arp_alive:
                     db.execute(
                         """UPDATE discovered_devices SET is_online=1, last_seen=? WHERE mac=(
                                SELECT mac FROM discovered_devices WHERE ip=?

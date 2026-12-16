@@ -263,6 +263,32 @@ class DjangoDashboardTests(unittest.TestCase):
             self.assertEqual(response.status_code, 303)
             self.assertTrue(response.headers["Location"].startswith(expected))
 
+    def test_login_locks_after_repeated_failures_and_recovers_on_success(self):
+        import re
+
+        from pulse_monitor import staff
+
+        staff._login_failures.clear()
+        anon = Client(HTTP_HOST="localhost:3000", REMOTE_ADDR="10.9.9.9")
+
+        def attempt(password):
+            page = anon.get("/login/")
+            token = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', page.content.decode()).group(1)
+            return anon.post(
+                "/login/",
+                {"username": "admin_test", "password": password, "csrfmiddlewaretoken": token},
+            )
+
+        for _ in range(staff.LOGIN_MAX_FAILURES):
+            self.assertEqual(attempt("wrong-password").status_code, 200)
+        # Locked: even the correct password is refused until the window passes.
+        locked = attempt("StrongPass!234")
+        self.assertEqual(locked.status_code, 429)
+        self.assertIn("Too many failed", locked.content.decode())
+        staff._login_failures.clear()
+        self.assertEqual(attempt("StrongPass!234").status_code, 302)
+        staff._login_failures.clear()
+
     def test_login_page_branding_csrf_and_safe_redirect(self):
         import re
 

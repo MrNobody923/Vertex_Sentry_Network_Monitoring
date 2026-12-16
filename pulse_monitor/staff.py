@@ -1,6 +1,8 @@
 """Staff session and machine access rules for the dashboard."""
 
 import secrets
+import threading
+import time
 
 from django.contrib.auth.forms import AuthenticationForm
 from django.contrib.auth.views import LoginView, redirect_to_login
@@ -38,10 +40,64 @@ class StaffLoginForm(AuthenticationForm):
             raise ValidationError("This account does not have dashboard access.")
 
 
+LOGIN_MAX_FAILURES = 5
+LOGIN_LOCK_SECONDS = 15 * 60
+_login_failures: dict[str, list[float]] = {}
+_login_lock = threading.Lock()
+
+
+def _login_key(request, username: str = "") -> str:
+    return f"{request.META.get('REMOTE_ADDR', '')}|{username.strip().lower()}"
+
+
+def login_locked(request, username: str = "") -> bool:
+    """True while this address (or this username from anywhere) has too many recent failures."""
+    now = time.monotonic()
+    with _login_lock:
+        for key in (_login_key(request), _login_key(request, username)):
+            recent = [t for t in _login_failures.get(key, []) if now - t < LOGIN_LOCK_SECONDS]
+            _login_failures[key] = recent
+            if len(recent) >= LOGIN_MAX_FAILURES:
+                return True
+    return False
+
+
+def record_login_failure(request, username: str = "") -> None:
+    now = time.monotonic()
+    with _login_lock:
+        for key in (_login_key(request), _login_key(request, username)):
+            _login_failures.setdefault(key, []).append(now)
+        if len(_login_failures) > 5000:
+            for key in [k for k, v in _login_failures.items() if not v or now - v[-1] >= LOGIN_LOCK_SECONDS]:
+                del _login_failures[key]
+
+
+def clear_login_failures(request, username: str = "") -> None:
+    with _login_lock:
+        for key in (_login_key(request), _login_key(request, username)):
+            _login_failures.pop(key, None)
+
+
 class StaffLoginView(LoginView):
     template_name = "staff_login.html"
     authentication_form = StaffLoginForm
     redirect_authenticated_user = True
+
+    def post(self, request, *args, **kwargs):
+        username = str(request.POST.get("username", ""))[:150]
+        if login_locked(request, username):
+            form = self.get_form()
+            form.add_error(None, "Too many failed sign-in attempts. Wait 15 minutes and try again.")
+            return self.render_to_response(self.get_context_data(form=form), status=429)
+        return super().post(request, *args, **kwargs)
+
+    def form_valid(self, form):
+        clear_login_failures(self.request, form.get_user().get_username())
+        return super().form_valid(form)
+
+    def form_invalid(self, form):
+        record_login_failure(self.request, str(self.request.POST.get("username", ""))[:150])
+        return super().form_invalid(form)
 
     def get_default_redirect_url(self):
         return "/"

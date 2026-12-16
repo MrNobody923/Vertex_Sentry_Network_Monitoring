@@ -158,11 +158,28 @@ def _print_startup_banner(bind_host: str, port: int, device_poll_sec: int, *, as
     print("=======================================================", flush=True)
 
 
+def _tls_settings() -> tuple[str, str, int] | None:
+    """(cert, key, port) when an HTTPS certificate is configured and present, else None."""
+    cert = os.environ.get("PULSE_TLS_CERT", "").strip()
+    key = os.environ.get("PULSE_TLS_KEY", "").strip()
+    if not cert or not key:
+        return None
+    if not (os.path.isfile(cert) and os.path.isfile(key)):
+        print(f"[Vertex Sentry] HTTPS disabled: certificate or key not found ({cert}).", flush=True)
+        return None
+    return cert, key, int(os.environ.get("PULSE_TLS_PORT", "3443"))
+
+
 def run_server(port: int = PORT) -> None:
     import django
 
     mon = _active_monitor()
     bind_host = os.environ.get("PULSE_BIND_HOST", "127.0.0.1")
+    tls = _tls_settings()
+    tls_host = bind_host
+    if tls:
+        # With HTTPS on, plain HTTP is for this PC only (local sensors and device controls).
+        bind_host = "127.0.0.1"
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "pulse_monitor.django_settings")
     django.setup()
     call_command("migrate", interactive=False, verbosity=0)
@@ -206,10 +223,37 @@ def run_server(port: int = PORT) -> None:
             access_log=False,
         )
         uv_server = uvicorn_mod.Server(uv_config)
+        tls_server = None
+        tls_sock = None
+        if tls:
+            tls_cert, tls_key, tls_port = tls
+            tls_sock = _bind_exclusive_socket(tls_host, tls_port)
+            tls_server = uvicorn_mod.Server(
+                uvicorn_mod.Config(
+                    app=asgi_app,
+                    host=tls_host,
+                    port=tls_port,
+                    ws="websockets-sansio",
+                    log_level="warning",
+                    access_log=False,
+                    lifespan="off",
+                    ssl_certfile=tls_cert,
+                    ssl_keyfile=tls_key,
+                )
+            )
 
         with ExitStack() as cleanup:
             for listen_sock in listen_socks:
                 cleanup.callback(listen_sock.close)
+            if tls_server is not None and tls_sock is not None:
+                cleanup.callback(tls_sock.close)
+                tls_thread = threading.Thread(
+                    target=tls_server.run, kwargs={"sockets": [tls_sock]}, daemon=True, name="https-listener"
+                )
+                tls_thread.start()
+                cleanup.callback(tls_thread.join, timeout=3.0)
+                cleanup.callback(setattr, tls_server, "should_exit", True)
+                print(f"  HTTPS listener: {tls_host}:{tls[2]} (office access)", flush=True)
             _print_startup_banner(
                 bind_host, actual_port, mon.device_probe_interval({"type": "gateway"}), asgi_ws=True
             )

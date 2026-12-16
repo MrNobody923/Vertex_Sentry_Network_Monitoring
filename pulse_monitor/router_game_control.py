@@ -279,6 +279,7 @@ class TPLinkEncryptedControl:
         self.scheme = scheme
         self._lock = threading.RLock()
         self.stok = ""
+        self._sysauth = ""
         self._aes_key = ""
         self._aes_iv = ""
         self._hash = ""
@@ -312,18 +313,21 @@ class TPLinkEncryptedControl:
     def _post_unencrypted(self, path: str, fields: dict[str, Any], timeout: float = 2.5) -> dict[str, Any] | None:
         url = f"{self.scheme}://{self.host}:{self.port}{path}"
         body = urllib.parse.urlencode(fields).encode("utf-8")
-        req = urllib.request.Request(
-            url,
-            data=body,
-            headers={
-                "Content-Type": "application/x-www-form-urlencoded",
-                "Cache-Control": "no-cache",
-                "User-Agent": "Pulse/2.1",
-            },
-        )
+        headers = {
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Cache-Control": "no-cache",
+            "User-Agent": "Pulse/2.1",
+        }
+        # Newer BE firmware ties the session to a `sysauth` cookie set at login.
+        if self.stok and getattr(self, "_sysauth", ""):
+            headers["Cookie"] = f"sysauth={self._sysauth}"
+        req = urllib.request.Request(url, data=body, headers=headers)
         ctx = ssl._create_unverified_context() if self.scheme == "https" else None
         try:
             with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+                for cookie in resp.headers.get_all("Set-Cookie") or []:
+                    if cookie.startswith("sysauth="):
+                        self._sysauth = cookie.split(";", 1)[0][len("sysauth="):]
                 return json.loads(resp.read(131072).decode("utf-8", "ignore"))
         except Exception:
             return None
@@ -435,7 +439,7 @@ class TPLinkEncryptedControl:
         self.last_error = f"Router {self.host} login failed ({err_code or 'unrecognized response'})."
         return False
 
-    def request_encrypted(self, endpoint: str, **fields: Any) -> dict[str, Any] | None:
+    def request_encrypted(self, endpoint: str, _timeout: float = 9.0, **fields: Any) -> dict[str, Any] | None:
         with self._lock:
             if not self.stok:
                 return None
@@ -460,7 +464,7 @@ class TPLinkEncryptedControl:
             raw = self._post_unencrypted(
                 f"/cgi-bin/luci/;stok={enc_stok}{ep}",
                 {"sign": sign_hex, "data": ct_b64},
-                timeout=3.5,
+                timeout=_timeout,
             )
             if not isinstance(raw, dict) or not isinstance(raw.get("data"), str) or not raw["data"]:
                 if isinstance(raw, dict) and str(raw.get("errorcode") or "") == "timeout":
@@ -551,9 +555,14 @@ class TPLinkEncryptedControl:
         # mode == "cut" -> TP-Link BE3600 Access Control Blacklist
         en_res = self.request_encrypted("/admin/access_control?form=enable", operation="read")
         md_res = self.request_encrypted("/admin/access_control?form=mode", operation="read")
-        bl_res = self.request_encrypted("/admin/access_control?form=black_list", operation="load")
-        if not (isinstance(en_res, dict) and isinstance(md_res, dict) and isinstance(bl_res, dict)):
+        # BE230 firmware 1.2.x never answers this read (the router's own page hangs too),
+        # so a silent reply means "unreadable", not "failed".
+        bl_res = self.request_encrypted("/admin/access_control?form=black_list", _timeout=4.0, operation="load")
+        if not (isinstance(en_res, dict) and isinstance(md_res, dict)):
             return None
+        unreadable = not isinstance(bl_res, dict)
+        if unreadable:
+            bl_res = {}
         en_data = en_res.get("data") if isinstance(en_res.get("data"), dict) else {}
         md_data = md_res.get("data") if isinstance(md_res.get("data"), dict) else {}
         ac_mode = str(md_data.get("access_mode") or md_data.get("mode") or "black").strip().lower()
@@ -575,7 +584,7 @@ class TPLinkEncryptedControl:
                     "name": str(row.get("name") or ""),
                     "acWasOff": not ac_enabled,
                 }
-        return {"present": False, "acWasOff": not ac_enabled}
+        return {"present": False, "acWasOff": not ac_enabled, "unreadable": unreadable}
 
     def change(self, plan: dict[str, Any], restore: bool = False) -> bool:
         mode = plan["mode"]
@@ -609,10 +618,12 @@ class TPLinkEncryptedControl:
 
         # mode == "cut"
         if restore:
-            if not current.get("present"):
+            unreadable = bool(current.get("unreadable"))
+            if not current.get("present") and not unreadable:
                 return True
             idx = int(current.get("index") or 0)
-            key = str(current.get("key") or f"key-{idx}")
+            # The router keys deny-list entries by MAC, so this works even when the list can't be read.
+            key = str(current.get("key") or (mac if unreadable else f"key-{idx}"))
             rem = self.request_encrypted(
                 "/admin/access_control?form=black_list",
                 operation="remove",
@@ -623,6 +634,8 @@ class TPLinkEncryptedControl:
                 return False
             if before.get("acWasOff"):
                 self.request_encrypted("/admin/access_control?form=enable", operation="write", enable="off")
+            if unreadable:
+                return True
             check = self.read(mode, mac)
             return check is not None and not check.get("present")
 
@@ -638,6 +651,8 @@ class TPLinkEncryptedControl:
         )
         if not isinstance(ins, dict) or ins.get("success") is not True:
             return False
+        if current.get("unreadable"):
+            return True
         check = self.read(mode, mac)
         return check is not None and bool(check.get("present"))
 

@@ -998,7 +998,18 @@ class HostGameSensor:
             self._dns_forward_failures += 1
         return None
 
+    @staticmethod
+    def _dns_client_allowed(client_ip: str) -> bool:
+        """Only answer LAN clients, so the forwarder can never act as an open resolver."""
+        try:
+            addr = ipaddress.ip_address(client_ip)
+        except ValueError:
+            return False
+        return addr.is_private or addr.is_loopback or addr.is_link_local
+
     def _handle_dns_udp_packet(self, sock: socket.socket, raw: bytes, client_addr: tuple[str, int]) -> None:
+        if not self._dns_client_allowed(client_addr[0]):
+            return
         reply = self._process_dns_query(raw, client_addr[0])
         if reply:
             try:
@@ -1024,6 +1035,9 @@ class HostGameSensor:
         return True
 
     def _handle_dns_tcp_client(self, conn: socket.socket, client_addr: tuple[str, int]) -> None:
+        if not self._dns_client_allowed(client_addr[0]):
+            conn.close()
+            return
         try:
             conn.settimeout(2.0)
             hdr = bytearray()

@@ -5,6 +5,16 @@ from django.http.request import HttpHeaders
 from tests.support import MonitorTestCase
 
 
+class DnsForwarderAccessTests(MonitorTestCase):
+    def test_forwarder_answers_only_lan_clients(self):
+        from host_game_sensor import HostGameSensor
+
+        for ip in ("192.168.2.40", "10.1.2.3", "172.16.5.5", "127.0.0.1", "169.254.1.1"):
+            self.assertTrue(HostGameSensor._dns_client_allowed(ip), ip)
+        for ip in ("8.8.8.8", "93.184.216.34", "2001:4860:4860::8888", "not-an-ip", ""):
+            self.assertFalse(HostGameSensor._dns_client_allowed(ip), ip)
+
+
 class GameMonitoringTests(MonitorTestCase):
     def test_facebook_history_does_not_inherit_current_inventory_owner(self):
         self.monitor._skip_live_probe_in_test = True

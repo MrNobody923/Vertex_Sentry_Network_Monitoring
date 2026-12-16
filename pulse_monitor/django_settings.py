@@ -72,7 +72,10 @@ LOGIN_REDIRECT_URL = "/"
 LOGOUT_REDIRECT_URL = LOGIN_URL
 CSRF_FAILURE_VIEW = "pulse_monitor.staff.csrf_failure"
 _port = os.environ.get("PORT", "3000")
+_tls_port = os.environ.get("PULSE_TLS_PORT", "3443")
 CSRF_TRUSTED_ORIGINS = [
+    f"https://localhost:{_tls_port}",
+    f"https://127.0.0.1:{_tls_port}",
     f"http://localhost:{_port}",
     f"http://127.0.0.1:{_port}",
     f"https://localhost:{_port}",
@@ -81,7 +84,13 @@ CSRF_TRUSTED_ORIGINS = [
 for _h in ALLOWED_HOSTS:
     if _h and not _h.startswith("[") and _h not in {"localhost", "127.0.0.1"}:
         CSRF_TRUSTED_ORIGINS.extend(
-            [f"http://{_h}", f"https://{_h}", f"http://{_h}:{_port}", f"https://{_h}:{_port}"]
+            [
+                f"http://{_h}",
+                f"https://{_h}",
+                f"http://{_h}:{_port}",
+                f"https://{_h}:{_port}",
+                f"https://{_h}:{_tls_port}",
+            ]
         )
 STATIC_URL = "/static/"
 SESSION_COOKIE_AGE = 8 * 3600
