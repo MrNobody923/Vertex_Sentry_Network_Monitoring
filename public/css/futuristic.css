@@ -348,10 +348,10 @@ html:not([data-theme="light"]) .kuma-stat-value {
 
 /* ---------- Header ---------- */
 .app-header {
-  background: rgba(5, 9, 18, 0.94);
+  background: #050912;
 }
 
-[data-theme="light"] .app-header { background: rgba(255, 255, 255, 0.96); }
+[data-theme="light"] .app-header { background: #ffffff; }
 
 .app-header::after {
   content: "";

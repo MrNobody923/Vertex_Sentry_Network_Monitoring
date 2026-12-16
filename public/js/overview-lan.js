@@ -1049,7 +1049,7 @@ function renderDownedDevicesTriageBoard(monitoredRows) {
                       dev.ip
                     )}</span>
                     <span class="mono-chip" style="color:var(--text-muted);">MAC: ${esc(
-                      dev.observedMac || '—'
+                      dev.observedMac || (dev.mac ? `${dev.mac} (saved)` : '—')
                     )}</span>
                     <span style="font-size:0.78rem; color:var(--text-muted); font-weight:600;">${esc(
                       dev.location || dev.subnet || 'Office LAN'
