@@ -59,15 +59,29 @@ SHARED_META_SSO_DOMAINS: frozenset[str] = frozenset(
 )
 
 # Facebook app hosts. One hit confirms the app, unless Messenger or Instagram was seen in the last 15 s.
+# Only hosts that mean the app is being used: video playback, image upload and the iOS media hosts.
 DIRECT_FACEBOOK_APP_DOMAINS: frozenset[str] = frozenset(
     {
         "lookaside.facebook.com",
-        "b-api.facebook.com",
-        "b-graph.facebook.com",
-        "b-graph-fallback.facebook.com",
         "graph-video.facebook.com",
         "fblite.c10r.facebook.com",
         "facebook.c10r.facebook.com",
+    }
+)
+
+# Shared SDK and Graph hosts. They need one Facebook media host within 20 s, so Shopee or Viber SDK calls
+# do not count, while the iOS app is still detected in under 0.5 s. The Android app's own API hosts
+# (b-graph, b-api, z-*-graph) are here too: the installed app calls them in the background for push and
+# sync with the screen off, so one lookup is not proof that anyone opened Facebook.
+SDK_CORROBORATED_APP_DOMAINS: frozenset[str] = frozenset(
+    {
+        "graph.facebook.com",
+        "graph-fallback.facebook.com",
+        "api.facebook.com",
+        "api-read.facebook.com",
+        "b-api.facebook.com",
+        "b-graph.facebook.com",
+        "b-graph-fallback.facebook.com",
         "z-m-graph.facebook.com",
         "z-p3-graph.facebook.com",
         "z-p4-graph.facebook.com",
@@ -76,21 +90,9 @@ DIRECT_FACEBOOK_APP_DOMAINS: frozenset[str] = frozenset(
     }
 )
 
-# Shared SDK and Graph hosts. They need one Facebook media host within 15 s, so Shopee or Viber SDK calls
-# do not count, while the iOS app is still detected in under 0.5 s.
-SDK_CORROBORATED_APP_DOMAINS: frozenset[str] = frozenset(
-    {
-        "graph.facebook.com",
-        "graph-fallback.facebook.com",
-        "api.facebook.com",
-        "api-read.facebook.com",
-    }
-)
-
 # Facebook website hosts. One hit confirms the site, unless Messenger Web or Instagram was seen in the last 25 s.
 DIRECT_FACEBOOK_WEB_DOMAINS: frozenset[str] = frozenset(
     {
-        "web.facebook.com",
         "m.facebook.com",
         "touch.facebook.com",
         "mtouch.facebook.com",
@@ -123,6 +125,7 @@ DIRECT_FACEBOOK_WEB_DOMAINS: frozenset[str] = frozenset(
 PIXEL_CORROBORATED_WEB_DOMAINS: frozenset[str] = frozenset(
     {
         "facebook.com",
+        "web.facebook.com",
         "www.facebook.com",
         "fb.com",
         "www.fb.com",

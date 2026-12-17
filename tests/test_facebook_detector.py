@@ -106,9 +106,19 @@ class FacebookDetectorModuleTests(unittest.TestCase):
             sig, _ = confirm_live_facebook_signal(orca_ip, dom, match_facebook_domain(dom))
             self.assertIsNone(sig, f"Messenger Mobile leaked on {dom}")
 
-        # 2. Real Android Facebook App (`chat-e2ee-mini` + `b-graph.facebook.com`) -> detects IMMEDIATELY on 1st b-graph hit!
+        # 2a. Background sync: the installed Android app calls `b-graph` with nobody using it. One lookup is NOT proof.
+        idle_android = "192.168.0.23"
+        confirm_live_facebook_signal(idle_android, "chat-e2ee-mini.facebook.com", None)
+        self.assertIsNone(
+            confirm_live_facebook_signal(
+                idle_android, "b-graph.facebook.com", match_facebook_domain("b-graph.facebook.com")
+            )[0]
+        )
+
+        # 2b. Real Android Facebook App: feed media (`scontent`) plus `b-graph` -> detected.
         android_fb = "192.168.0.22"
         confirm_live_facebook_signal(android_fb, "chat-e2ee-mini.facebook.com", None)
+        confirm_live_facebook_signal(android_fb, "scontent-sin6-1.xx.fbcdn.net", None)
         s_app, d_app = confirm_live_facebook_signal(
             android_fb, "b-graph.facebook.com", match_facebook_domain("b-graph.facebook.com")
         )
@@ -126,11 +136,12 @@ class FacebookDetectorModuleTests(unittest.TestCase):
         self.assertEqual(s_ios["id"], FACEBOOK_APP_ID)
         self.assertEqual(d_ios, "graph.facebook.com")
 
-        # 4. Real PC opening web.facebook.com OR www.facebook.com + 1 scontent shard -> detects immediately!
+        # 4. Real PC opening web.facebook.com OR www.facebook.com + 1 scontent shard -> detects as soon as media loads.
         web_pc_1 = "192.168.0.248"
-        s_w_direct, _ = confirm_live_facebook_signal(
-            web_pc_1, "web.facebook.com", match_facebook_domain("web.facebook.com")
+        self.assertIsNone(
+            confirm_live_facebook_signal(web_pc_1, "web.facebook.com", match_facebook_domain("web.facebook.com"))[0]
         )
+        s_w_direct, _ = confirm_live_facebook_signal(web_pc_1, "scontent-sin6-1.xx.fbcdn.net", None)
         assert s_w_direct is not None
         self.assertEqual(s_w_direct["id"], FACEBOOK_WEB_ID)
 
@@ -227,7 +238,7 @@ class FacebookDetectorModuleTests(unittest.TestCase):
         }
         sensor._handle_wireshark_detection(handshake)
         self.assertEqual(submitted, [])
-        sensor._handle_wireshark_detection({**handshake, "domain": "web.facebook.com"})
+        sensor._handle_wireshark_detection({**handshake, "domain": "m.facebook.com"})
         self.assertEqual(len(submitted), 1)
         self.assertEqual(submitted[0]["gameId"], FACEBOOK_WEB_ID)
 
@@ -319,18 +330,24 @@ class FacebookDetectorModuleTests(unittest.TestCase):
         import monitor as monitor_module
         from host_game_sensor import HostGameSensor
 
-        # 1. Mobile App WebView race: `web.facebook.com` arrives 60ms before `b-graph.facebook.com` ->
-        #    coalesces to `facebook_app` and flags `facebook_web` for retraction!
+        # 1. A lone `web.facebook.com` lookup (embedded widget, SSO) is not a Facebook session.
+        lone_ip = "192.168.0.221"
+        self.assertIsNone(
+            confirm_live_facebook_signal(lone_ip, "web.facebook.com", match_facebook_domain("web.facebook.com"))[0]
+        )
+
+        # 1b. Mobile App: feed media plus `b-graph` -> `facebook_app`; the in-app WebView lookups that follow
+        #    (`web.facebook.com`, `m.facebook.com`) do NOT spawn a duplicate Web row.
         phone_ip = "192.168.0.220"
-        s_web, _ = confirm_live_facebook_signal(phone_ip, "web.facebook.com", match_facebook_domain("web.facebook.com"))
-        assert s_web is not None
-        self.assertEqual(s_web["id"], FACEBOOK_WEB_ID)
+        confirm_live_facebook_signal(phone_ip, "scontent-sin6-1.xx.fbcdn.net", None)
         s_app, _ = confirm_live_facebook_signal(
             phone_ip, "b-graph.facebook.com", match_facebook_domain("b-graph.facebook.com")
         )
         assert s_app is not None
         self.assertEqual(s_app["id"], FACEBOOK_APP_ID)
-        self.assertTrue(FacebookActivityDetector.pop_retracted_web_for_app(phone_ip))
+        self.assertIsNone(
+            confirm_live_facebook_signal(phone_ip, "web.facebook.com", match_facebook_domain("web.facebook.com"))[0]
+        )
         self.assertFalse(FacebookActivityDetector.pop_retracted_web_for_app(phone_ip))
         # Subsequent in-app WebView query (`m.facebook.com`) while App is active does NOT spawn a duplicate Web row!
         self.assertIsNone(
@@ -340,6 +357,7 @@ class FacebookDetectorModuleTests(unittest.TestCase):
         # 2. Desktop browser opening `web.facebook.com` followed by `graph-fallback.facebook.com` + `scontent`
         #    keeps a single `facebook_web` session and does NOT spawn a duplicate `facebook_app` row!
         pc_ip = "192.168.1.100"
+        confirm_live_facebook_signal(pc_ip, "scontent.fceb6-1.fna.fbcdn.net", None)
         s_pc_web, _ = confirm_live_facebook_signal(pc_ip, "web.facebook.com", match_facebook_domain("web.facebook.com"))
         assert s_pc_web is not None
         self.assertEqual(s_pc_web["id"], FACEBOOK_WEB_ID)
@@ -459,10 +477,10 @@ class FacebookDetectorModuleTests(unittest.TestCase):
                     "dstIp": "192.168.2.81",
                     "gameId": FACEBOOK_WEB_ID,
                     "gameName": "Facebook Website",
-                    "domain": "web.facebook.com",
+                    "domain": "m.facebook.com",
                     "port": 53,
                     "protocol": "DNS",
-                    "matchedIndicator": "DNS Wire: web.facebook.com",
+                    "matchedIndicator": "DNS Wire: m.facebook.com",
                     "detectionMethod": "Wireshark DNS Wire",
                 }
             )
